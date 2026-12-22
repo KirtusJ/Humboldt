@@ -113,6 +113,9 @@ with tempfile.TemporaryDirectory() as d:
     for t in ('if 1 garbage { return 12 } return 0', 'if 1 { return 123abc } return 0', 'for i in 0 .. 3 { for i in 0 .. 3 { } }', 'put("\\x4")', "return '\\xg0'", 'put("' + 'x' * 60001 + '")'): go('run', text('fn main() { ' + t + ' }'), status=2)
     assert go('run', text('fn main() { i = 5 s = 0 for i in i - 5 .. i { s += 1 } return s }')) == b'5\n'
     assert go('run', text('fn main(x) { if len(x) > 99 { return 200 } ' + ' '.join(f'a{i} = 1' for i in range(13)) + ' put(decimal(kind(nil)), decimal(' + ' + '.join(f'a{i}' for i in range(13)) + ')) }'), '=a') == b'013'
+    # The register that stands for nil stays free: with 14 variables there is room for one more value, not for two.
+    v = ' '.join(f'a{i} = {i} * len("ab")' for i in range(14)); w = ' + '.join(f'a{i}' for i in range(14)); assert 'too many values' in go('run', text('fn main() { ' + v + ' put((a1 + a2) * (a3 + a4)) put(decimal(kind(nil)), decimal(' + w + ')) }'), status=2)
+    assert go('run', text('fn main() { ' + v + ' put(a1 + a2) put(decimal(kind(nil)), decimal(' + w + ')) }')) == b'\x060182'
     # What a function releases, when one above it kept an object of one between them.
     assert go('run', text('fn main() { l = list(2) g(l) c = l[1] return kind(c[0]) } fn g(l) { b = bytes(8) h(l, b) c = list(15) l[1] = c d = bytes(32) for i in 0 .. 32 { d[i] = 42 } return d } fn h(l, b) { x = bytes(104) l[0] = b return 0 }')) == b'0\n'
     # Powers: none without permission, files only inside their folder.

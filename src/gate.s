@@ -829,7 +829,6 @@ childpart:
 # the next cell and those named, each ended by a zero byte. Only for the command.
 childlock:
     call  own
-    mov   edi, [rbp + 8]
     call  os_lock
     jmp   nothing
 

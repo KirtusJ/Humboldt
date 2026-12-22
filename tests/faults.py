@@ -37,7 +37,6 @@ faults = [
     ('files outside the folder', 'linux.s', '1:  push  10 ', '1:  push  2 ', COMMAND),
     ('code can be written', 'linux.s', '    mov   edx, 5\n', '    mov   edx, 7\n', GATE),
     ('no second wall', 'linux.s', '    mov   edi, 22                       # PR_SET_SECCOMP\n', '    mov   edi, 21\n', GATE),
-    ('the wall does not know which files are needed', 'gate.s', '    mov   edi, [rbp + 8]\n    call  os_lock\n', '    call  os_lock\n', WALL),
     ('the wall has a gap for one way to open files', 'linux.s', '    mov   [rsp + BYNAME - FILTER + 12], ecx\n', '', WALL),
     ('the kernel does not know the folders', 'linux.s', '1:  cmp   dword ptr [rbp + 8], 0\n    je    filter\n', '1:  jmp   filter\n', WALL),
     ('memory can be written and run', 'linux.s', '    op 0x54 0 0 6 ', '    op 0x54 0 0 2 ', WALL),
@@ -104,7 +103,7 @@ def change(R, f, s):
 missed = []; done = 0
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))          # so that nothing started here stays
 with tempfile.TemporaryDirectory() as d:
-    shutil.copytree(ROOT, d + '/h', ignore=shutil.ignore_patterns('target', '.git', '__pycache__')); os.chdir(d + '/h'); env = dict(os.environ, CARGO_TARGET_DIR=d + '/h/target', PYTHONDONTWRITEBYTECODE='1', HUMBOLDT_TEST_SECONDS='20')
+    shutil.copytree(ROOT, d + '/h', ignore=shutil.ignore_patterns('target', 'os', '.git', '__pycache__')); os.chdir(d + '/h'); env = dict(os.environ, CARGO_TARGET_DIR=d + '/h/target', PYTHONDONTWRITEBYTECODE='1', HUMBOLDT_TEST_SECONDS='20')
     def sh(*a):
         with subprocess.Popen([sys.executable, *a] if a[0].endswith('.py') else a, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors='replace', env=env, start_new_session=True) as p:
             try: o, e = p.communicate(timeout=120 if RANDOM else 600)

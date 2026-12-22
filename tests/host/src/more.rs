@@ -195,7 +195,8 @@ pub fn longest(code: &[u8]) -> usize {
     let (mut at, mut way, mut most) = (0, 0, 0);
     while at < code.len() {
         let n = eh02::length(&code[at..]).unwrap();
-        if m[at] == 0xffff { way = 0 } else { way = way.max(m[at] as usize & 0x7fff) + n; most = most.max(way) }
+        // The receiver leaves 1 + the way to a place, and 32,001 more where steps are counted.
+        if m[at] as usize > eh02::LONGEST as usize + 1 { way = 0 } else { way = way.max(m[at] as usize - 1) + n; most = most.max(way) }
         if matches!(code[at], 0xe9 | 0xc3) { way = 0 }
         at += n;
     }
@@ -269,6 +270,7 @@ pub fn blocks(t: &mut Translator, count: u64, seed: u64) {
         if w == usize::MAX { println!("{one:02x?}\n{}", trial::hex(&f)); std::process::exit(1) }
         if w > most { (most, worst) = (w, one.unwrap_or(0)) }
     }
+    assert!(most > 1000 && most < eh02::LONGEST as usize, "the longest way cannot have {most} bytes");
     assert!(size as u64 > count * 15000, "the blocks were not translated: {size}");
     println!("{count} programs with the longest blocks, all received. The longest way without counting is {most} of {} bytes ({worst:02x})", eh02::LONGEST);
 }

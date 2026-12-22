@@ -1,4 +1,4 @@
-# b3d16d8c861c5eed7a906f9424b8c9885d69196886f8795e161a22174def4769
+# 1eb0f13deac2f188415b1b9adea8cc9e7ba6e4d9e018442104c866c8c3c798fa
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -319,8 +319,11 @@ fn library(name, l) {
 fn located(p, m) {
     i = 0
     while starts(m[i : len(m)], INSIDE) == 0 { i += 1 if i == len(m) { return m } }
-    n = number(m[i + len(INSIDE) : len(m)])
-    all = p[MORE]
+    all = m[i + len(INSIDE) : len(m)]
+    return join(join(m[0 : i], ", ", within(p[MORE], number(all))), all[find(all, ':', 0) : len(all)], "")
+}
+# Line n of all libraries, as the name of one and a line there
+fn within(all, n) {
     at = 0
     name = ""
     line = 0
@@ -331,8 +334,7 @@ fn located(p, m) {
         at = least(e + 1, len(all))
         n -= 1
     }
-    all = m[i + len(INSIDE) : len(m)]
-    return join(join(m[0 : i], ", in library ", name), join(", line ", decimal(line), ""), all[find(all, ':', 0) : len(all)])
+    return join(join("in library ", name, ", line "), decimal(line), "")
 }
 fn tight(d) {
     d = trim(d)
@@ -475,8 +477,9 @@ fn report(p, how, r) {
     n = add(b, n, "\n")
     l = line(p[LINES], r >> 8)
     if l > 0 {
-        n = add(b, n, "line ")
-        n = add(b, n, decimal(l))
+        k = 0
+        if kind(p[MORE]) == 2 and kind(p[TEXT]) == 2 { k = l - count(p[TEXT], '\n') - 1 }
+        if k > 0 { n = add(b, n, within(p[MORE], k)) } else { n = add(b, n, "line ") n = add(b, n, decimal(l)) }
         n = add(b, n, ": ")
         n = add(b, n, trim(entry(p[LINES], l)))
         n = add(b, n, "\n")

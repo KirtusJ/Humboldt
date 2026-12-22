@@ -1,4 +1,4 @@
-# e59bf13f2c51e72b9681c6761d78dcd779584e0885439f64d6aa34aab32ac602
+# 15775041070875d19cf38c422088b9bbbfb3b588e3fab6d570ed9cf7d502c074
 # Turns text into a Humboldt program. A second input can hold more text, a library: the program gets of it what it uses.
 # The answer is the length of the program, and the output is the program and then its notes: for each line of
 # the text the offset it led to or 0, u16, its length, u16, and the line. If the text has a mistake, the answer
@@ -160,7 +160,7 @@ fn main(text, more) {
     lex(s)
     if s[ERR] == 0 { program(s, n) }
     if s[ERR] != 0 { return mistake(s) }
-    return finish(s, text)
+    return finish(s, text, more)
 }
 
 # ---- Tokens
@@ -1783,7 +1783,7 @@ fn mistake(s) {
     } else { put(", at the end") }
     return 0 - count(t[0 : a], '\n')
 }
-fn finish(s, text) {
+fn finish(s, text, more) {
     if 8 + s[IAT] + s[OAT] > 65534 { put("the program is too long. Its data takes "); put(decimal(s[IAT])); put(" bytes and its code "); put(decimal(s[OAT])); return 0 - 1 }
     h = bytes(7)
     set4(h, 0, 0x33304248)
@@ -1795,12 +1795,13 @@ fn finish(s, text) {
     put(s[OUT][0 : s[OAT]])
     put(255)
     base = 7 + s[IAT]
-    notes(s, text, base)
+    notes(s, text, len(WORDS), base)
+    if len(more) > 0 { notes(s, more, s[OWN], base) }
     return base + s[OAT] + 1
 }
-# Every line of the text, with the offset of the first instruction that comes from it, or 0.
-fn notes(s, text, base) {
-    m = places(s, len(text), base)
+# Every line of the text, with the offset of the first instruction that comes from it, or 0. Those of the library follow.
+fn notes(s, text, from, base) {
+    m = places(s, len(text), from, base)
     at = 0
     h = bytes(4)
     loop {
@@ -1821,11 +1822,11 @@ fn notes(s, text, base) {
     }
 }
 # For each place in the text the first instruction from there.
-fn places(s, n, base) {
+fn places(s, n, from, base) {
     m = bytes(n * 2 + 2)
     i = 0
     while i < s[OAT] {
-        k = get4(s[OFROM], i * 4) - len(WORDS)
+        k = get4(s[OFROM], i * 4) - from
         if k >= 0 and k < n { if get2(m, k * 2) == 0 { set2(m, k * 2, i + base) } }
         i = i + 1
     }
