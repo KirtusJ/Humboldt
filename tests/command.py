@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory() as d:
         open(d + '/w', 'wb').write(b'sh\0-c\0kill -9 $$'); assert go('run', p, d + '/w', '=', '--allow', 'commands') == b'137'
     assert go('run', text('fn main() { return time() > 1700000000000 and len(random(9)) == 9 and random(16) != random(16) }'), '--allow', 'time', '--allow', 'random') == b'1\n'
     assert abs(int(go('run', text('fn main() { return time() }'), '--allow', 'time')) / 1000 - time.time()) < 20
-    # More random bytes than Linux gives at once, and a program for the tool server that does not exist.
+    # More random bytes than an older Linux gives at once, and a program for the tool server that does not exist.
     assert go('run', text('fn main() { r = random(34000000) return count(r[33600000 : len(r)], 0) < 9000 }'), '--allow', 'random') == b'1\n'
     assert 'none.hb' in go('mcp', d + '/none.hb', status=2)
     # Mistakes outside the program.

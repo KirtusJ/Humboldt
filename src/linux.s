@@ -105,7 +105,7 @@ os_random:
 1:  test  rsi, rsi
     jz    2f
     xor   edx, edx
-    mov   eax, 318                      # getrandom. It gives at most 32 MiB at once
+    mov   eax, 318                      # getrandom. Older kernels give at most 32 MiB at once
     syscall
     test  rax, rax
     jle   refuse

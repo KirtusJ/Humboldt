@@ -12,7 +12,7 @@ A second claim says what this is for:
 
 ## The case for it
 
-**Little has to be trusted, and it is named.** A program becomes machine code through a [translator](../src/x64.hn) that nobody has to trust. A [receiver](../src/eh02.hn) of 1,432 bytes judges the result by rules that each concern one instruction or one jump. What it accepts runs in a cell of memory behind a [gate](../src/gate.s) of 4,160 bytes on Linux and 5,416 on Windows. For keeping a program inside its cell, the gate and the receiver are the parts that count, and below them the system and the processor.
+**Little has to be trusted, and it is named.** A program becomes machine code through a [translator](../src/x64.hn) that nobody has to trust. A [receiver](../src/eh02.hn) of 1,432 bytes judges the result by rules that each concern one instruction or one jump. What it accepts runs in a cell of memory behind a [gate](../src/gate.s) of 4,184 bytes on Linux and 5,416 on Windows. For keeping a program inside its cell, the gate and the receiver are the parts that count, and below them the system and the processor.
 
 This is worth more than it sounds. In October 2026 two mistakes in the compiler of Wasmtime became known that could let programs out of their sandbox [1]. Humboldt's translator can make the same kind of mistake, and the receiver then refuses its code.
 

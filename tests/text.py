@@ -52,7 +52,9 @@ class Function:
             wrap = lambda t: f'({t})' if (o == 'and' and ' or ' in t) or R.random() < .2 else t
             return f'{wrap(a)} {o} {wrap(b)}', f'(({p}) {o} ({q}))'
         if d > 0 and k < .5: a, p = s.condition(d - 1); return f'not ({a})', f'(not ({p}))'
-        if k < .6: a = s.value(1); return (a[0] if a[1] == 9 else f'{a[0]}') + ' != 0', f'({a[2]} != 0)'
+        # Two constants, which the compiler compares itself.
+        if k < .55: a = s.number(); b = R.choice([a, a + 1, s.number()]); o = R.choice(['==', '!=', '<', '<=', '>', '>=']); return f'{a} {o} {b}', f'({a} {o} {b})'
+        if k < .63: a = s.value(1); return (a[0] if a[1] == 9 else f'{a[0]}') + ' != 0', f'({a[2]} != 0)'
         o = R.choice(['==', '!=', '<', '<=', '>', '>=']); a, b = s.value(min(d, 1)), s.value(min(d, 1)); return f'{a[0]} {o} {b[0]}', f'({a[2]} {o} {b[2]})'
     def line(s, h, p, i): s.h.append('    ' * i + h); s.p.append('    ' * i + p)
     def new(s): s.n += 1; return f'v{s.n}'

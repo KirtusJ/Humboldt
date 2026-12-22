@@ -108,6 +108,9 @@ with tempfile.TemporaryDirectory() as d:
     # What the receiver counts, the program that asks pays.
     open(d + '/big', 'wb').write(b'\x48\x01\xc0' * 3000 + b'\xc3')
     assert 'no steps left' in go('fn main(c) { ' + MOST + ' host(6, 6, l) i = 0 while i < 100 { host(6, 7, c) i += 1 } return i }', d + '/big', '--steps', '300000', status=1)
+    # More code than a cell has room for.
+    open(d + '/huge', 'wb').write(b'\x48\x01\xc0' * 6000000 + b'\xc3')
+    assert 'a power said no' in go('fn main(c) { ' + MOST + ' host(6, 6, l) return host(6, 7, c) }', d + '/huge', status=1)
     # Powers count what they are handed and what they give: 1 + 16000 / 16 for each.
     assert 'no steps left' in go('fn main() { b = bytes(16000) i = 0 while i < 100 { host(6, 0, b) i += 1 } return i }'.replace('i = 0', MOST + ' host(6, 6, l) i = 0'), '--steps', '90000', status=1)
     assert go('fn main() { b = bytes(16000) i = 0 while i < 100 { host(6, 0, b) i += 1 } return i }'.replace('i = 0', MOST + ' host(6, 6, l) i = 0'), '--steps', '102000') == b'100\n'
@@ -142,6 +145,7 @@ with tempfile.TemporaryDirectory() as d:
     assert 'a power said no' in go('fn main() { write("a\\0b", "new") }', '--write', d + '/in', status=1) and open(d + '/in/a').read() == 'precious'
     for w in ('""', '5', 'nil', 'list(1)'): assert 'humboldt: ' in go(f'fn main() {{ return len(command({w}, "")) }}', powers=('commands',), status=1)
     assert 'a power said no' in go('fn main() { return len(command("true", 5)) }', powers=('commands',), status=1)
+    assert 'a power said no' in go('fn main() { write("a\\0", "new") }', '--write', d + '/in', status=1) and open(d + '/in/a').read() == 'precious'
     # Nothing stays open: more files, folders and commands than one process can have.
     lot = 'fn main() { i = 0 while i < 3000 { %s i += 1 } return i }'
     assert go(lot % 'if kind(read("a")) != 2 { return -1 } read("none") read("") if kind(write("b", "x")) != 1 { return -2 }', '--read', d + '/in', '--write', d + '/in') == b'3000\n'
@@ -153,13 +157,17 @@ with tempfile.TemporaryDirectory() as d:
         status, maps = open(f'/proc/{p.pid}/status').read(), open(f'/proc/{p.pid}/maps').read()
         assert 'Seccomp:\t2' in status and 'NoNewPrivs:\t1' in status, status
         access = [l.split()[1][:3] for l in maps.splitlines()]; assert not any('w' in a and 'x' in a for a in access), maps
-        assert '[stack]' in maps and maps.count('r-xp') >= 4, maps; n += 3
+        assert '[stack]' in maps and maps.count('r-xp') >= 4, maps
+        # Its cell ran the translator before, with 100 KB of code. Nothing of that is left.
+        code = [int(b, 16) - int(a, 16) for l in maps.splitlines() if ' r-xp ' in l and '[' not in l for a, b in [l.split()[0].split('-')]]; assert sum(code) < 150000, code; n += 4
         p.stdin.close(); assert p.wait(10) == 0
         # Less address space than it needs to start.
         import resource; r = subprocess.run([*H, 'version'], capture_output=True, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))); assert r.returncode == 70 and b'cannot run here' in r.stderr and not r.stdout, r; n += 1
         # A command that writes more than fits is waited for, and so is one that fails.
         p = subprocess.Popen([*H, 'run', text('fn main() { i = 0 while i < 40 { command("sh\\0-c\\0exit 3", "") i += 1 } log("now\\n") i = 0 while i < 300000000 { i += 1 } }'), '--allow', 'commands', '--allow', 'log'], stderr=subprocess.PIPE)
         assert p.stderr.readline() == b'now\n'; kids = subprocess.run(['ps', '--ppid', str(p.pid), '-o', 'stat='], capture_output=True, text=True).stdout; p.kill(); p.wait(); assert not kids.strip(), kids; n += 1
+        # What it has open is not for the commands it starts: they see their input, output and errors, and here the folder ls reads.
+        assert go('fn main() { o = command("ls\\0/proc/self/fd", "input") put(o[0 : len(o) - 1]) }', '--read', d, '--write', d, powers=('commands',)) == b'0\n1\n2\n3\n'
         assert 'no memory left' in go('fn main() { return len(command("head\\0-c\\05000000\\0/dev/zero", "")) }', '--memory', '1000000', powers=('commands',), status=1)
         assert 'Seccomp' in open('/proc/self/status').read()
-done(n, 67 if WINDOWS else 73, 'attacks and uses of powers as expected')
+done(n, 69 if WINDOWS else 77, 'attacks and uses of powers as expected')

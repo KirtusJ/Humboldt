@@ -62,6 +62,9 @@ for i in range(N):
     if not ok and want != 'no JSON' and m.count(b'[') + m.count(b'{') > 256 and got[0]['error']['code'] == -32700: ok = True
     assert ok, (i, want, m, got); kinds[want] = kinds.get(want, 0) + 1
 assert all(kinds.get(k, 0) > N // 100 for k in ('no JSON', 'request', 'notification', 'no request')), kinds
+# What the server says about itself, as a client of the newest protocol and one of an older ask for it.
+r = s.ask(b'{"jsonrpc":"2.0","id":1,"method":"server/discover"}')[0]['result']; assert r['supportedVersions'] == ['2026-07-28'] and 'tools' in r['capabilities'] and 'one page' in r['instructions'], r
+r = s.ask(b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}')[0]['result']; assert r['protocolVersion'] == '2025-06-18' and r['serverInfo']['name'] == 'humboldt' and 'tools' in r['capabilities'], r
 # Limits. Who starts the server sets them. A client can ask for less, not for more.
 s.end(); s = Server('--steps', '100000'); loop = 'fn main() { n = 0 while n < 300000000 { n += 1 } return n }'; n = N
 def text(r, bad): assert r['result']['isError'] is bad, r; return r['result']['content'][0]['text']

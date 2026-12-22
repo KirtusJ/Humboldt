@@ -230,6 +230,13 @@ fn memory_comes_back() {
     let r = play(&hex("48423033 000001 040077788081 01 61011234 11 01 2108 8221 2304 8243 2500 5600 a54506 14 ff"), b"", 0, 99).unwrap();
     assert_eq!(r.1, b"wx\x80\x81");
 }
+/// The map takes 4 bytes for each function and 2 for each block, and no more.
+#[test]
+fn room_for_the_map() {
+    let f = hex("48423033 000000 01 02 0300 01 02 02 10 ff");
+    assert!(Program::check(&f, 0, &mut [0; 14]).is_ok());
+    assert_eq!(Program::check(&f, 0, &mut [0; 13]).err().map(|e| e.why), Some(Stop::Room));
+}
 #[test]
 fn time_is_bounded() {
     assert_eq!(answer("01 02 0300", b""), Err(Stop::Steps));

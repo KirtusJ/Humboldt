@@ -27,6 +27,7 @@ faults = [
     ('the receiver works for nothing', 'gate.s', '    mov   r14, [rbx + STEPS]\n    cmp   byte ptr [rbx + ANSWER], 36', '    cmp   byte ptr [rbx + ANSWER], 36', GATE),
     ('a zero byte hides the end of a name', 'gate.s', '    test  ecx, ecx\n    jnz   refuse\n    pop   rdx', '    pop   rdx', GATE),
     ('the last cell looks for another behind it', 'gate.s', '    cmp   r12, rdx\n    jae   1f\n', '    cmp   r12, rdx\n    ja    1f\n', GATE),
+    ('older code stays behind the new', 'gate.s', '    movabs rdi, CODE\n    add   rdi, r12\n    mov   esi, CODEMAX + 4096\n', '    movabs rdi, CODE\n    mov   esi, CODEMAX + 4096\n', GATE),
     ('received code is not asked for', 'gate.s', '    cmp   qword ptr [rbx + ANSWER], 1\n    jne   2f\n', '', GATE),
     ('arguments beyond 4 GiB', 'gate.s', '    lea   rax, [rsi + rcx]\n    shr   rax, 32\n    jnz   refuse\n', '', GATE),
     ('files outside the folder', 'linux.s', '1:  push  10 ', '1:  push  2 ', COMMAND),
@@ -36,7 +37,8 @@ faults = [
     ('the wall has a gap for one way to open files', 'linux.s', '    mov   [rsp + BYNAME - FILTER + 12], ecx\n', '', WALL),
     ('the kernel does not know the folders', 'linux.s', '    cmp   dword ptr [rsp], 1\n    jne   3f\n', '    jmp   3f\n', WALL),
     ('files in the folder for reading can be emptied', 'linux.s', '    or    r12d, 0x4000\n', '', WALL),
-    ('random bytes only as many as Linux gives at once', 'linux.s', '    sub   rsi, rax\n    jmp   1b\n2:  ret', '    sub   rsi, rax\n2:  ret', COMMAND),
+    ('code of any size', 'gate.s', '    cmp   ecx, CODEMAX\n    ja    refuse\n', '', GATE),
+    ('commands get what the gate has open', 'linux.s', '    mov   esi, 1\n    mov   eax, 319', '    mov   esi, 2\n    mov   eax, 319', GATE),
     ('commands are not waited for', 'linux.s', '    mov   eax, 61                       # wait4\n', '    mov   eax, 39\n', GATE),
     ('any length without counting', 'eh02.hn', 'const LONGEST = 32000 ', 'const LONGEST = 3200000 ', WAYS),
     ('a jump over a count is measured from the count', 'eh02.hn', 'if get2(ways, w * 2) < way { set2(ways, w * 2, way) }', 'set2(ways, w * 2, 0)', WAYS),
@@ -55,10 +57,12 @@ faults = [
     ('not less becomes greater', 'make.hn', "if k == '<' { return GE }", "if k == '<' { return '>' }", TEXT),
     ('a register is free before its last use', 'make.hn', 'if i < out { set4(t, k, out) } else { set4(t, k, i) }', 'set4(t, k, i)', TEXT),
     ('a loop counts two', 'make.hn', '    three(s, 0xd0, r << 4 | r, 1)\n    emit(s, 0xc0', '    three(s, 0xd0, r << 4 | r, 2)\n    emit(s, 0xc0', TEXT),
+    ('constants are compared the wrong way', 'make.hn', "if k == '>' { return a > b }", "if k == '>' { return a >= b }", TEXT),
     ('a missing brace is not noticed', 'make.hn', '    if brackets(s) != 0 { return 0 }\n', '', COMMAND),
     ('a client raises the limit of steps', 'humboldt.hn', 'if number(t) < n { o[STEPS] = number(t) }', 'o[STEPS] = number(t)', MESSAGES),
     ('numbers with leading zeros', 'humboldt.hn', "if e == at or e > at + 1 and j[at] == '0' { return -1 }", 'if e == at { return -1 }', MESSAGES),
     ('line ends inside a text', 'humboldt.hn', "            if c < ' ' { return -1 }\n", '', MESSAGES),
+    ('the server does not say which protocol it speaks', 'humboldt.hn', '        string(r, VERSION)\n        say2(r, "],', '        say2(r, "],', MESSAGES),
     ('a large input is read at once', 'humboldt.hn', 'd = host(3, 0, 65536)', 'd = host(3, 0)', COMMAND),
     ('an answer is shown beside no output', 'humboldt.hn', 'if w or len(out) > 0 {', 'if len(out) > 0 {', COMMAND),
     ('output before its steps', '../core/src/machine.rs', '        self.work(if v.kind == INT { 0 } else { v.len() })?;\n        if host.put(if v.kind == INT { &one } else { self.bytes(v)? }) { Ok(()) } else { Err(Stop::Output) }', '        if !host.put(if v.kind == INT { &one } else { self.bytes(v)? }) { return Err(Stop::Output) }\n        self.work(if v.kind == INT { 0 } else { v.len() })', CORE),
@@ -70,7 +74,7 @@ def tests_of(f):
     """For a random change: every test that has to do with the file."""
     x64 = [[HH, 'edge', 'src/x64.hb'], FUZZ, [HH, 'matrix', 'src/x64.hb', 'dump.hb', '7', '40'], TEXT, [HH, 'blocks', 'src/x64.hb', '300']]
     return {'gate.s': [GATE, WALL, COMMAND, MESSAGES], 'linux.s': [GATE, WALL, COMMAND, MESSAGES], 'eh02.hn': [RECEIVERS, WAYS, ['tests/forms.py', HH]], 'x64.hn': x64,
-        'make.hn': [['build'], COMMAND, TEXT, MESSAGES], 'humboldt.hn': [COMMAND, MESSAGES, GATE], '../core/src/machine.rs': [CORE, FUZZ, SECOND, [HH, 'matrix', 'src/x64.hb', 'dump.hb', '7', '40']], '../core/src/check.rs': [CORE, FUZZ, SECOND, [HH, 'edge', 'src/x64.hb']]}[f]
+        'make.hn': [['build'], COMMAND, TEXT, MESSAGES], 'humboldt.hn': [COMMAND, MESSAGES, GATE, ['tests/mcp_client.py', './humboldt']], '../core/src/machine.rs': [CORE, FUZZ, SECOND, [HH, 'matrix', 'src/x64.hb', 'dump.hb', '7', '40']], '../core/src/check.rs': [CORE, FUZZ, SECOND, [HH, 'edge', 'src/x64.hb']]}[f]
 def change(R, f, s):
     """One small change to a random line of the text s of file f: what it is, and the new text."""
     lines = s.split('\n'); asm = f.endswith('.s'); swap = {'<': '<=', '<=': '<', '>': '>=', '>=': '>', '==': '!=', '!=': '==', '+': '-', '-': '+', 'and': 'or', 'or': 'and', '&&': '||', '||': '&&', '&': '|', '|': '&', '<<': '>>', '>>': '<<'}
@@ -91,12 +95,13 @@ def change(R, f, s):
         lines[i] = new; return f'{f}:{i + 1}  {code.strip()}  ->  {new.strip() or "nothing"}', '\n'.join(lines)
 
 missed = []; done = 0
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))          # so that nothing started here stays
 with tempfile.TemporaryDirectory() as d:
     shutil.copytree(ROOT, d + '/h', ignore=shutil.ignore_patterns('target', '.git', '__pycache__')); os.chdir(d + '/h'); env = dict(os.environ, CARGO_TARGET_DIR=d + '/h/target', PYTHONDONTWRITEBYTECODE='1', HUMBOLDT_TEST_SECONDS='20')
     def sh(*a):
         with subprocess.Popen([sys.executable, *a] if a[0].endswith('.py') else a, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors='replace', env=env, start_new_session=True) as p:
             try: o, e = p.communicate(timeout=120 if RANDOM else 600)
-            except subprocess.TimeoutExpired: os.killpg(p.pid, signal.SIGKILL); raise
+            except BaseException: os.killpg(p.pid, signal.SIGKILL); raise
             return subprocess.CompletedProcess(a, p.returncode, o, e)
     def built(*a): r = sh(*a); assert r.returncode == 0, (a, r.stdout[-500:], r.stderr[-1500:]); return r
     built('cargo', 'build', '--release'); good = d + '/humboldt'; shutil.copy('humboldt', good)
@@ -114,7 +119,7 @@ with tempfile.TemporaryDirectory() as d:
         os.chmod('new', 0o755); os.replace('new', 'humboldt')
     def notices(t):
         try: return sh(good, 'run', 'src/build.hb', '--read', 'src', '--allow', 'programs', '--output', 'new').returncode if t == ['build'] else sh(*t).returncode
-        except subprocess.TimeoutExpired: return 1
+        except subprocess.TimeoutExpired: assert RANDOM or 'steps' in what, (what, t); return 1          # a fault can make something endless
     lenient(); files = ['gate.s', 'linux.s', 'eh02.hn', 'x64.hn', 'make.hn', 'humboldt.hn', '../core/src/machine.rs', '../core/src/check.rs']
     if RANDOM: R = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1); faults = [(None, files[i % len(files)], None, None, None) for i in range(int(sys.argv[2]))]
     for what, f, old, new, test in faults:
