@@ -273,7 +273,8 @@ fn arrived(s, x) {
     s[S_G][G_FIELD] = 0
     s[S_DRAW] = 1
     lay(s)
-    if kind(s[S_GOTO]) == 2 { to_mark(s, s[S_GOTO]) }
+    # past the menus, if the page says where they end
+    if kind(s[S_GOTO]) == 2 { to_mark(s, s[S_GOTO]) } else if p[P_MAIN] > 200 { s[S_AT] = p[P_MAIN] - 10 }
     next_pic(s)
 }
 # Keeps the page: what we say about it, and then what came
@@ -430,10 +431,10 @@ fn keys(s, g, r) {
     if g[G_EVENT] != E_KEY { return 0 }
     k = g[G_KEY]
     if command(g, 'l') { g[G_FIELD] = s[S_URL] s[S_URL][L_FROM] = 0 s[S_URL][L_AT] = s[S_URL][L_LONG] return 0 }
-    if command(g, 'f') { s[S_SEEKS] = 1 g[G_FIELD] = s[S_FIND] return 0 }
+    if command(g, 'f') { s[S_SEEKS] = 1 g[G_FIELD] = s[S_FIND] return again(g) }
     if command(g, 'd') { mark(s) return 0 }
     if command(g, 's') { return save_it(s, g) }
-    if k == K_ESC { s[S_SEEKS] = 0 g[G_FIELD] = 0 s[S_B] = -1 s[S_MORE] = -1 return 0 }
+    if k == K_ESC { s[S_SEEKS] = 0 g[G_FIELD] = 0 s[S_B] = -1 s[S_MORE] = -1 return again(g) }
     if g[G_KEYS] & ALT { if k == K_LEFT { back_or_on(s, 0) } if k == K_RIGHT { back_or_on(s, 1) } return 0 }
     if k == K_F5 { visit(s, copied(here(s)), "") }
     if g[G_FIELD] != 0 { return 0 }

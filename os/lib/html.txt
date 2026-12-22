@@ -45,6 +45,7 @@ const P_MOSTW = 40      # and the widest thing that cannot be broken
 const P_NEST = 41       # tables inside tables
 const P_ENTRY = 42      # items up to here are only the sign of an entry in a list
 const P_TALL = 43       # the highest row of a table
+const P_MAIN = 44       # where what the page is about begins, if it says so
 
 const ITEM = 44         # 0 x, 4 y, 8 width, 12 height, 16 kind, 20 face, 24 colour, 28 link + 1, 32 place, 36 length, 40 where in the page
 const I_WORD = 1
@@ -57,7 +58,7 @@ const I_CHECK = 7
 const MOSTITEMS = 100000
 
 fn new_page(g) {
-    p = list(44)
+    p = list(45)
     p[P_ITEMS] = sheet(MOSTITEMS * ITEM)
     p[P_TEXT] = sheet(8000000)
     p[P_LINKS] = sheet(20000 * 8)
@@ -104,7 +105,7 @@ fn new_layout(p, w) {
     p[P_X] = p[P_IN] p[P_Y] = 20 p[P_LINE] = 0
     p[P_INK] = T_INK p[P_LINK] = 0 p[P_BOLD] = 0 p[P_MONO] = 0 p[P_SIZE] = 16 p[P_PRE] = 0 p[P_GAP] = 0 p[P_DEEP] = 0 p[P_FORM] = -1 p[P_SPACE] = 1000
     p[P_PICN] = 0
-    p[P_SIZING] = 0 p[P_NEST] = 0 p[P_ENTRY] = -1 p[P_TALL] = 0
+    p[P_SIZING] = 0 p[P_NEST] = 0 p[P_ENTRY] = -1 p[P_TALL] = 0 p[P_MAIN] = 0
 }
 # The page from at to `to`
 fn run_(p, h, at, to) {
@@ -317,8 +318,8 @@ fn cell_at(x, n, a) {
 }
 # How wide would cell i like to be, and how wide must it be?
 fn wishes(p, h, x, i) {
-    k = list(44)
-    for j in 0 .. 44 { k[j] = p[j] }
+    k = list(45)
+    for j in 0 .. 45 { k[j] = p[j] }
     c = x[X_CELLS]
     p[P_SIZING] = 1
     p[P_LEFT] = 0 p[P_IN] = 0 p[P_X] = 0 p[P_WIDE] = 30000 p[P_LINE] = p[P_N] p[P_MOSTX] = 0 p[P_MOSTW] = 0
@@ -326,7 +327,7 @@ fn wishes(p, h, x, i) {
     end_line(p)
     a = p[P_MOSTX]
     b = smaller(p[P_MOSTW], a)
-    for j in 0 .. 44 { p[j] = k[j] }
+    for j in 0 .. 45 { p[j] = k[j] }
     n = get2(c, i * CELL_ + 12)
     col = get2(c, i * CELL_ + 10)
     # what the columns before the last one take of it
@@ -420,6 +421,7 @@ fn opens_(p, w, a) {
     n = value_in(a, "id")
     if kind(n) == 2 and p[P_MARKN] < 2000 { m = p[P_MARKN] * 12 set4(p[P_MARKS], m, kept(p, n)) set4(p[P_MARKS], m + 4, len(n)) set4(p[P_MARKS], m + 8, p[P_Y]) p[P_MARKN] = p[P_MARKN] + 1 }
     if w == "br" { return new_line_(p) }
+    if w == "main" and p[P_MAIN] == 0 { end_line(p) p[P_MAIN] = p[P_Y] }
     if is_block(w) { block(p, w) }
     k = heading(w)
     if k > 0 { p[P_SIZE] = 32 - k * 3 - (k > 1) * 2 p[P_BOLD] = 2 return 0 }
