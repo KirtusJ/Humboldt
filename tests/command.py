@@ -98,8 +98,17 @@ with tempfile.TemporaryDirectory() as d:
     # A library: only what is used of it becomes part of the program. Its mistakes have their own lines.
     text('data UNUSED = "nobody asks for this"\nconst K = 5\nfn twice(n) { return n * 2 }\nfn never() { return twice(1) }\n', 'lib.txt'); u = text('use lib\nfn main() { return twice(K) }\n', 'u.txt')
     assert go('run', u) == b'10\n' and go('make', u) and len(content(d + '/u.hb')) < 40 and go('show', d + '/u.hb').startswith(b'# ' + hashlib.sha256(content(d + '/u.hb')).hexdigest().encode())
-    text('const K = 5\nfn twice(n) { return n * qq }\n', 'lib.txt'); assert 'in the library, line 2' in go('run', u, status=2)
-    assert 'cannot be read: nolib' in go('run', text('use nolib\nfn main() { return other() }', 'v.txt'), status=2)
+    text('const K = 5\nfn twice(n) { return n * qq }\n', 'lib.txt'); assert 'in library lib, line 2: fn twice' in go('run', u, status=2)
+    # A library that is missing is a mistake even if nothing is used of it. One can use others, also in a circle.
+    for t in ('fn main() { return other() }', 'fn main() { return 1 }'): assert 'cannot be read: nolib' in go('run', text('use nolib\n' + t, 'v.txt'), status=2)
+    text('# first\nuse two, three\nfn one(n) { return two(n) + 1 }\n', 'one.txt'); text('use one\nfn two(n) { return three(n) * 2 }\nfn back(n) { return one(n) }', 'two.txt'); text('\nfn three(n) { return n + 7 }\nfn wrong(n) {\n return m }\n', 'three.txt')
+    assert go('run', text('use one\nfn main() { return back(1) }', 'v.txt')) == b'17\n' and 'in library three, line 4' in go('run', text('use one\nfn main() { return wrong(1) }', 'v.txt'), status=2)
+    text('use gone\nfn three(n) { return n }\n', 'three.txt'); assert 'cannot be read: gone' in go('run', text('use one\nfn main() { return back(1) }', 'v.txt'), status=2)
+    # A constant product may reach exactly the lowest number, and no number further.
+    for i in range(1, 63):
+        for a in (1, -1):
+            assert go('run', text(f'const V = {a << i} * {-a << 63 - i}\nfn main() {{ return V }}')) == b'-9223372036854775808\n'
+            go('run', text(f'const V = {a << i} * {a << 63 - i}\nfn main() {{ return V }}'), status=2); go('run', text(f'const V = {a << i} * {-(a << 63 - i) - a}\nfn main() {{ return V }}'), status=2)
     # Mistakes of the text that an earlier compiler overlooked.
     for t in ('if 1 garbage { return 12 } return 0', 'if 1 { return 123abc } return 0', 'for i in 0 .. 3 { for i in 0 .. 3 { } }', 'put("\\x4")', "return '\\xg0'", 'put("' + 'x' * 60001 + '")'): go('run', text('fn main() { ' + t + ' }'), status=2)
     assert go('run', text('fn main() { i = 5 s = 0 for i in i - 5 .. i { s += 1 } return s }')) == b'5\n'

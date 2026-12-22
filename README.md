@@ -14,9 +14,9 @@ echo 'fn main(text) { put(decimal(count(text, 10)), " lines\n") }' > lines.txt
 ./humboldt run lines.txt README.md
 ```
 
-The command is one file: [`humboldt`](humboldt) for Linux and [`humboldt.exe`](humboldt.exe) for Windows, both for x86-64 and below 400 KB. It needs nothing else: no Rust, C, Python or C library. It is itself written in Humboldt, apart from a gate of 4.2 KB, or 5.4 KB on Windows, and it builds itself.
+The command is one file: [`humboldt`](humboldt) for Linux and [`humboldt.exe`](humboldt.exe) for Windows, both for x86-64 and about 410 KB. It needs nothing else: no Rust, C, Python or C library. It is itself written in Humboldt, apart from a gate of 4.6 KB, or 6.0 KB on Windows, and it builds itself.
 
-This is an alpha, version 0.3. It is tested on Linux and Windows after every change. Two reviews found serious mistakes in version 0.2. They are repaired, and [written down](acr/04_Reviews.md). Do not rely on it where a mistake would hurt.
+This is an alpha, version 0.4. It is tested on Linux and Windows after every change. Reviews found serious mistakes in versions [0.2](acr/04_Reviews.md) and [0.3](acr/05_Review_of_0.3.md). They are repaired and written down there. Do not rely on it where a mistake would hurt.
 
 [One page](src/page.txt) · [Evidence](acr/03_Steelman.md) · [Reviews](acr/04_Reviews.md) · [Format](docs/HB03.md) · [Machine code](docs/EH02.md) · [Tests](tests/README.md) · [Artwork](design/README.md) · [License](LICENSE)
 
@@ -93,6 +93,8 @@ python3 tests/bootstrap.py "target/release/hh run"
 
 To change a part, edit its `.hn` file, run `humboldt make` on it, and build.
 
+A text can begin with `use name`. Then it can use what `name.txt` beside it holds, and the program contains only what it uses of that.
+
 ## On a chip
 
 [`device`](device) is a static library with one C function. The checker and the machine take 8,366 bytes of program memory on a Cortex-M4, 9,700 on a Cortex-M0+ and 10,760 on RISC-V, and 1.8 to 2.4 KB of stack. [`heater.c`](device/heater.c) shows the idea: the firmware stays in C, and the rule that decides when to heat is a program that can be replaced while the heater runs.
@@ -106,6 +108,8 @@ To change a part, edit its `.hn` file, run `humboldt make` on it, and build.
 - On Linux the kernel is a second wall behind the gate. It lets the process open only files in the folders you gave, if it has Landlock (5.13 or later). Windows has no such wall here.
 - `humboldt.exe` is not signed, so Windows may warn before it starts.
 - A folder given to `serve` or `mcp` is the one that exists at the first run. If it is replaced by another of the same name, start again.
-- There are no fractions, no maps and no libraries. Values other than integers, bytes and lists do not exist.
+- There are no fractions and no maps. Values other than integers, bytes and lists do not exist.
+- A library is text beside the program. There is no collection of libraries yet.
+- With `put`, a program's answer is its exit status: 0 to 255, and any other answer becomes 255. In version 0.3 an answer of 256 looked like a success. Give 0 for success, and write counts to the output.
 
 It is named after the Humboldt penguin and after Alexander and Wilhelm von Humboldt. Kirtus Justus created and named it. [AI acknowledgements](ACKNOWLEDGEMENTS.md)

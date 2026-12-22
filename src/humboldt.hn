@@ -1,4 +1,4 @@
-# 41434e5409f2cbd5ef01b5f2747c54d8b6531336c3c54327fc2c817c731545f6
+# b3d16d8c861c5eed7a906f9424b8c9885d69196886f8795e161a22174def4769
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -238,17 +238,44 @@ fn input(name) {
 fn open(o, name) {
     d = load(name)
     if kind(d) == 0 { wrong("this file cannot be read: ", name); return nil }
-    p = understood(d, libraries(d, name))
+    m = libraries(d, name)
+    if kind(m) == 1 { return nil }
+    p = understood(d, m)
     p[NAME] = name
     if p[PROGRAM] == 0 { mistake(p); return nil }
     # The notes are read now, because later this process may open no files.
     if kind(p[TEXT]) == 0 and name != "-" { p[NOTES] = read(notesname(name)) p[MORE] = libraries(p[NOTES], name) }
     return p
 }
-# A text can begin with lines like `use gui, net`. They name files beside it, gui.txt or gui.hn. Returns all of them in one.
+# A text can begin with lines like `use gui, net`. They name files beside it, gui.txt or gui.hn, which can begin like
+# that too. Returns all of them in one, each behind a line with its name, or nil if there are none, or 0 if one is missing.
 fn libraries(t, name) {
     if kind(t) == 0 { return nil }
-    all = nil
+    all = wanted(t, name, "")
+    at = 0
+    # What a library asks for comes behind it.
+    while kind(all) == 2 {
+        at = section(all, at)
+        if at == len(all) { return all }
+        at = find(all, '\n', at) + 1
+        more = wanted(all[at : section(all, at)], name, all)
+        if kind(more) == 1 { return 0 }
+        if kind(more) == 2 { all = more }
+    }
+    return all
+}
+data MARK = "# library "
+data INSIDE = ", in the library, line "
+# The place of the next line that names a library.
+fn section(all, at) {
+    while at < len(all) {
+        if starts(all[at : len(all)], MARK) { return at }
+        at = least(find(all, '\n', at) + 1, len(all))
+    }
+    return len(all)
+}
+# `all`, and what text t asks for if it is not there yet. nil if that is nothing.
+fn wanted(t, name, all) {
     at = 0
     while at < len(t) {
         e = find(t, '\n', at)
@@ -256,14 +283,28 @@ fn libraries(t, name) {
             at += 4
             while at < e {
                 i = least(find(t, ',', at), e)
-                d = library(name, tight(t[at : i]))
-                if kind(d) == 2 { if kind(all) == 0 { all = d } else { all = join(all, "\n", d) } }
+                l = tight(t[at : i])
                 at = i + 1
+                if known(all, l) { continue }
+                d = library(name, l)
+                if kind(d) == 0 { return 0 }
+                all = join(all, join(MARK, l, "\n"), join(d, "\n", ""))
             }
         } else if at < e { if t[at] != '#' and t[at] != '\r' { break } }
         at = e + 1
     }
+    if len(all) == 0 { return nil }
     return all
+}
+fn known(all, l) {
+    at = 0
+    loop {
+        at = section(all, at)
+        if at == len(all) { return 0 }
+        e = find(all, '\n', at)
+        if all[at + len(MARK) : e] == l { return 1 }
+        at = e
+    }
 }
 fn library(name, l) {
     a = 0
@@ -273,6 +314,25 @@ fn library(name, l) {
     if kind(d) == 0 { d = read(join(name[0 : a], l, ".hn")) }
     if kind(d) == 0 { wrong("this library cannot be read: ", l) }
     return d
+}
+# A mistake in a library has the line in all of them. Which one is it, and which line there?
+fn located(p, m) {
+    i = 0
+    while starts(m[i : len(m)], INSIDE) == 0 { i += 1 if i == len(m) { return m } }
+    n = number(m[i + len(INSIDE) : len(m)])
+    all = p[MORE]
+    at = 0
+    name = ""
+    line = 0
+    while n > 0 {
+        e = find(all, '\n', at)
+        line += 1
+        if starts(all[at : e], MARK) { name = all[at + len(MARK) : e] line = 0 }
+        at = least(e + 1, len(all))
+        n -= 1
+    }
+    all = m[i + len(INSIDE) : len(m)]
+    return join(join(m[0 : i], ", in library ", name), join(", line ", decimal(line), ""), all[find(all, ':', 0) : len(all)])
 }
 fn tight(d) {
     d = trim(d)
@@ -320,7 +380,7 @@ fn compile(p) {
     }
     n = host(6, ANSWER)
     out = host(6, OUTPUT)
-    if n < 0 { p[LINES] = out; p[CODE] = 0 - n; return 0 }
+    if n < 0 { p[LINES] = located(p, out); p[CODE] = 0 - n; return 0 }
     p[PROGRAM] = out[0 : n]
     p[LINES] = out[n : len(out)]
 }
@@ -913,7 +973,7 @@ data VERSION = "2026-07-28"
 data OLDER = "2025-11-25\02025-06-18\02025-03-26\0"
 data ABOUT = "Humboldt runs small programs in a confined machine: no files, no network, limited steps and memory. Call table first: it is one page and enough to write programs. A mistake is reported with its line."
 data TOOLS = "{\"name\":\"table\",\"description\":\"How to write Humboldt programs, one page.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},
-{\"name\":\"run\",\"description\":\"Check a program and run it once. Returns its output, or its answer if it has no put.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"program\":{\"type\":\"string\",\"description\":\"The text of a program, or its bytes in hexadecimal\"},\"input\":{\"type\":\"string\",\"description\":\"Text for the first parameter of main\"},\"input_hex\":{\"type\":\"string\",\"description\":\"The same as bytes in hexadecimal\"},\"steps\":{\"type\":\"integer\",\"description\":\"Stop after this many steps, if that is less than the limit of the server\"}},\"required\":[\"program\"]}},
+{\"name\":\"run\",\"description\":\"Check a program and run it once. Returns its output, or its answer if it has no put.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"program\":{\"type\":\"string\",\"description\":\"The text of a program, or its bytes in hexadecimal\"},\"input\":{\"type\":\"string\",\"description\":\"Text for the first parameter of main, which is nil without it\"},\"input_hex\":{\"type\":\"string\",\"description\":\"Instead of input: bytes in hexadecimal\"},\"steps\":{\"type\":\"integer\",\"description\":\"Stop after this many steps, if that is less than the limit of the server\"}},\"required\":[\"program\"]}},
 {\"name\":\"make\",\"description\":\"Turn the text of a program into its bytes.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"program\":{\"type\":\"string\"}},\"required\":[\"program\"]}},
 {\"name\":\"show\",\"description\":\"Show the instructions of a program with their lines.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"program\":{\"type\":\"string\"}},\"required\":[\"program\"]}}"
 
@@ -922,7 +982,7 @@ fn server(o) {
     for i in 0 .. len(s) {
         p = open(o, o[WORDS][i])
         if kind(p) == 0 { return 2 }
-        r = translate(p, o[POWERS], 1, 0)
+        r = translate(p, o[POWERS], 0x81, 0)
         if r != 0 { return complain(p, "refused", r) }
         notes(p)
         s[i] = p
@@ -1070,19 +1130,21 @@ fn call(o, s, r, q) {
         p[NAME] = "the program"
         if p[PROGRAM] == 0 { result(r, join(join("line ", decimal(p[CODE]), ": "), p[LINES], "\n"), 1); return 0 }
         # To make or show a program is not to run it.
-        e = translate(p, (name != "run") * 0xdf, 1, 0)
+        e = translate(p, (name != "run") * 0xdf, 0x81, 0)
         if e != 0 { result(r, report(p, "refused", e), 1); return 0 }
     }
     if name == "make" { result(r, join(join(tohex(p[PROGRAM]), "\n", decimal(len(p[PROGRAM]))), " bytes, SHA-256 ", hash(p[PROGRAM])), 0); return 0 }
     if name == "show" { result(r, listed(p), 0); return 0 }
     i = member(j, a, "input")
     h = member(j, a, "input_hex")
-    x = ""
+    if i >= 0 and h >= 0 { failed(r, -32602, "input or input_hex, not both"); return 0 }
+    # As with the command, an input that is not given is nil.
+    x = nil
     if i >= 0 { x = text(j, i) } else if h >= 0 { 
         x = text(j, h)
         if kind(x) == 2 { h = len(trim(x)); x = unhex(x); if len(x) == 0 and h > 0 { failed(r, -32602, "input_hex has to be pairs of hexadecimal digits"); return 0 } }
     }
-    if kind(x) == 0 { failed(r, -32602, "an input has to be text"); return 0 }
+    if kind(x) == 0 and (i >= 0 or h >= 0) { failed(r, -32602, "an input has to be text"); return 0 }
     k = o[POWERS]
     n = o[STEPS]
     if own == 0 {
@@ -1095,7 +1157,9 @@ fn call(o, s, r, q) {
             if number(t) < n { o[STEPS] = number(t) }
         }
     }
-    e = launch(o, p, one(x), "")
+    l = list(0)
+    if kind(x) != 0 { l = one(x) }
+    e = launch(o, p, l, "")
     o[POWERS] = k
     o[STEPS] = n
     ended(r, p, e)

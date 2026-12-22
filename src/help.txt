@@ -10,7 +10,8 @@ humboldt runs small checked programs.
   humboldt version                  0.4.0
 
 PROGRAM is a program, or text that is turned into one first. INPUT is a file,
-- for standard input, or =TEXT for the text itself.
+- for standard input, or =TEXT for the text itself. A text that begins with
+`use NAME` can use what NAME.txt beside it holds.
 
   --steps N        stop after N steps. The default is 1000000000
   --memory N       give it N bytes. The default is 268435456

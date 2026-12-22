@@ -1,6 +1,6 @@
 # Steelman
 
-The best case for Humboldt 0.3, as its author would make it. Two [reviews of version 0.2](04_Reviews.md) broke parts of the first case. What they broke is repaired here or no longer claimed.
+The best case for Humboldt 0.4, as its author would make it. Reviews of version [0.2](04_Reviews.md) and [0.3](05_Review_of_0.3.md) broke parts of the first cases. What they broke is repaired here or no longer claimed.
 
 ## The claim
 
@@ -12,11 +12,11 @@ A second claim says what this is for:
 
 ## The case for it
 
-**Little has to be trusted, and it is named.** A program becomes machine code through a [translator](../src/x64.hn) that nobody has to trust. A [receiver](../src/eh02.hn) of 1,432 bytes judges the result by rules that each concern one instruction or one jump. What it accepts runs in a cell of memory behind a [gate](../src/gate.s) of 4,184 bytes on Linux and 5,416 on Windows. For keeping a program inside its cell, the gate and the receiver are the parts that count, and below them the system and the processor.
+**Little has to be trusted, and it is named.** A program becomes machine code through a [translator](../src/x64.hn) that nobody has to trust. A [receiver](../src/eh02.hn) of 1,432 bytes judges the result by rules that each concern one instruction or one jump. What it accepts runs in a cell of memory behind a [gate](../src/gate.s) of 4,576 bytes on Linux and 5,960 on Windows. For keeping a program inside its cell, the gate and the receiver are the parts that count, and below them the system and the processor.
 
 This is worth more than it sounds. In October 2026 two mistakes in the compiler of Wasmtime became known that could let programs out of their sandbox [1]. Humboldt's translator can make the same kind of mistake, and the receiver then refuses its code.
 
-**On Linux there is a second wall.** If the gate has a hole, the kernel still ends the process for anything the gate has no need for, and keeps every file outside the given folders closed. A test makes the running process ask for such things: 67 requests were answered as they should be. The test exists because the first form of this wall had a gap that nobody had looked for.
+**On Linux there is a second wall.** If the gate has a hole, the kernel still ends the process for anything the gate has no need for, and keeps every file outside the given folders closed. A test makes the running process ask for such things: 77 requests were answered as they should be. The test exists because the first form of this wall had a gap that nobody had looked for.
 
 **A step is bounded work.** Every loop and call counts, no way through the code runs more than 32,000 bytes without counting, and a power costs by the size of what it is handed and gives. Version 0.2 lacked the last two and could lose count below zero. Counting is hard to get right: Wasmtime had a mistake of the same kind this year [2], and had to add a cost for what programs hand to their host [3].
 
@@ -59,10 +59,10 @@ Against the same loops in an interpreter this is a large gain. Python's librarie
 
 ## Weakest points
 
-1. One author wrote every implementation, the rules and the tests. They could share a mistake. The reviews found the gate wrong in several places, and where one review finds that much, another may find more. Version 0.3 has not been reviewed.
+1. One author wrote every implementation, the rules and the tests. They could share a mistake, and once they did: three machines agreed on a wrong rule about memory in version 0.3 until a review read it. Each review so far has found something serious, so another may too.
 2. Speculative execution is argued about, not tested. A guessed branch cannot form an address outside the cell. Nothing is claimed for other ways a processor can leak.
 3. The power to start commands gives a program everything its user can do. The powers to read and write are limited to a folder by the system.
-4. The second wall exists on Linux only. It is off for programs that may start commands, and it does not limit files if the command has to write one by its name. On Windows, code that overflows its stack also ends the whole command and not only its cell.
+4. The second wall exists on Linux only. It is off for programs that may start commands.
 5. The trial had one run for each model, tasks by the same author and models from one company. Its first inputs are lost, because they depended on Python's hash seed. The programs were scored again on new ones.
 6. The chips were emulated.
 7. There are 75 other languages for AI models. Nobody has asked for this one yet.
@@ -77,7 +77,7 @@ Against the same loops in an interpreter this is a large gain. Python's librarie
 | A model from another maker that cannot write programs from the page | "A model" shrinks to "these models" |
 | A language with the same small trusted part, speed and size | The need is already met |
 
-In version 0.2 the first two rows had happened: F1 and F7 for "never ends", F5 for the second.
+In version 0.2 the first two rows had happened: F1 and F7 for "never ends", F5 for the second. In version 0.3 a program could give up an object that was still in use, and read what came after it. That was H1. It stayed in its cell, but its answer was wrong.
 
 ## Sources
 

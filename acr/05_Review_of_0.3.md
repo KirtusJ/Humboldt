@@ -48,3 +48,16 @@ Kirtus Justus passed on four observations while version 0.4 was being made. All 
 | The largest whole numbers are refused in decimal and accepted in hexadecimal | Both go up to 9,223,372,036,854,775,807. Constants are calculated with all 64 bits |
 | A program that uses `put` and returns 256 looks like a success | An exit status is 0 to 255. Every other answer becomes 255 |
 | Comparing nil with `==` stops the program, which the page barely mentions | The page says it where it introduces nil |
+
+## A look at version 0.4 before it was finished
+
+A fourth review looked at commit `ae1dff2` on Windows and Linux. Its reviewers include Tern and Fennel, who also took part in the second one. It built both commands and got the same bytes, and repeated the tests. Three more observations came through Kirtus Justus.
+
+| Finding | Change |
+|---|---|
+| `-4611686018427387904 * 2` as a constant is refused as too large, though the result, -9223372036854775808, is a number | Right, and so was every product of this value: 124 of 124 were refused. The compiler compared with the limit above 0. Repaired |
+| A program that names a missing library and uses nothing of it runs, with status 0 | A missing library is a mistake with status 2 |
+| A library cannot use another library, and the page does not say so | It can now, also in a circle. A mistake is reported with the name of the library and the line in it |
+| The tool server takes text and hexadecimal at once and ignores one of them. An input that is missing is empty | Two are refused. A missing one is nil, as with the command |
+| The new exit status needs a note for whoever relied on the old one | It is in the README |
+| The README still says version 0.3, no libraries, and below 400 KB | Brought up to date |
