@@ -65,7 +65,10 @@ fn line(s, l) {
     s[4] = s[4] + k - i
     if compiled { return program(s, f) }
     if own { n = number(f) if n == 8 { part(s, host(6, PART, 8)) part(s, "") return 0 } part(s, host(6, PART, n + 1)) part(s, host(6, PART, n)) return 0 }
-    part(s, need(f))
+    # on the system itself these files lie under the names of the parts
+    d = read(f)
+    if kind(d) == 0 { d = need(l[i + 1 : k]) }
+    part(s, d)
     part(s, "")
     return 0
 }

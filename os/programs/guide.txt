@@ -5,7 +5,7 @@ const S_AT = 1
 const S_TEXT = 2
 const S_LONG = 3        # height of all of it
 data NAMES = "The system\0Write a program\0The language\0What the system offers\0What windows offer\0"
-data FROM = "guide/1.txt\0guide/2.txt\0page.txt\0lib/os.txt\0lib/gui.txt\0"
+data FROM = "pages/1.txt\0guide/2.txt\0page.txt\0lib/os.txt\0lib/gui.txt\0"
 fn main() {
     g = ui("Guide", 820, 560, 0)
     s = list(4)

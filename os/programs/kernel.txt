@@ -427,6 +427,13 @@ fn power(k, p) {
         set4(t, r + KINDS, get4(t, r + KINDS) << 8 & 0xffffff00 | 1)
         return call(k, p, 1)
     }
+    if n == 6 {
+        # other programs: the business of server 9
+        w = get8(t, r + ASKS)
+        if w < 0 or w > 14 { return end(k, p, 39) }
+        set8(t, r + ASKS, CALL | 9 << 8 | w << 16)
+        return call(k, p, 9)
+    }
     return end(k, p, 39)
 }
 # Value i that p gave: an integer, nil, or bytes. Those are copied, if they are not too many.
@@ -1014,6 +1021,7 @@ fn find_part(k, name) {
         i += 2
     }
     if name == "kernel" { return 3 }
+    if name == "receiver" { return 1 }
     return -1
 }
 fn part(k, p) {

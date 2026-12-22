@@ -9,7 +9,7 @@ const NUMBER_ = 4       # of the process
 const TIMES_ = 5        # so many times it was started
 fn main() {
     clock_set()
-    l = list(10)
+    l = list(11)
     l[0] = service("screen", ALL | DEVICES | SERVES | SEES, 1 << 30, 1)
     l[1] = service("keys", ALL | DEVICES, 1 << 24, 0)
     l[2] = service("disk", ALL | DEVICES | SERVES, 1 << 26, 0)
@@ -18,11 +18,12 @@ fn main() {
     l[5] = service("net", ALL | SERVES, 1 << 28, 1)
     l[6] = service("usb", ALL | DEVICES | SERVES, 1 << 26, 0)
     l[7] = service("fat", ALL | SERVES, 1 << 28, 1)
-    l[8] = service("desk", ALLRIGHTS - DEVICES, 1 << 28, 1)
-    for i in 0 .. 9 { launch(l[i]) }
+    l[8] = service("maker", ALL | SERVES | STARTS, 1 << 30, 2)
+    l[9] = service("desk", ALLRIGHTS - DEVICES, 1 << 28, 1)
+    for i in 0 .. 10 { launch(l[i]) }
     loop {
         m = wait(-1)
-        if what(m) == -2 { for i in 0 .. 9 { if arg(m, 0) >> (l[i][NUMBER_] & 63) & 1 { once_more(l[i]) } } }
+        if what(m) == -2 { for i in 0 .. 10 { if arg(m, 0) >> (l[i][NUMBER_] & 63) & 1 { once_more(l[i]) } } }
     }
 }
 fn service(name, rights, memory, level) {

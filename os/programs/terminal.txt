@@ -262,7 +262,7 @@ fn words_of(t) {
     }
     return w
 }
-data HELP = "\x03ls\x01 [folder]           what is in it         \x03cd\x01 folder       go there\n\x03cat\x01 file              show it               \x03edit\x01 file       change it\n\x03cp\x01 from to           copy a file           \x03mv\x01 from to      give it another name or place\n\x03rm\x01 name              remove it             \x03mkdir\x01 folder    make one\n\x03find\x01 text [folder]   files that have it    \x03write\x01 file text \x02one line into a file\n\x03run\x01 file [input...]  run a program         \x03make\x01 file       only turn text into a program\n\x03ps\x01                   what runs             \x03stop\x01 number     end it\n\x03open\x01 program [file]  start one with windows\n\x03get\x01 address [file]     fetch from the web    \x03ping\x01 name       is it there?\n\x03net\x01                  our address           \x03off  restart\x01\n\x03date  space  memory  log  clear  version\x01\n\nA program gets nothing but its inputs. Behind its name you can allow more:\n  --read FOLDER  --write FOLDER  --allow time random files windows net system\n  --steps N  --memory N  --output FILE\nAn input is a file, or =TEXT. Tab finishes names, Ctrl+C ends a program.\n"
+data HELP = "\x03ls\x01 [folder]           what is in it         \x03cd\x01 folder       go there\n\x03cat\x01 file              show it               \x03edit\x01 file       change it\n\x03cp\x01 from to           copy a file           \x03mv\x01 from to      give it another name or place\n\x03rm\x01 name              remove it             \x03mkdir\x01 folder    make one\n\x03find\x01 text [folder]   files that have it    \x03write\x01 file text \x02one line into a file\n\x03run\x01 file [input...]  run a program         \x03make\x01 file       only turn text into a program\n\x03ps\x01                   what runs             \x03stop\x01 number     end it\n\x03open\x01 program [file]  start one with windows\n\x03get\x01 address [file]     fetch from the web    \x03ping\x01 name       is it there?\n\x03net\x01                  our address           \x03off  restart\x01\n\x03build\x01 [folder]        make the system anew   \x03boot\x01 file       start with it from now on\n\x03date  space  memory  log  clear  version\x01\n\nA program gets nothing but its inputs. Behind its name you can allow more:\n  --read FOLDER  --write FOLDER  --allow time random files windows net system programs\n  --steps N  --memory N  --output FILE\nAn input is a file, or =TEXT. Tab finishes names, Ctrl+C ends a program.\n"
 fn obey(s, c, w, n) {
     a = w[1]
     if c == "help" { return say(s, HELP) }
@@ -276,9 +276,10 @@ fn obey(s, c, w, n) {
     if c == "space" { return space(s) }
     if c == "memory" { return memory(s) }
     if c == "net" { return net_state(s) }
+    if c == "build" { return build(s, a) }
     if c == "off" or c == "restart" { ask(DESK | LEAVE << 8, (c == "off") * 2, nil, nil) return 0 }
     if n < 2 {
-        if c == "run" or c == "cat" or c == "rm" or c == "mkdir" or c == "cp" or c == "mv" or c == "edit" or c == "find" or c == "stop" or c == "open" or c == "make" or c == "write" or c == "get" or c == "ping" { return wrong(s, "this needs a name: ", c) }
+        if c == "run" or c == "cat" or c == "rm" or c == "mkdir" or c == "cp" or c == "mv" or c == "edit" or c == "find" or c == "stop" or c == "open" or c == "make" or c == "write" or c == "get" or c == "ping" or c == "boot" { return wrong(s, "this needs a name: ", c) }
         return wrong(s, "there is no command ", c)
     }
     if c == "run" or c == "make" { return run(s, w) }
@@ -289,6 +290,7 @@ fn obey(s, c, w, n) {
     if c == "open" { f = nil if n > 2 { f = full(s, w[2]) } if kind(ask(DESK | LAUNCH << 8, a, f, nil)) == 0 { wrong(s, "there is no program ", a) } return 0 }
     if c == "stop" { return stop(s, number(a)) }
     if c == "get" { return get_url(s, w) }
+    if c == "boot" { return boot(s, a) }
     if c == "ping" { return ping(s, a) }
     if c == "find" { f = here(s) if n > 2 { f = full(s, w[2]) } return find_in(s, a, f) }
     if n < 3 { return wrong(s, "this needs two names: ", c) }
@@ -415,9 +417,51 @@ fn into(s, a, b) {
     return b
 }
 fn cp(s, a, b) {
+    x = ask(FILES | FACTS << 8, a, nil, nil)
+    if kind(x) == 2 { if x[0] == A_FOLDER {
+        if starts(join3(b, "/", ""), join3(a, "/", "")) { return wrong(s, "a folder cannot be copied into itself: ", b) }
+        n = copy_all(s, a, b)
+        return line(s, join3(decimal(n), " files", ""))
+    } }
     d = read(a)
     if kind(d) == 0 { return wrong(s, "this cannot be read: ", a) }
     if kind(write(into(s, a, b), d)) == 0 { wrong(s, "this could not be written: ", b) }
+}
+# Folder a with everything in it. How many files
+fn copy_all(s, a, b) {
+    ask(FILES | FOLDER << 8, b, nil, nil)
+    l = list_of(a)
+    at = 0
+    n = 0
+    while at < len(l) {
+        x = inside_of(a, name_in(l, at))
+        y = inside_of(b, name_in(l, at))
+        if l[at + 2] == A_FOLDER { n += copy_all(s, x, y) } else if copy_one(x, y) { n += 1 } else { wrong(s, "this could not be copied: ", x) }
+        at = after(l, at)
+    }
+    return n
+}
+fn copy_one(x, y) { d = read(x) if kind(d) != 2 { return 0 } return kind(write(y, d)) == 1 }
+# The system in folder f, or the one that runs, becomes a new file for the next start.
+fn build(s, f) {
+    if kind(f) != 2 { f = "/system" } else { f = full(s, f) }
+    t = join4("run \"", f, "/build.txt\" \"", join4(f, "/system.txt\" =efi --read \"", f, "\" --allow programs log --memory 500000000 --steps 1000000000000 --output /new.efi"))
+    run(s, words_of(t))
+}
+# File f is what the machine starts with from now on. The one before is kept.
+fn boot(s, f) {
+    d = read(full(s, f))
+    if kind(d) != 2 { return wrong(s, "this cannot be read: ", f) }
+    if len(d) < 1000 { return wrong(s, "this is no system: ", f) }
+    if d[0 : 2] != "MZ" { return wrong(s, "this is no system: ", f) }
+    l = list_of("/disks")
+    at = 0
+    n = 0
+    o = ""
+    while at < len(l) { x = join3("/disks/", name_in(l, at), "/EFI/BOOT/BOOTX64.EFI") if kind(ask(FILES | FACTS << 8, x, nil, nil)) == 2 { n += 1 o = x } at = after(l, at) }
+    if n != 1 { return wrong(s, "there has to be one disk with a system, and there are ", decimal(n)) }
+    if not copy_one(o, join3(o[0 : len(o) - 3], "OLD", "")) or kind(write(o, d)) != 1 { return wrong(s, "it could not be written: ", o) }
+    line(s, "The next start uses it. The one before is BOOTX64.OLD beside it.")
 }
 fn mv(s, a, b) { if kind(ask(FILES | RENAME << 8, a, into(s, a, b), nil)) == 0 { wrong(s, "this could not be moved: ", a) } }
 fn edit(s, f) { if kind(ask(DESK | LAUNCH << 8, "text", f, nil)) == 0 { wrong(s, "the program Text could not be started", "") } }
@@ -594,6 +638,7 @@ fn allowed(w) {
     if w == "windows" { return SYSTEM | TIMES | 1 << 8 + SCREEN | 1 << 8 + DESK }
     if w == "net" { return SYSTEM | TIMES | RANDOMS | 1 << 8 + NET }
     if w == "system" { return SYSTEM | SEES }
+    if w == "programs" { return 1 << 6 | 1 << 8 + MAKER }
     return 0
 }
 fn start_it(s, code) {

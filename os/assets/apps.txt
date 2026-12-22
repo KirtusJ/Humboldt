@@ -1,7 +1,7 @@
 # The programs a person can start: name | title | what it does | what it may do beside having windows | memory in MiB
 # files: all files. own: only the file it is given. net: the network. sees: all processes. space: how full the disk is. start: other programs with no
-# more rights than its own. manages: settings, and programs in windows with the rights of this list.
-terminal|Terminal|Type commands and run programs|files net sees start manages|512
+# more rights than its own. programs: power 6 of the language. manages: settings, and programs in windows with the rights of this list.
+terminal|Terminal|Type commands and run programs|files net sees start manages programs|512
 files_|Files|Look through your files|files manages|128
 text|Text|Write text and programs|own|256
 web|Web|Read pages from the network|net start|512

@@ -51,6 +51,7 @@ fn main() {
     ask(SCREEN | EVENT << 8, -2, nil, nil)
     serve(DESK)
     remember(s)
+    log("ready after ") log(decimal(now() / 1000000)) log(" ms\n")
     loop { turn(s) }
 }
 # The settings from the last time
@@ -171,6 +172,7 @@ fn rights_of(words) {
     if has(words, "sees") { r = r | SEES }
     if has(words, "start") { r = r | STARTS }
     if has(words, "space") { r = r | 1 << 8 + FILES }
+    if has(words, "programs") { r = r | 1 << 6 | 1 << 8 + MAKER }
     if has(words, "manages") { r = r | MANAGES }
     return r
 }

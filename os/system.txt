@@ -6,6 +6,7 @@ program disk programs/disk.txt
 program usb programs/usb.txt
 program files programs/files.txt
 program fat programs/fat.txt
+program maker programs/maker.txt
 program card programs/card.txt
 program net programs/net.txt
 program fetch programs/fetch.txt
@@ -25,8 +26,8 @@ program pictures programs/pictures.txt
 own make 6
 own x64 4
 own page.txt 8
-file guide/1.txt guide/1.txt
-file guide/2.txt guide/2.txt
+file pages/1.txt guide/1.txt
+file pages/2.txt guide/2.txt
 file apps.txt assets/apps.txt
 file calculator.icon assets/icons/calculator.icon
 file chat.icon assets/icons/chat.icon
@@ -52,6 +53,9 @@ file sans assets/fonts/IBMPlexSans-Regular.ttf
 file bold assets/fonts/IBMPlexSans-SemiBold.ttf
 file mono assets/fonts/IBMPlexMono-Regular.ttf
 file serif assets/fonts/IBMPlexSerif-Medium.ttf
+file build.txt build.txt
+file system.txt system.txt
+file gate/gate.bin gate/gate.bin
 # sources
 file lib/browse.txt lib/browse.txt
 file lib/crypto.txt lib/crypto.txt
@@ -98,6 +102,7 @@ file programs/guide.txt programs/guide.txt
 file programs/ice.txt programs/ice.txt
 file programs/kernel.txt programs/kernel.txt
 file programs/keys.txt programs/keys.txt
+file programs/maker.txt programs/maker.txt
 file programs/monitor.txt programs/monitor.txt
 file programs/net.txt programs/net.txt
 file programs/pictures.txt programs/pictures.txt
