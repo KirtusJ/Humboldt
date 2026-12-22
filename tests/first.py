@@ -494,7 +494,7 @@ def ends(b): return b == 3 or b >> 4 == 1 or b == 0x86
 
 if __name__ == '__main__':
     sys.setrecursionlimit(10000)
-    try: file, notes = Compiler(open(sys.argv[1]).read()).compile()
+    try: file, notes = Compiler(open(sys.argv[1], encoding='utf-8').read()).compile()
     except Bad as e: sys.exit(f'{sys.argv[1]}: {e}')
     open(sys.argv[2], 'wb').write(file)
     print(f'{sys.argv[2]}: {len(file)} bytes')

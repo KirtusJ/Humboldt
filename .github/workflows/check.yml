@@ -6,7 +6,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: chmod +x humboldt && ./humboldt version
       - name: The command builds itself and the Windows version
         run: |
@@ -29,7 +29,7 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: ./humboldt.exe version
       - run: python tests/gate.py ./humboldt.exe
       - run: python tests/command.py ./humboldt.exe

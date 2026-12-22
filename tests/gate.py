@@ -83,7 +83,7 @@ STARTS = MOST + '''    host(6, 6, l) host(6, 0, x) host(6, 1, "\\0\\x84\\0")
 '''
 n = 0
 with tempfile.TemporaryDirectory() as d:
-    def text(s, name='p.txt'): open(f'{d}/{name}', 'w').write(s); return f'{d}/{name}'
+    def text(s, name='p.txt'): open(f'{d}/{name}', 'w', newline='', encoding='utf-8').write(s); return f'{d}/{name}'
     def go(s, *a, powers=('programs',), **k):
         global n; n += 1
         return run('run', text(s), *a, *[w for p in powers for w in ('--allow', p)], **k)

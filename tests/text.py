@@ -90,10 +90,10 @@ with tempfile.TemporaryDirectory() as d:
         h, p = program(k); out = []; e = dict(ENV, out=out); exec(p, e)
         try: e['main'](); want = ''.join(f'{v} ' for v in out) + 'end\n'
         except Stop: want = None
-        open(d + '/p.txt', 'w').write(h); r = subprocess.run([*H, 'run', d + '/p.txt', '--steps', '20000000'], capture_output=True, text=True)
+        open(d + '/p.txt', 'w', newline='', encoding='utf-8').write(h); r = subprocess.run([*H, 'run', d + '/p.txt', '--steps', '20000000'], capture_output=True, text=True)
         if r.returncode == 2 and any(w in r.stderr for w in ('too many values', 'constant is too large', 'division by zero')): wide += 1; continue
         ok = r.stdout == want if want is not None else r.returncode == 1 and 'stopped' in r.stderr
-        if not ok: open('/tmp/different.txt', 'w').write(h); sys.exit(f'program {k} differs, see /tmp/different.txt\nPython   {want}\nHumboldt {r.stdout}{r.stderr}')
+        if not ok: open('different.txt', 'w').write(h); sys.exit(f'program {k} differs, see different.txt\nPython   {want}\nHumboldt {r.stdout}{r.stderr}')
         ran += 1; stopped += want is None
 assert stopped < ran * 2 // 3
 print(f'{stopped} of them stop, because a number does not fit or is divided by zero. {wide} more were refused, because they need too many registers or a constant part fails')

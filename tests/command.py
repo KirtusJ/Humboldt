@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as d:
         assert r.stdout.decode() == ''.join(want) + f'{good} of {count} files fit\n' and r.returncode == (good < count or count == 0), (r, lines)
 for b in (b'', b'4294967295', b'1a', b'-1', b'1\n2', b'99999999999'): assert 'a number' in go('run', P + 'limit.hb', '-', stdin=b, status=1)
 with tempfile.TemporaryDirectory() as d:
-    def text(s, name='p.txt'): open(f'{d}/{name}', 'w', newline='').write(s); return f'{d}/{name}'
+    def text(s, name='p.txt'): open(f'{d}/{name}', 'w', newline='', encoding='utf-8').write(s); return f'{d}/{name}'
     def content(p): return open(p, 'rb').read()
     # The example of the page, against Python's Counter with ties by value.
     page = go('table').decode(); assert page == open(ROOT + '/src/page.txt').read()
@@ -48,10 +48,10 @@ with tempfile.TemporaryDirectory() as d:
     # Notes belong to one program, and a listing turns back into the same bytes.
     for p in [P + x for x in sorted(os.listdir(P))] + [ROOT + '/src/' + x for x in sorted(os.listdir(ROOT + '/src'))]:
         if not p.endswith('.hb'): continue
-        b = content(p); t = open(p[:-1] + 'n').read(); assert t[2:66] == hashlib.sha256(b).hexdigest(), p
+        b = content(p); t = open(p[:-1] + 'n', encoding='utf-8').read(); assert t[2:66] == hashlib.sha256(b).hexdigest(), p
         assert go('show', p).decode() == t
         go('make', text(go('show', p, '--plain').decode()), d + '/again.hb'); assert content(d + '/again.hb') == b, p
-        go('make', text(t), d + '/again.hb'); assert content(d + '/again.hb') == b and open(d + '/again.hn').read() == t, p
+        go('make', text(t), d + '/again.hb'); assert content(d + '/again.hb') == b and open(d + '/again.hn', encoding='utf-8').read() == t, p
     # The thermostat against a model, with its state in a file.
     for t in range(1 if WINE else 4):
         k = f'{d}/keep{t}'; on = wait = 0; x = 200
