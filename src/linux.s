@@ -167,6 +167,14 @@ os_lock:
     xor   r8d, r8d
     mov   eax, 157                      # prctl
     syscall
+    # If the kernel ends it, no copy of its memory goes to a file or, with a limit of exactly 1, to another program.
+    push  1
+    push  1
+    mov   edi, 4                        # RLIMIT_CORE
+    mov   rsi, rsp
+    mov   eax, 160                      # setrlimit
+    syscall
+    add   rsp, 16
     cmp   dword ptr [rsp], 1
     jne   3f
     # Landlock keeps every file outside the folders closed, whatever name is asked for. Its first version has 13
