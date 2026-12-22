@@ -104,6 +104,21 @@ pub fn ways(t: &mut Translator, receiver: &[u8], count: u64, seed: u64) {
     let own = t.code(receiver, 0, 1).expect("the receiver is refused");
     let mut judge = native::Arena::new();
     judge.load(&own);
+    // Every number a count can have, in both forms, with its jump to the right place and beside it. Only 1 to 127 count down.
+    for form in [&[][..], &[0x40, 0xb8, 1, 2, 3, 4]] {
+        for n in 0..=255u8 {
+            for (op, off) in [(0x82, 0), (0x82, 1), (0x82, -1), (0x82, 64), (0x83, 0), (0x72, 0)] {
+                let mut c = [form, &[0x49, 0x83, 0xee, n, 0x0f, op]].concat();
+                c.extend((-64 - c.len() as i32 - 4 + off).to_le_bytes());
+                c.push(0xc3);
+                let fine = op == 0x82 && off == 0 && (1..128).contains(&n);
+                let rust = eh02::receive(&c, &mut vec![0u16; c.len()]).is_ok();
+                let (end, _) = judge.run(receiver, &[&c], &[], 1 << 20, 50, 1 << 30, 100);
+                let humboldt = matches!(end, native::End::Returned(1, 1));
+                if (rust, humboldt) != (fine, fine) { println!("DIFFERENT: {c:02x?} should be {fine}, Rust {rust}, Humboldt {humboldt}"); std::process::exit(1) }
+            }
+        }
+    }
     let mut r = random::Random(0x452821e638d01377 ^ seed << 32);
     let (mut accepted, mut long) = (0, 0);
     for i in 0..count {

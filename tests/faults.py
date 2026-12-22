@@ -8,7 +8,7 @@ It needs what assembly.py and cargo need. A random change can leave everything a
 second form lists what no test noticed, for somebody to look at, and always ends with status 0.
 
 Many of the faults are ones this project had: the reviews in acr/04_Reviews.md found them."""
-import os, random, re, shutil, subprocess, sys, tempfile, time
+import os, random, re, shutil, signal, subprocess, sys, tempfile, time
 if not __debug__: sys.exit('Run Python without -O.')
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); RANDOM = sys.argv[1:2] == ['--random']; only = '' if RANDOM else sys.argv[1] if len(sys.argv) > 1 else ''
 GATE = ['tests/gate.py', './humboldt']; FUZZ = ['target/release/hh', 'fuzz', 'src/x64.hb', '30000', '5']; RECEIVERS = ['target/release/hh', 'receivers', 'src/x64.hb', 'src/eh02.hb', '60000', '5']
@@ -26,6 +26,7 @@ faults = [
     ('powers cost one step whatever they are handed', 'gate.s', '    add   rsi, rax\n2:  dec   ecx\n    jns   1b\n    call  pay', '2:  dec   ecx\n    jns   1b\n    call  pay', GATE),
     ('the receiver works for nothing', 'gate.s', '    mov   r14, [rbx + STEPS]\n    cmp   byte ptr [rbx + ANSWER], 36', '    cmp   byte ptr [rbx + ANSWER], 36', GATE),
     ('a zero byte hides the end of a name', 'gate.s', '    test  ecx, ecx\n    jnz   refuse\n    pop   rdx', '    pop   rdx', GATE),
+    ('the last cell looks for another behind it', 'gate.s', '    cmp   r12, rdx\n    jae   1f\n', '    cmp   r12, rdx\n    ja    1f\n', GATE),
     ('received code is not asked for', 'gate.s', '    cmp   qword ptr [rbx + ANSWER], 1\n    jne   2f\n', '', GATE),
     ('arguments beyond 4 GiB', 'gate.s', '    lea   rax, [rsi + rcx]\n    shr   rax, 32\n    jnz   refuse\n', '', GATE),
     ('files outside the folder', 'linux.s', '1:  push  10 ', '1:  push  2 ', COMMAND),
@@ -35,17 +36,20 @@ faults = [
     ('the wall has a gap for one way to open files', 'linux.s', '    mov   [rsp + BYNAME - FILTER + 12], ecx\n', '', WALL),
     ('the kernel does not know the folders', 'linux.s', '    cmp   dword ptr [rsp], 1\n    jne   3f\n', '    jmp   3f\n', WALL),
     ('files in the folder for reading can be emptied', 'linux.s', '    or    r12d, 0x4000\n', '', WALL),
+    ('random bytes only as many as Linux gives at once', 'linux.s', '    sub   rsi, rax\n    jmp   1b\n2:  ret', '    sub   rsi, rax\n2:  ret', COMMAND),
     ('commands are not waited for', 'linux.s', '    mov   eax, 61                       # wait4\n', '    mov   eax, 39\n', GATE),
     ('any length without counting', 'eh02.hn', 'const LONGEST = 32000 ', 'const LONGEST = 3200000 ', WAYS),
     ('a jump over a count is measured from the count', 'eh02.hn', 'if get2(ways, w * 2) < way { set2(ways, w * 2, way) }', 'set2(ways, w * 2, 0)', WAYS),
     ('a jump back without a count', 'eh02.hn', 'if marks[t] > 127 { return 0 - 1 } return 0 }', 'return 0 - 1 }', RECEIVERS),
     ('code can write r14', 'eh02.hn', 'const WIDE = 0x3fe5', 'const WIDE = 0x7fe5', RECEIVERS),
+    ('a count can add steps', 'eh02.hn', 'if k == 0 or k > 127 or', 'if k == 0 or k > 128 or', WAYS),
     ('addresses below the memory', 'eh02.hn', '    if n == 7 { if c[k + 5] > 127 { return 0 } }\n', '', RECEIVERS),
     ('no check of an index', 'x64.hn', '    rr(g, 0x139, i, 0)\n    stub(g, 3, RANGE)\n}', '    rr(g, 0x139, i, 0)\n}', FUZZ),
     ('products can be too large', 'x64.hn', 'if o < 3 { stub(g, 0, 35) }', 'if o < 2 { stub(g, 0, 35) }', ['matrix']),
     ('no check of a kind', 'x64.hn', 'if mode == 2 { test(g, r, need, m) }', 'if mode == 3 { test(g, r, need, m) }', FUZZ),
     ('the smallest number divided by -1', 'x64.hn', '    p = skip(g, 5)\n    rr(g, 0x189, 2, 0)\n    rr(g, 0x1f7, 2, 3)\n    stub(g, 0, 35)\n    here(g, p)\n', '    p = skip(g, 5)\n    here(g, p)\n', ['matrix']),
     ('a kind is lost across a call', 'x64.hn', 'if m >> k & 0x10000 != 0 { handkind(g, y, k) }', '', FUZZ),
+    ('a register nobody set keeps what was there', 'x64.hn', '        m = m >> 1\n', '        m = m << 1\n', FUZZ),
     ('blocks of 257 bytes', 'x64.hn', 'since + 256', 'since + 257', ['blocks']),
     ('plus binds like a comparison of bits', 'make.hn', '+\\x90\\x05-', '+\\x90\\x03-', TEXT),
     ('not less becomes greater', 'make.hn', "if k == '<' { return GE }", "if k == '<' { return '>' }", TEXT),
@@ -74,7 +78,7 @@ def change(R, f, s):
     end = lines.index('#[cfg(test)]') if '#[cfg(test)]' in lines else len(lines)
     while True:
         i = R.randrange(1, end); l = lines[i]; code = l.split('//')[0] if f.endswith('.rs') else re.split(r'#(?=\s)', l)[0]
-        if not code.startswith('    ') or 'assert' in code or code.lstrip().startswith(('.', 'data ', '///')): continue
+        if not code.startswith('    ') or not code.strip() or 'assert' in code or code.lstrip().startswith(('.', 'data ', '///')): continue
         kind = R.randrange(3); new = None
         if kind == 0 and (asm or re.fullmatch(r'\s+[\w.\[\]() *+]+ [-+|&]?= [^{}]*|\s+[\w.]+\([^{}]*\)[?;]*', code.rstrip())) and not re.match(r'\s*(let|ret|\w+:)\b', code): new = ''
         if kind == 1:
@@ -89,7 +93,11 @@ def change(R, f, s):
 missed = []; done = 0
 with tempfile.TemporaryDirectory() as d:
     shutil.copytree(ROOT, d + '/h', ignore=shutil.ignore_patterns('target', '.git', '__pycache__')); os.chdir(d + '/h'); env = dict(os.environ, CARGO_TARGET_DIR=d + '/h/target', PYTHONDONTWRITEBYTECODE='1', HUMBOLDT_TEST_SECONDS='20')
-    def sh(*a): return subprocess.run([sys.executable, *a] if a[0].endswith('.py') else a, capture_output=True, text=True, errors='replace', env=env, timeout=600)
+    def sh(*a):
+        with subprocess.Popen([sys.executable, *a] if a[0].endswith('.py') else a, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors='replace', env=env, start_new_session=True) as p:
+            try: o, e = p.communicate(timeout=120 if RANDOM else 600)
+            except subprocess.TimeoutExpired: os.killpg(p.pid, signal.SIGKILL); raise
+            return subprocess.CompletedProcess(a, p.returncode, o, e)
     def built(*a): r = sh(*a); assert r.returncode == 0, (a, r.stdout[-500:], r.stderr[-1500:]); return r
     built('cargo', 'build', '--release'); good = d + '/humboldt'; shutil.copy('humboldt', good)
     built(good, 'make', 'tests/host/dump.txt', 'dump.hb')
@@ -101,10 +109,11 @@ with tempfile.TemporaryDirectory() as d:
         if f.endswith('.rs'): built('cargo', 'build', '--release'); return
         if f.endswith('.s'): built('tests/assembly.py', '--write'); built(good, 'make', 'src/build.hn'); lenient()
         else: built(good, 'make', 'src/' + f)
-        built(good, 'run', 'lenient.hb', '--read', 'src', '--allow', 'programs', '--output', 'new'); os.chmod('new', 0o755); os.replace('new', 'humboldt')
+        r = sh(good, 'run', 'lenient.hb', '--read', 'src', '--allow', 'programs', '--output', 'new')
+        if r.returncode: return 'the build'          # the receiver refuses what the changed translator makes, or something stops
+        os.chmod('new', 0o755); os.replace('new', 'humboldt')
     def notices(t):
-        if t == ['build']: return sh(good, 'run', 'src/build.hb', '--read', 'src', '--allow', 'programs', '--output', 'new').returncode
-        try: return sh(*t).returncode
+        try: return sh(good, 'run', 'src/build.hb', '--read', 'src', '--allow', 'programs', '--output', 'new').returncode if t == ['build'] else sh(*t).returncode
         except subprocess.TimeoutExpired: return 1
     lenient(); files = ['gate.s', 'linux.s', 'eh02.hn', 'x64.hn', 'make.hn', 'humboldt.hn', '../core/src/machine.rs', '../core/src/check.rs']
     if RANDOM: R = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1); faults = [(None, files[i % len(files)], None, None, None) for i in range(int(sys.argv[2]))]
@@ -115,10 +124,11 @@ with tempfile.TemporaryDirectory() as d:
         if RANDOM: what, s = change(R, f, s); tests = tests_of(f)
         else: assert s.count(old) == 1, (what, s.count(old)); s = s.replace(old, new); tests = {'matrix': [[HH, 'matrix', 'src/x64.hb', 'dump.hb']], 'blocks': [[HH, 'edge', 'src/x64.hb']]}.get(test[0], [test])
         open(p, 'w').write(s); by = ''
-        try: make(f)
+        try: by = make(f) or ''
         except (AssertionError, subprocess.TimeoutExpired):
             if not RANDOM: raise
-            by = 'nothing, it cannot be built'
+            by = 'nothing, it cannot be made'
+        assert RANDOM or not by, what
         for t in tests:
             if by: break
             if notices(t): by = ' '.join(t[:2] if t[0] in (HH, 'cargo') else t[:1]).replace('target/release/', '')

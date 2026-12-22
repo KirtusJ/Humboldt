@@ -118,7 +118,7 @@ with tempfile.TemporaryDirectory() as d:
     p = text('fn main(w, i) { o = command(w, i) n = len(o) - 1 put(o[0 : n], decimal(o[n])) }'); q = text('fn main(a, b) { put(a, "|", b) return 3 }', 'q.txt')
     for _ in range(EACH // 4):
         a, b = (''.join(R.choice('ab\\\\"" \t.&%^é') for _ in range(R.randrange(8))) for _ in 'ab'); i = R.randbytes(R.choice([0, 5, 70000]))
-        open(d + '/w', 'wb').write(b'\0'.join(x.encode() for x in (ONE, 'run', q, '-', '=' + a))); assert go('run', p, d + '/w', '-', '--allow', 'commands', stdin=i) == i + b'|' + a.encode() + b'3', a
+        open(d + '/w', 'wb').write(b'\0'.join(x.encode() for x in (ONE, 'run', q, '-', '=' + a)) + R.choice([b'', b'\0'])); assert go('run', p, d + '/w', '-', '--allow', 'commands', stdin=i) == i + b'|' + a.encode() + b'3', a
     assert go('run', p, '=no such command', '=', '--allow', 'commands') .endswith(b'127')
     if WINDOWS:
         for w in ('x.bat', 'X.CMD', 'x.bat. .', 'a b.Bat '): assert 'said no' in go('run', p, '=' + w, '=', '--allow', 'commands', status=1), w
@@ -127,6 +127,9 @@ with tempfile.TemporaryDirectory() as d:
         open(d + '/w', 'wb').write(b'sh\0-c\0kill -9 $$'); assert go('run', p, d + '/w', '=', '--allow', 'commands') == b'137'
     assert go('run', text('fn main() { return time() > 1700000000000 and len(random(9)) == 9 and random(16) != random(16) }'), '--allow', 'time', '--allow', 'random') == b'1\n'
     assert abs(int(go('run', text('fn main() { return time() }'), '--allow', 'time')) / 1000 - time.time()) < 20
+    # More random bytes than Linux gives at once, and a program for the tool server that does not exist.
+    assert go('run', text('fn main() { r = random(34000000) return count(r[33600000 : len(r)], 0) < 9000 }'), '--allow', 'random') == b'1\n'
+    assert 'none.hb' in go('mcp', d + '/none.hb', status=2)
     # Mistakes outside the program.
     for a in (['run'], ['run', d + '/none'], ['nothing', 'x'], ['run', p, '--steps'], ['run', p, '--steps', 'x'], ['run', p, '--allow', 'all'], ['run', p, '--allow', ''], ['run', p, '1', '2', '3', '4', '5'], ['make', text('fn main() { x = y }', 'y.txt')]): go(*a, status=2)
     mistakes = {'fn main() { x = y }': ':1: this name has no value yet, at y', 'fn main(d) {put(decimal(1))': ':1: this { is not closed', 'fn main() {\n    if 1 { return 2\n}\nfn f() { return 3 }': ':1: this { is not closed',
@@ -136,4 +139,4 @@ with tempfile.TemporaryDirectory() as d:
     assert go('run', text('48423033 000000 01 8110 11 ff'), '=abcd') == b'4\n' and go('code', P + 'words.hb')[:1] == b'\xe9'
     for t in ('HB03', 'HB02' + '\0' * 9, 'HB0'): assert 'does not start with HB03' in go('run', '=' + t if '\0' not in t else text(t), status=1) and 'HB03' in go('serve', text(t), status=1)
     go('make', text('fn main(a) {\r\n    # why\r\n    return len(a)\r\n}\r\n', 'crlf.txt')); assert content(d + '/crlf.hb') == bytes.fromhex('48423033000000 01 8110 11 ff')
-done(n, 560 if WINE else 1500 if WINDOWS else 1700, 'uses of the command as expected')
+done(n, 570 if WINE else 1700, 'uses of the command as expected')

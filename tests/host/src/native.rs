@@ -105,7 +105,8 @@ pub const HEAP: usize = 1 << 31;
 const SPAN: usize = 7 << 30;
 const STACK: usize = 1 << 20;
 
-pub struct Arena { base: *mut u8, code: *mut u8, stack: *mut u8, room: usize }
+pub struct Arena { base: *mut u8, code: *mut u8, stack: *mut u8, room: usize,
+    soil: u64 }
 pub enum End { Returned(u64, u64), Stopped(u32), Faulted }
 
 extern "C" fn on_fault(_: i32, _: *mut c_void, ctx: *mut c_void) {
@@ -127,7 +128,7 @@ impl Arena {
             let stack = m.add(SPAN + CODE + 0x2000);
             // Addresses can lie up to 128 bytes before the arena, where nothing may be.
             let m = m.add(4096);
-            let a = Arena { base: m, code: m.add(SPAN), stack: stack.add(STACK), room: 0 };
+            let a = Arena { base: m, code: m.add(SPAN), stack: stack.add(STACK), room: 0, soil: 0 };
             mprotect(stack as *mut c_void, STACK, 3);
             a.map(0, 0x1000);
             a.map(0x10000, 0xff0000);
@@ -178,6 +179,17 @@ impl Arena {
         self.map(HEAP, memory + 4096);
         self.map(0x6000_0000, output + 4096);
         self.room = memory;
+        if depth < 100 && memory < 1 << 16 {
+            // Small runs find rubbish where a real gate gives zeros, so that code which relies on something it never
+            // wrote is noticed: kinds and plausible values in the frames, and more in the memory for objects.
+            self.soil += 1;
+            let mut x = self.soil.wrapping_mul(0x9e3779b97f4a7c15) | 1;
+            let mut rubbish = |n: usize| (0..n).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 32) as u8 & 3 }).collect::<Vec<u8>>();
+            let (values, frames, heap) = (rubbish(24), rubbish((depth + 1) * 216 + 128), rubbish(memory));
+            self.write(40, &values);
+            self.write(0x10000, &frames);
+            self.write(HEAP, &heap);
+        }
         self.write(0x0100_0000, file);
         for i in 0..4 {
             let d = inputs.get(i);

@@ -48,6 +48,8 @@ The review also had two new programs written from the page by its two reviewers.
 | G4 | A zero byte in a file name hid what followed it | Refused |
 | G5 | The answer of a program that writes nothing appeared as its output | See the last row above |
 
+Two more were in new parts of version 0.3 and never in a published version. The first form of the second wall left one way to open files, and with a folder given it left all of them. And when the kernel ended the process, a copy of its memory went to a file, or on Ubuntu to a program that collects such copies, which took minutes. A test on a real Ubuntu machine showed that.
+
 ## What the reviews could not find
 
 Neither found a program that leaves its cell, an instruction the receivers judge wrongly, or a difference between the two receivers. The audit read the receivers line by line. This is worth something, and it is not proof. Both reviews were made with AI models, as Humboldt was.

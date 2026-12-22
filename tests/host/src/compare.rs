@@ -118,7 +118,7 @@ pub fn machine_code(a: &[String]) {
                                 let mut c = prefix.to_vec();
                                 c.push(rex);
                                 if op > 255 { c.push(0x0f) }
-                                c.extend([op as u8, modrm, *s, 5, 0, 0, if op & 1 == *s as u32 >> 2 & 1 { 0x80 } else { 0 }, 1]);
+                                c.extend([op as u8, modrm, *s, 5, 0, 0, if op & 1 == *s as u32 >> 2 & 1 { 0x80 } else { 0x7f }, 1]);
                                 c.resize(16, 0);
                                 many.extend(c);
                             }

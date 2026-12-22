@@ -125,6 +125,10 @@ with tempfile.TemporaryDirectory() as d:
     program('fn main(a) { return f(number(a)) } fn f(n) { if n == 0 { return 7 } return f(n - 1) }')
     assert go(ask, d + '/x', '=900') == b'7\n' and int(go(ask, d + '/x', '=1100')) == -38 & 255
 
+    # A program that starts itself, until no cell is left: the command has the first, and three more can nest.
+    itself = 'fn main(x) { ' + STARTS.replace('"\\0\\x84\\0"', '"\\x40\\x84\\0"').replace('host(6, 6, l) host(6, 5, x)', 'set8(l, 32, 64) host(6, 6, l) host(6, 5, x) host(6, 0, x)') + ' if host(6, 7, c) != 0 { return host(6, 8) & 255 } return 100 + host(6, 8) }'
+    program(itself); assert go(itself, d + '/x') == b'139\n'
+
     # [G1] What a program leaves in a cell is not for the next one. Two programs, one process.
     program('fn main() { put("a secret of the first program") }')
     one, two = text('fn main(x) { ' + STARTS + ' return host(6, 7, c) }', 'one.txt'), text('fn main() { put("got: ", host(6, 10)) }', 'two.txt')
@@ -151,9 +155,11 @@ with tempfile.TemporaryDirectory() as d:
         access = [l.split()[1][:3] for l in maps.splitlines()]; assert not any('w' in a and 'x' in a for a in access), maps
         assert '[stack]' in maps and maps.count('r-xp') >= 4, maps; n += 3
         p.stdin.close(); assert p.wait(10) == 0
+        # Less address space than it needs to start.
+        import resource; r = subprocess.run([*H, 'version'], capture_output=True, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))); assert r.returncode == 70 and b'cannot run here' in r.stderr and not r.stdout, r; n += 1
         # A command that writes more than fits is waited for, and so is one that fails.
         p = subprocess.Popen([*H, 'run', text('fn main() { i = 0 while i < 40 { command("sh\\0-c\\0exit 3", "") i += 1 } log("now\\n") i = 0 while i < 300000000 { i += 1 } }'), '--allow', 'commands', '--allow', 'log'], stderr=subprocess.PIPE)
         assert p.stderr.readline() == b'now\n'; kids = subprocess.run(['ps', '--ppid', str(p.pid), '-o', 'stat='], capture_output=True, text=True).stdout; p.kill(); p.wait(); assert not kids.strip(), kids; n += 1
         assert 'no memory left' in go('fn main() { return len(command("head\\0-c\\05000000\\0/dev/zero", "")) }', '--memory', '1000000', powers=('commands',), status=1)
         assert 'Seccomp' in open('/proc/self/status').read()
-done(n, 65 if WINDOWS else 71, 'attacks and uses of powers as expected')
+done(n, 67 if WINDOWS else 73, 'attacks and uses of powers as expected')
