@@ -14,7 +14,7 @@ echo 'fn main(text) { put(decimal(count(text, 10)), " lines\n") }' > lines.txt
 ./humboldt run lines.txt README.md
 ```
 
-The command is one file of 389 KB for Linux on x86-64. It needs nothing else: no Rust, C, Python or libc. It is itself written in Humboldt, apart from a gate of 3,120 bytes, and it builds itself.
+The command is one file of 389 KB for Linux on x86-64. It needs nothing else: no Rust, C, Python or libc. It is itself written in Humboldt, apart from a gate of 3,256 bytes, and it builds itself.
 
 This is an alpha, version 0.2. Nobody outside the project has reviewed it. Do not rely on it where a mistake would hurt.
 

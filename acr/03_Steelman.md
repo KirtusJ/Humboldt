@@ -10,7 +10,7 @@ A second claim says what this is for:
 
 ## The case for it
 
-**Little has to be trusted, and it is named.** A program becomes machine code through a [translator](../src/x64.hn) that nobody has to trust. A [receiver](../src/eh01.hn) of 1,770 bytes judges the result by rules that each concern one instruction or one jump. What it accepts runs in a cell of memory behind a [gate](../src/gate.s) of 3,120 bytes. For keeping a program inside its cell, the gate and the receiver are the parts that count, and below them the kernel and the processor.
+**Little has to be trusted, and it is named.** A program becomes machine code through a [translator](../src/x64.hn) that nobody has to trust. A [receiver](../src/eh01.hn) of 1,770 bytes judges the result by rules that each concern one instruction or one jump. What it accepts runs in a cell of memory behind a [gate](../src/gate.s) of 3,256 bytes. For keeping a program inside its cell, the gate and the receiver are the parts that count, and below them the kernel and the processor.
 
 **The rules hold up.** Two receivers written in different languages gave the same verdict on 5 million altered images and on 89,653,248 combinations of prefix, operation and operands. The 143,303 forms they accept mean the same to Capstone, a disassembler that knows nothing of these rules. 1.6 million altered images that were still acceptable were run, whatever they did. None changed its code or ended the process. Twenty images made by hand attack the gate with forged addresses and lengths. They ended in their own cell.
 

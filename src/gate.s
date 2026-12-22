@@ -86,6 +86,11 @@ _start:
     mov   edi, [rbx + 32]
     jmp   quit
 die:
+    mov   edi, 2
+    lea   rsi, [rip + SORRY]
+    mov   edx, OFFSET SORRYEND - SORRY
+    mov   eax, 1
+    syscall
     mov   edi, 70
 quit:
     mov   eax, 231                      # exit_group
@@ -920,6 +925,9 @@ writeall:
 2:  xor   eax, eax
     ret
 
+SORRY:
+    .ascii "humboldt cannot run here. It needs Linux on x86-64 and reserves 40 GiB of address space, which it does not fill.\n"
+SORRYEND:
 POWERS:
     .word clock - _start, random - _start, log - _start, read - _start, write - _start, argument - _start, child - _start, start - _start
 SIGNALS:
