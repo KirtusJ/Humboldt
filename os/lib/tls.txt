@@ -1,6 +1,6 @@
-# TLS 1.3 (RFC 8446), as a client: X25519, ChaCha20-Poly1305 and SHA-256. The other side has to show a certificate that
+# TLS 1.3 (RFC 9846), as a client: X25519 or P-256, ChaCha20-Poly1305 or AES-128-GCM, and SHA-256. The other side has to show a certificate that
 # leads to one of the roots in the system, is valid now, and has the name that was asked for.
-use os, net, words, crypto
+use os, net, words, crypto, aes
 const T_C = 0           # the connection
 const T_IN = 1          # bytes that came
 const T_GOT = 2         # how many
@@ -19,10 +19,19 @@ const T_READ = 14
 const T_UNTIL = 15
 const T_NAME = 16
 const T_SECRET = 17     # what the keys for data that comes are made of
+const T_SECRETOUT = 18  # and those for data that goes
+const T_AES = 19        # the other side wants AES
+const T_FIRST = 20      # 64 random bytes of the first message
+const T_GROUP = 21      # 29 X25519, 23 P-256
+const T_COOKIE = 22
 
 # A secured connection to name, or a list whose T_WHY says what went wrong.
 fn secure(name, port, until) {
-    t = list(20)
+    t = list(23)
+    t[T_AES] = 0
+    t[T_FIRST] = random(64)
+    t[T_GROUP] = 29
+    t[T_COOKIE] = nil
     t[T_WHY] = nil
     t[T_IN] = bytes(40000)
     t[T_GOT] = 0
@@ -61,7 +70,8 @@ fn record_out(t, k, d) {
     p = bytes(len(d) + 1)
     paste(p, 0, d)
     p[len(d)] = k
-    paste(o, 5, sealed(t[T_KOUT], nonce_(t[T_NOUT], t[T_SOUT]), o[0 : 5], p))
+    if t[T_AES] { p = gcm_sealed(t[T_KOUT], nonce_(t[T_NOUT], t[T_SOUT]), o[0 : 5], p) } else { p = sealed(t[T_KOUT], nonce_(t[T_NOUT], t[T_SOUT]), o[0 : 5], p) }
+    paste(o, 5, p)
     t[T_SOUT] = t[T_SOUT] + 1
     return send_all(t[T_C], o)
 }
@@ -83,8 +93,8 @@ fn record_in(t) {
                 k = b[0]
                 d = bytes(l)
                 paste(d, 0, b[5 : 5 + l])
-                if kind(t[T_KIN]) == 2 and k == 23 {
-                    d = opened(t[T_KIN], nonce_(t[T_NIN], t[T_SIN]), b[0 : 5], d)
+                if kind(t[T_KIN]) != 0 and k == 23 {
+                    if t[T_AES] { d = gcm_opened(t[T_KIN], nonce_(t[T_NIN], t[T_SIN]), b[0 : 5], d) } else { d = opened(t[T_KIN], nonce_(t[T_NIN], t[T_SIN]), b[0 : 5], d) }
                     if kind(d) == 0 { return fail_(t, "the answer was changed on its way") }
                     t[T_SIN] = t[T_SIN] + 1
                     # the kind stands at the end, before zeros
@@ -136,47 +146,79 @@ fn alert_text(d) {
     if d[1] == 112 { return "the other side does not know this name" }
     return join3("the other side refused, reason ", decimal(d[1]), "")
 }
+# The first message. show: our half of the secret
 fn hello(t, show) {
     n = t[T_NAME]
-    b = bytes(400 + len(n))
+    c = t[T_COOKIE]
+    if kind(c) == 0 { c = "" }
+    b = bytes(500 + len(n) + len(c))
     b[0] = 1
     set2b(b, 4, 0x0303)
-    paste(b, 6, random(32))
+    paste(b, 6, t[T_FIRST][0 : 32])
     b[38] = 32
-    paste(b, 39, random(32))
-    paste(b, 71, "\0\x02\x13\x03\x01\0")
-    at = 79
+    paste(b, 39, t[T_FIRST][32 : 64])
+    # ChaCha20 first: without help from the processor it is faster
+    paste(b, 71, "\0\x04\x13\x03\x13\x01\x01\0")
+    at = 81
     # its name
-    set2b(b, at, 0)
     set2b(b, at + 2, len(n) + 5)
     set2b(b, at + 4, len(n) + 3)
     set2b(b, at + 7, len(n))
     paste(b, at + 9, n)
     at += 9 + len(n)
     paste(b, at, "\0\x2b\0\x03\x02\x03\x04")
-    paste(b, at + 7, "\0\x0a\0\x04\0\x02\0\x1d")
-    paste(b, at + 15, "\0\x0d\0\x12\0\x10\x04\x03\x05\x03\x08\x04\x08\x05\x08\x06\x04\x01\x05\x01\x06\x01")
-    paste(b, at + 37, "\0\x33\0\x26\0\x24\0\x1d\0\x20")
-    paste(b, at + 47, show)
+    paste(b, at + 7, "\0\x0a\0\x06\0\x04\0\x1d\0\x17")
+    paste(b, at + 17, "\0\x0d\0\x12\0\x10\x04\x03\x05\x03\x08\x04\x08\x05\x08\x06\x04\x01\x05\x01\x06\x01")
+    at += 39
+    set2b(b, at, 51)
+    set2b(b, at + 2, len(show) + 6)
+    set2b(b, at + 4, len(show) + 4)
+    set2b(b, at + 6, t[T_GROUP])
+    set2b(b, at + 8, len(show))
+    paste(b, at + 10, show)
+    at += 10 + len(show)
+    if len(c) > 0 { set2b(b, at, 44) set2b(b, at + 2, len(c)) paste(b, at + 4, c) at += 4 + len(c) }
     # it speaks HTTP/1.1
-    paste(b, at + 79, "\0\x10\0\x0b\0\x09\x08http/1.1")
-    at += 94
-    set2b(b, 77, at - 79)
+    paste(b, at, "\0\x10\0\x0b\0\x09\x08http/1.1")
+    at += 15
+    set2b(b, 79, at - 81)
     set2b(b, 2, at - 4)
     return b[0 : at]
 }
+# Both halves become the secret, or nil
+fn shared_secret(t) {
+    # they may want the other curve, or something repeated; once
+    for i in 0 .. 2 {
+        k = random(32)
+        if t[T_GROUP] == 29 { show = x25519(k, NINE) } else { k[0] = k[0] & 127 show = p256(k, nil) }
+        if kind(show) == 0 { return fail_(t, "something went wrong with the curve") }
+        m = hello(t, show)
+        told(t, m)
+        if not record_out(t, 22, m) { return fail_(t, "the connection broke") }
+        m = message(t)
+        if kind(m) == 0 { return nil }
+        p = their_share(t, m)
+        if kind(p) == 0 { return nil }
+        if kind(p) == 1 {
+            if i { return fail_(t, "the answer makes no sense") }
+            # what was said so far counts as its checksum
+            h = talk(t)
+            t[T_TALKED] = 0
+            told(t, "\xfe\0\0\x20")
+            told(t, h)
+            told(t, m)
+            record_out(t, 20, "\x01")
+            continue
+        }
+        told(t, m)
+        if t[T_GROUP] == 29 { s = x25519(k, p) if count(s, 0) == 32 { s = nil } } else { s = p256(k, p) if kind(s) == 2 { s = s[1 : 33] } }
+        if kind(s) == 0 { return fail_(t, "the answer makes no sense") }
+        return s
+    }
+}
 fn shake(t) {
-    k = random(32)
-    m = hello(t, x25519(k, NINE))
-    told(t, m)
-    if not record_out(t, 22, m) { return fail_(t, "the connection broke") }
-    m = message(t)
-    if kind(m) == 0 { return 0 }
-    p = their_share(t, m)
-    if kind(p) == 0 { return 0 }
-    told(t, m)
-    s = x25519(k, p)
-    if count(s, 0) == 32 { return fail_(t, "the answer makes no sense") }
+    s = shared_secret(t)
+    if kind(s) == 0 { return 0 }
     # secrets: first for the beginning, then for data
     zero = bytes(32)
     none_ = sha256("")
@@ -190,36 +232,42 @@ fn shake(t) {
     h = talk(t)
     # our end of it. The byte before it means nothing, but some boxes on the way expect it.
     record_out(t, 20, "\x01")
-    mine = c
-    t[T_KOUT] = expand(mine, "key", "", 32)
-    t[T_NOUT] = expand(mine, "iv", "", 12)
+    keys_out(t, c)
     f = bytes(36)
     f[0] = 20
     f[3] = 32
-    paste(f, 4, hmac(expand(mine, "finished", "", 32), h))
+    paste(f, 4, hmac(expand(c, "finished", "", 32), h))
     if not record_out(t, 22, f) { return fail_(t, "the connection broke") }
-    v = expand(e, "s ap traffic", h, 32)
-    keys_in(t, v)
-    c = expand(e, "c ap traffic", h, 32)
-    t[T_KOUT] = expand(c, "key", "", 32)
-    t[T_NOUT] = expand(c, "iv", "", 12)
-    t[T_SOUT] = 0
+    keys_in(t, expand(e, "s ap traffic", h, 32))
+    keys_out(t, expand(e, "c ap traffic", h, 32))
     return 1
 }
 data NINE = 09 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+fn key_of(t, v) { if t[T_AES] { return gcm_key(expand(v, "key", "", 16)) } return expand(v, "key", "", 32) }
 fn keys_in(t, v) {
     t[T_SECRET] = v
-    t[T_KIN] = expand(v, "key", "", 32)
+    t[T_KIN] = key_of(t, v)
     t[T_NIN] = expand(v, "iv", "", 12)
     t[T_SIN] = 0
 }
-# What the first answer shows of their secret
+fn keys_out(t, v) {
+    t[T_SECRETOUT] = v
+    t[T_KOUT] = key_of(t, v)
+    t[T_NOUT] = expand(v, "iv", "", 12)
+    t[T_SOUT] = 0
+}
+data ONCEMORE = "\xcf\x21\xad\x74\xe5\x9a\x61\x11\xbe\x1d\x8c\x02\x1e\x65\xb8\x91\xc2\xa2\x11\x16\x7a\xbb\x8c\x5e\x07\x9e\x09\xe2\xc8\xa8\x33\x9c"
+# What the first answer shows of their secret, or 1 if we have to begin again in another way
 fn their_share(t, m) {
     if m[0] != 2 or len(m) < 44 { return fail_(t, "the answer makes no sense") }
-    if m[6 : 38] == "\xcf\x21\xad\x74\xe5\x9a\x61\x11\xbe\x1d\x8c\x02\x1e\x65\xb8\x91\xc2\xa2\x11\x16\x7a\xbb\x8c\x5e\x07\x9e\x09\xe2\xc8\xa8\x33\x9c" { return fail_(t, "the other side only knows other ways to keep a secret") }
+    again_ = m[6 : 38] == ONCEMORE
     at = 39 + m[38]
     if at + 5 > len(m) { return fail_(t, "the answer makes no sense") }
-    if get2b(m, at) != 0x1303 { return fail_(t, "the other side only knows older ways to keep a secret") }
+    # our number comes back, and nothing is packed
+    if m[38] != 32 or m[at + 2] != 0 or m[39 : at] != t[T_FIRST][32 : 64] { return fail_(t, "the answer makes no sense") }
+    k = get2b(m, at)
+    if k != 0x1303 and k != 0x1301 { return fail_(t, "the other side only knows older ways to keep a secret") }
+    t[T_AES] = k == 0x1301
     end = at + 5 + get2b(m, at + 3)
     at += 5
     p = nil
@@ -229,7 +277,9 @@ fn their_share(t, m) {
         n = get2b(m, at + 2)
         if at + 4 + n > end { break }
         if k == 43 and n == 2 { new = get2b(m, at + 4) == 0x0304 }
-        if k == 51 and n == 36 { if get2b(m, at + 4) == 29 { p = m[at + 8 : at + 40] } }
+        if k == 44 and again_ { t[T_COOKIE] = copied(m[at + 4 : at + 4 + n]) p = 1 }
+        if k == 51 and again_ and n == 2 { p = get2b(m, at + 4) if p != 23 or t[T_GROUP] == 23 { return fail_(t, "the other side only knows other ways to keep a secret") } t[T_GROUP] = 23 p = 1 }
+        if k == 51 and not again_ and n > 4 { if get2b(m, at + 4) == t[T_GROUP] and n == 36 + (t[T_GROUP] == 23) * 33 { p = m[at + 8 : at + 4 + n] } }
         at += 4 + n
     }
     if not new or kind(p) == 0 { return fail_(t, "the other side only knows an older TLS") }
@@ -290,7 +340,11 @@ fn hear_(t) {
         if r[0] == 23 { if len(r[1]) > 0 { return r[1] } continue }
         if r[0] == 21 { if len(r[1]) == 2 { if r[1][1] == 0 { return "" } } return fail_(t, alert_text(r[1])) }
         # tickets for a later time are not used. New keys are.
-        if r[0] == 22 and len(r[1]) == 5 { if r[1][0] == 24 { keys_in(t, expand(t[T_SECRET], "traffic upd", "", 32)) } }
+        if r[0] == 22 and len(r[1]) == 5 { if r[1][0] == 24 {
+            keys_in(t, expand(t[T_SECRET], "traffic upd", "", 32))
+            # and ours, if they ask for it
+            if r[1][4] == 1 { record_out(t, 22, "\x18\0\0\x01\0") keys_out(t, expand(t[T_SECRETOUT], "traffic upd", "", 32)) }
+        } }
     }
 }
 

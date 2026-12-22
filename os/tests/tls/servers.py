@@ -1,10 +1,11 @@
-# servers for the TLS test: each port has another certificate or another way
+# servers for the TLS test: each port has another certificate or another way. Argument: a folder for the certificates; the
+# file root.crt there is what the system has to trust (assets/roots for the test). a.test and so on have to lead to this computer.
 import datetime,ssl,socket,threading,os,gzip,sys,ipaddress
 from cryptography import x509
 from cryptography.x509.oid import NameOID
 from cryptography.hazmat.primitives import hashes,serialization as S
 from cryptography.hazmat.primitives.asymmetric import ec,rsa,padding
-os.chdir('/tmp/t/tls'); now=datetime.datetime.now(datetime.timezone.utc); D=datetime.timedelta
+os.makedirs(sys.argv[1],exist_ok=True); os.chdir(sys.argv[1]); now=datetime.datetime.now(datetime.timezone.utc); D=datetime.timedelta
 def name(n): return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,n)])
 def cert(sub,key,iss,ikey,names=(),ca=False,h=hashes.SHA256(),a=-5,b=60,pss=False):
     c=x509.CertificateBuilder().subject_name(name(sub)).issuer_name(name(iss)).public_key(key.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now+D(days=a)).not_valid_after(now+D(days=b)).add_extension(x509.BasicConstraints(ca,None),True)
@@ -28,6 +29,7 @@ k9,c9=L[1]; L[9]=leaf('p256','a.test',k9,[c9[0],int2]); L[10]=L[1]; L[11]=L[1]; 
 def serve(n):
     key,chain=L[n if n in L else 1]; f=f'{n}.pem'; open(f,'wb').write(kpem(key)+b''.join(map(pem,chain)))
     x=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); x.load_cert_chain(f); x.minimum_version=ssl.TLSVersion.TLSv1_3
+    if n==12: x.set_ecdh_curve('prime256v1')
     if n==10: x.minimum_version=ssl.TLSVersion.TLSv1_2; x.maximum_version=ssl.TLSVersion.TLSv1_2
     s=socket.create_server(('127.0.0.1',9000+n),backlog=20)
     while 1:

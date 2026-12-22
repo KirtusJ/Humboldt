@@ -606,6 +606,34 @@ fn ecdsa(q, r, s, h) {
     g = point(f, times(f, big_in(c[size * 3 : size * 4], k), f[3]), times(f, big_in(c[size * 4 : size * 5], k), f[3]))
     return same_x(f, both_times(f, g, point(f, x, y), two_numbers(a, b)), r, o[0])
 }
+# Point q (4, x, y) of P-256, or its own first point if q is nil, times the number d of 32 bytes. As 4, x, y; nil if q is
+# no point there or the result is nowhere. How long it takes depends on d, so d is used for one connection only.
+fn p256(d, q) {
+    c = P256
+    f = field_of(big_in(c[0 : 32], 10))
+    if kind(q) == 0 { q = bytes(65) q[0] = 4 paste(q, 1, c[96 : 160]) }
+    if len(q) != 65 { return nil }
+    x = big_in(q[1 : 33], 10)
+    y = big_in(q[33 : 65], 10)
+    if q[0] != 4 or not big_less(x, f[0]) or not big_less(y, f[0]) { return nil }
+    x = times(f, x, f[3])
+    y = times(f, y, f[3])
+    if not on_curve(f, x, y, times(f, big_in(c[64 : 96], 10), f[3])) { return nil }
+    p = point(f, x, y)
+    p = both_times(f, p, p, two_numbers(d, bytes(32)))
+    if big_zero(p[2]) { return nil }
+    # x / z^2, y / z^3
+    n = bytes(40)
+    n[0] = 2
+    i = power_of(f, p[2], big_out(big_sub(f[0], n), 32))
+    n[0] = 1
+    z = times(f, i, i)
+    o = bytes(65)
+    o[0] = 4
+    paste(o, 1, big_out(times(f, times(f, p[0], z), n), 32))
+    paste(o, 33, big_out(times(f, times(f, p[1], times(f, z, i)), n), 32))
+    return o
+}
 fn on_curve(f, x, y, b) {
     # y^2 = x^3 - 3 x + b
     v = times(f, times(f, x, x), x)

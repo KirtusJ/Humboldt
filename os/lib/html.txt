@@ -103,7 +103,7 @@ fn new_layout(p, w) {
     p[P_WIDE] = smaller(w - p[P_LEFT] - 24, p[P_LEFT] + 760)
     p[P_IN] = p[P_LEFT]
     p[P_X] = p[P_IN] p[P_Y] = 20 p[P_LINE] = 0
-    p[P_INK] = T_INK p[P_LINK] = 0 p[P_BOLD] = 0 p[P_MONO] = 0 p[P_SIZE] = 16 p[P_PRE] = 0 p[P_GAP] = 0 p[P_DEEP] = 0 p[P_FORM] = -1 p[P_SPACE] = 1000
+    p[P_FACE] = 0 p[P_INK] = T_INK p[P_LINK] = 0 p[P_BOLD] = 0 p[P_MONO] = 0 p[P_SIZE] = 16 p[P_PRE] = 0 p[P_GAP] = 0 p[P_DEEP] = 0 p[P_FORM] = -1 p[P_SPACE] = 1000
     p[P_PICN] = 0
     p[P_SIZING] = 0 p[P_NEST] = 0 p[P_ENTRY] = -1 p[P_TALL] = 0 p[P_MAIN] = 0
 }

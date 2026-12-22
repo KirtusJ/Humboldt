@@ -1,0 +1,5 @@
+use aes
+fn main(k, a, b, c) {
+    if k == "seal" { put(gcm_sealed(gcm_key(a[0 : 16]), a[16 : 28], b, c)) return 0 }
+    if k == "open" { r = gcm_opened(gcm_key(a[0 : 16]), a[16 : 28], b, c) if kind(r) == 0 { put("broken") return 1 } put(r) return 0 }
+}

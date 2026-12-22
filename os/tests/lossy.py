@@ -41,8 +41,10 @@ def worse(f,send):
     elif a<LOSS*2: n['late']+=1; late.append((time.time()+R.random()*.05,f,send)); return
     elif a<LOSS*2.3: n['damaged']+=1; b=bytearray(f); b[R.randrange(14,len(b))]^=1<<R.randrange(8); f=bytes(b)
     send(f)
+FLOOD=int(os.environ.get('FLOOD','1'))
 import collections; n=collections.Counter(); late=[]; end=time.time()+T; vm=None; seen=[]
 to_vm=lambda f:q.sendto(f,VM); to_us=lambda f:os.write(tun,f)
+import signal; signal.signal(signal.SIGTERM,lambda *a:(print(dict(n),flush=True),os._exit(0)))
 print('ready',zlib.crc32(BIG),flush=True)
 while time.time()<end:
     r,_,_=select.select([tun,q],[],[],.01)
@@ -51,7 +53,8 @@ while time.time()<end:
         f=q.recv(4000); vm=f[6:12]
         if not dhcp(f): worse(f,to_us)
     for x in [x for x in late if x[0]<time.time()]: late.remove(x); x[2](x[1])
-    if vm and R.random()<.2:
+    for _ in range(FLOOD if vm else 0):
+        if R.random()>.2: continue
         # nonsense: half random, or a real packet with several bytes changed
         n['nonsense']+=1
         if seen and R.random()<.7:
@@ -60,7 +63,5 @@ while time.time()<end:
             if R.random()<.7 and len(b)>=34: b[24:26]=b'\0\0'; b[24:26]=struct.pack('!H',sum16(bytes(b[14:34])))
         else: b=vm+R.randbytes(6)+R.choice([b'\x08\0',b'\x08\6',b'\x86\xdd'])+R.randbytes(R.randrange(0,200))
         to_vm(bytes(b))
-    if tun in r and len(seen)<400:
-        pass
     if q in r and len(f)>40 and len(seen)<300: g=bytearray(f); g[0:6]=vm; seen.append(bytes(udp(vm,ME,YOU,53,R.choice([68,5353,1024]),R.randbytes(30)))); seen.append(bytes(vm+f[6:12]+f[12:26]+f[30:34]+f[26:30]+f[36:38]+f[34:36]+f[38:]))
 print(dict(n))

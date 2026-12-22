@@ -59,6 +59,8 @@ const C_SACK = 248      # they understand which pieces came although something b
 const C_PIECES = 256    # up to 4 of those: first place | place behind it << 32, the newest first
 const C_MAX = 288       # the highest C_NXT ever, also when we went back
 const C_MEND = 296      # after a loss: up to here everything was sent before it was noticed, or 0
+const C_STAMPS = 304    # each packet carries a time, and brings one back
+const C_THEIRTIME = 312 # the one they sent last
 
 const FREE = 0
 const ASKING = 1        # we sent the first packet
@@ -613,9 +615,10 @@ fn segment(s, c, f, n) {
     t = s[N_T]
     r = c * REC
     o = 20
-    if f & F_SYN { o = 32 }
+    if f & F_SYN { o = 44 } else if get8(t, r + C_STAMPS) { o = 32 }
     # which pieces are here already
-    if n == 0 and f == F_ACK and get8(t, r + C_SACK) and get8(t, r + C_PIECES) != 0 { o = 24 k = 0 while k < 3 { if get8(t, r + C_PIECES + k * 8) != 0 { o += 8 } k += 1 } }
+    k = o
+    if n == 0 and f == F_ACK and get8(t, r + C_SACK) and get8(t, r + C_PIECES) != 0 { o += 4 while k < 56 { if get8(t, r + C_PIECES + (o - k - 4)) == 0 or o - k > 27 { break } o += 8 } }
     p = bytes(34 + o + n)
     set2b(p, 34, get8(t, r + C_PORT))
     set2b(p, 36, get8(t, r + C_THEIRS))
@@ -624,10 +627,18 @@ fn segment(s, c, f, n) {
     p[46] = o << 2
     p[47] = f
     v = RX - get8(t, r + C_RXN)
-    if f & F_SYN { v = 65535 paste(p, 54, "\x02\x04\x05\xb4\x01\x03\x03\x03\x01\x01\x04\x02") } else if get8(t, r + C_SHIFT) >= 0 { v = v >> 3 }
+    if f & F_SYN { v = 65535 paste(p, 54, "\x02\x04\x05\xb4\x01\x03\x03\x03\x01\x01\x04\x02\x01\x01\x08\x0a") } else if get8(t, r + C_SHIFT) >= 0 { v = v >> 3 }
     if v > 65535 { v = 65535 }
     set2b(p, 48, v)
-    if o > 20 and f & F_SYN == 0 { pieces_out(p, t, r + C_PIECES, o) }
+    if f & F_SYN or get8(t, r + C_STAMPS) {
+        # the last 12 bytes of the first packet, the first 12 of all others
+        i = 54
+        if f & F_SYN { i = 66 }
+        set4b(p, i, 0x0101080a)
+        set4b(p, i + 4, now() / 1000000 & 0xffffffff)
+        set4b(p, i + 8, get8(t, r + C_THEIRTIME))
+    }
+    if o > k { pieces_out(p[k + 34 : o + 34], t, r + C_PIECES) }
     if n > 0 {
         # the bytes behind those they have not confirmed
         b = s[N_BUF][c]
@@ -640,9 +651,26 @@ fn segment(s, c, f, n) {
     set8(t, r + C_ACK, 0)
     ip_out(s, p, get8(t, r + C_IP), 6)
 }
-fn pieces_out(p, t, r, o) {
-    set4b(p, 54, 0x01010500 | o - 22)
-    for k in 0 .. (o - 24) / 8 { set4b(p, 58 + k * 8, get8(t, r + k * 8) & 0xffffffff) set4b(p, 62 + k * 8, get8(t, r + k * 8) >> 32) }
+fn pieces_out(p, t, r) {
+    set4b(p, 0, 0x01010500 | len(p) - 2)
+    for k in 0 .. len(p) / 8 { set4b(p, 4 + k * 8, get8(t, r + k * 8) & 0xffffffff) set4b(p, 8 + k * 8, get8(t, r + k * 8) >> 32) }
+}
+# The time in the options of packet d, whose head has h bytes, or -1
+fn stamp_in(d, h) {
+    if h < 32 { return -1 }
+    if get4b(d, 20) == 0x0101080a { return get4b(d, 24) }
+    i = 20
+    while i < h {
+        k = d[i]
+        if k == 0 { return -1 }
+        if k == 1 { i += 1 continue }
+        if i + 1 >= h { return -1 }
+        n = d[i + 1]
+        if n < 2 or i + n > h { return -1 }
+        if k == 8 and n == 10 { return get4b(d, i + 2) }
+        i += n
+    }
+    return -1
 }
 # C_NXT goes to v.
 fn next_is(t, r, v) {
@@ -659,7 +687,7 @@ fn push_out(s, c) {
         if get8(t, r + C_CLOSING) == 2 { return 0 }
         n = get8(t, r + C_TXN) - out_
         k = smaller_(get8(t, r + C_WND), get8(t, r + C_CWND)) - out_
-        k = smaller_(smaller_(n, k), get8(t, r + C_MSS))
+        k = smaller_(smaller_(n, k), get8(t, r + C_MSS) - get8(t, r + C_STAMPS) * 12)
         if n > 0 and k <= 0 {
             # a closed window is looked at again from time to time
             if get8(t, r + C_TIMER) == 0 { set8(t, r + C_TIMER, now() + get8(t, r + C_RTO)) }
@@ -780,6 +808,8 @@ fn first_words(t, r, d, h) {
     set8(t, r + C_RCV, get4b(d, 4) + 1 & 0xffffffff)
     set8(t, r + C_WND, get2b(d, 14))
     set8(t, r + C_SHIFT, -1)
+    i = stamp_in(d, h)
+    if i >= 0 { set8(t, r + C_STAMPS, 1) set8(t, r + C_THEIRTIME, i) }
     i = 20
     set8(t, r + C_MSS, 536)
     while i < h {
@@ -823,6 +853,7 @@ fn tcp_known(s, c, d, h) {
     }
     if f & F_SYN { set8(t, r + C_ACK, 1) if k == ANSWERED and seq + 1 & 0xffffffff == get8(t, r + C_RCV) { set8(t, r + C_NXT, get8(t, r + C_UNA)) segment(s, c, F_SYN | F_ACK, 0) set8(t, r + C_NXT, get8(t, r + C_UNA) + 1 & 0xffffffff) } return 0 }
     if f & F_ACK == 0 { return 0 }
+    if get8(t, r + C_STAMPS) and passed(get8(t, r + C_RCV), seq) { n = stamp_in(d, h) if n >= 0 and passed(n, get8(t, r + C_THEIRTIME)) { set8(t, r + C_THEIRTIME, n) } }
     confirmed(s, c, d, ack)
     if get8(t, r) == DONE or get8(t, r) == FREE { return 0 }
     if k == ANSWERED {
@@ -879,6 +910,8 @@ fn confirmed(s, c, d, ack) {
         }
         set8(t, r + C_RTTAT, 0)
     }
+    # they answer again: no longer the long pauses of before
+    if get8(t, r + C_TRIES) > 0 and get8(t, r + C_SRTT) > 0 { set8(t, r + C_RTO, larger_(200000000, smaller_(get8(t, r + C_SRTT) * 3, 5 * SECOND))) }
     set8(t, r + C_TRIES, 0)
     w = get8(t, r + C_CWND)
     m = get8(t, r + C_MSS)
@@ -901,7 +934,7 @@ fn again_from(s, c) {
     r = c * REC
     n = get8(t, r + C_NXT)
     set8(t, r + C_NXT, get8(t, r + C_UNA))
-    k = smaller_(get8(t, r + C_TXN), get8(t, r + C_MSS))
+    k = smaller_(get8(t, r + C_TXN), get8(t, r + C_MSS) - get8(t, r + C_STAMPS) * 12)
     set8(t, r + C_RTTAT, 0)
     if k > 0 { segment(s, c, F_ACK | F_PSH, k) } else if get8(t, r + C_CLOSING) == 2 { segment(s, c, F_FIN | F_ACK, 0) }
     set8(t, r + C_NXT, n)

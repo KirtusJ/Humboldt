@@ -1,7 +1,7 @@
 use os, net, words, http
 fn main() {
     loop { s = ask(NET | STATE << 8, nil, nil, nil) if kind(s) == 2 { if get4(s, 6) != 0 { break } } sleep(100000000) }
-    for i in 1 .. 13 { one_try(join3("https://a.test:", decimal(9000 + i), "/")) }
+    for i in 1 .. 21 { one_try(join3("https://a.test:", decimal(9000 + i), "/")) }
     one_try("https://x.b.test:9001/")
     one_try("https://x.y.b.test:9001/")
     one_try("https://c.test:9001/")
@@ -12,6 +12,9 @@ fn main() {
     one_try("https://a.test:9002/cut")
     one_try("https://a.test:9002/nothing")
     one_try("https://nowhere.test:9002/")
+    n = 0
+    for i in 0 .. 60 { o = fetch("https://a.test:9021/", "GET", "", nil) if o[H_STATUS] == 200 { n += 1 } }
+    log("damaged beginnings that were taken: ") log(decimal(n)) log("\n")
     log("end of test\n")
 }
 fn one_try(u) {
