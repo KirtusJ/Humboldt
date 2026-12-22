@@ -1,4 +1,4 @@
-# 32dfe6f5ecfa9e1ec1dcafbc8c082c2e9d714726ee8121c7a270e4c53d191401
+# 6e0894ec2d81f62b7f58a31b39a4022bc1da0527e2e90fed7ef3d0f75e74eec0
 # Counts the lines of every file git knows in this folder, the longest first ten.
 # humboldt run lines.hb --allow commands --read .
 fn main() {

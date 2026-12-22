@@ -26,6 +26,17 @@ function:
     pop   rbp
     ret
 
+# Windows reports what went wrong on the stack of the code that did it. So code that uses up its stack in cell r12 has
+# to hit something before the end: a page that reports the first touch, and behind it 64 KiB for the report.
+cushion:
+    movabs rcx, STACK + 0x10000
+    add   rcx, r12
+    mov   edx, 0x1000
+    mov   r8d, 0x104                    # read, write, report once
+    lea   r9, [rip + GOT]
+    api   VirtualProtect
+    ret
+
 # Reserve rsi bytes of address space: rax. Faults end the cell they happen in.
 os_begin:
     lea   rbx, [rip + STD]
@@ -34,7 +45,13 @@ os_begin:
     neg   ecx                           # -10, -11, -12
     api   GetStdHandle
     mov   [rbx + rbp*8], rax
-    inc   ebp
+    cmp   ebp, 2
+    je    2f
+    mov   rcx, rax                      # input and output are not for commands that are started here
+    mov   edx, 1
+    xor   r8d, r8d
+    api   SetHandleInformation
+2:  inc   ebp
     cmp   ebp, 3
     jb    1b
     api   GetConsoleOutputCP
@@ -61,11 +78,13 @@ handler:
     mov   rdx, [rcx]                    # what happened
     mov   rbx, [rcx + 8]                # all registers
     mov   eax, [rdx]
+    cmp   eax, 0x80000001               # the end of a stack
+    je    2f
     sub   eax, 0xc0000005               # from protected memory to a forbidden instruction
     cmp   eax, 0x91
     ja    handler_pass
     # Only if it happened in a cell or in the gate itself
-    mov   r8, [rbx + 0xf8]
+2:  mov   r8, [rbx + 0xf8]
     mov   r10, [rip + CELL0]
     movabs r11, CELL * CELLS
     mov   r9, r8
@@ -311,10 +330,12 @@ openfile_no:
     ret
 openfile_inside:
     # The name must stay in the folder. Windows gives no meaning to .. here, but other file systems may.
-    # A part of nothing but dots and spaces is refused, and a colon, which would name a stream of the file.
+    # No part may be empty or end in a dot or a space, which other programs would cut off, or be the name of a device.
+    # A colon would name a stream of the file.
     lea   edx, [rax*2 - 2]              # length of the name
     lea   r8, [rip + WIDE]
-    mov   r9d, 1                        # only dots and spaces so far
+    mov   r11, r8                       # where the part begins
+    mov   r9d, 1                        # nothing yet, or a dot or a space last
 1:  movzx eax, word ptr [r8]
     cmp   eax, '/'
     jne   2f
@@ -327,6 +348,7 @@ openfile_inside:
     je    3f
     test  eax, eax
     je    3f
+    mov   r9d, 1
     cmp   eax, '.'
     je    1b
     cmp   eax, ' '
@@ -335,8 +357,49 @@ openfile_inside:
     jmp   1b
 3:  test  r9d, r9d
     jnz   openfile_no
-    mov   r9d, 1
+    # con, prn, aux, nul, com0 to com9 and lpt0 to lpt9, alone or before a dot or a space
+    mov   r9d, eax
+    xor   r10d, r10d
+    mov   ecx, 3
+4:  movzx eax, word ptr [r11]
+    add   r11, 2
+    or    eax, 0x20
+    shl   r10d, 8
+    add   r10d, eax
+    dec   ecx
+    jnz   4b
+    cmp   r10d, 0x636f6d
+    je    5f
+    cmp   r10d, 0x6c7074
+    je    5f
+    cmp   r10d, 0x636f6e
+    je    6f
+    cmp   r10d, 0x70726e
+    je    6f
+    cmp   r10d, 0x617578
+    je    6f
+    cmp   r10d, 0x6e756c
+    je    6f
+    jmp   7f
+5:  movzx eax, word ptr [r11]
+    add   r11, 2
+    sub   eax, '0'
+    cmp   eax, 9
+    ja    7f
+6:  movzx eax, word ptr [r11]
     test  eax, eax
+    jz    openfile_no
+    cmp   eax, '\\'
+    je    openfile_no
+    cmp   eax, '/'
+    je    openfile_no
+    cmp   eax, '.'
+    je    openfile_no
+    cmp   eax, ' '
+    je    openfile_no
+7:  mov   r11, r8
+    test  r9d, r9d
+    mov   r9d, 1
     jnz   1b
     lea   r8, [rip + SCRATCH]
     mov   [r8 + 64], dx                 # the name: length, room, place
@@ -452,13 +515,16 @@ start:
     je    1b
     mov   rdi, rsi                      # behind the last other character
     jmp   1b
-2:  mov   eax, [rdi - 4]
+2:  lea   rax, [rip + NAME + 4]
+    cmp   rdi, rax
+    jb    3f                            # too short for that
+    mov   eax, [rdi - 4]
     or    eax, 0x20202000
     cmp   eax, 0x7461622e               # .bat
     je    refuse
     cmp   eax, 0x646d632e               # .cmd
     je    refuse
-    # One line from the words, quoted so that programs find the same words in it.
+3:  # One line from the words, quoted so that programs find the same words in it.
     lea   rsi, [rip + NAME]
     lea   r8, [rsi + rdx]               # the end
     lea   rdi, [rip + LINE]
@@ -526,6 +592,9 @@ start:
     mov   ecx, 300
     lea   rdx, [rip + LINE + 0x4000]
     api   GetTempPathW
+    dec   eax
+    cmp   eax, 298
+    ja    refuse
     lea   rcx, [rip + LINE + 0x4000]
     lea   rdx, [rip + PREFIX]
     xor   r8d, r8d
@@ -617,7 +686,12 @@ start:
     push  rdx
     call  shut
     lea   rbx, [rip + SCRATCH + 32 + 104]
+    cmp   dword ptr [rsp], 0            # it has more to say than fits, and might never notice
+    jne   1f
     mov   rcx, [rbx]
+    mov   edx, 1
+    api   TerminateProcess
+1:  mov   rcx, [rbx]
     or    edx, -1
     api   WaitForSingleObject
     mov   rcx, [rbx]
@@ -680,6 +754,7 @@ GATEEND:
     \m    SetFilePointer
     \m    SetHandleInformation
     \m    SetProcessMitigationPolicy
+    \m    TerminateProcess
     \m    VirtualAlloc
     \m    VirtualFree
     \m    VirtualProtect

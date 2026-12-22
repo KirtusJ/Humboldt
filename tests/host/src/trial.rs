@@ -56,6 +56,7 @@ pub fn portable(f: &[u8]) -> String {
 /// after a few instructions, so half of them are repaired: where one stops, the instruction becomes a harmless
 /// one of the same length, until the program ends in another way.
 pub fn sample(r: &mut crate::random::Random, i: u64) -> Vec<u8> {
+    if i % 4 == 3 { return crate::random::nested(r) }
     let mut f = if i % 3 == 2 { crate::random::bulk(r) } else { crate::random::program(r) };
     if r.of(2) == 0 {
         for _ in 0..60 {

@@ -36,6 +36,7 @@ attacks = {
     'log 4 GiB': (args(Code(), obj(0x1000, 0xffffffff)).power(2).ret(), 'ended 1 answer 3'),
     'log protected memory': (args(Code(), obj(0x5000, 64)).power(2).ret(), 'ended 0'),
     'random with a forged end of memory': (args(Code().li(0, 0xfffffff0).store(0, 0).li(0, -1).store(0, 8), (1, 0x7fffffff)).power(1).ret(), 'ended 1'),
+    'random with more memory than it has': (args(Code().li(0, 0xf0000000).store(0, 8), (1, 10000000)).power(1).ret(), 'ended 1 answer 37'),
     'random with free memory behind its end': (args(Code().li(0, 0x90000000).store(0, 0).li(0, 0x80000000).store(0, 8), (1, 8)).power(1).ret(), 'ended 1 answer 37'),
     'random with a negative length': (args(Code(), (1, -1)).power(1).ret(), 'ended 1 answer 37'),
     'values from anywhere': (Code().li(3, 0xffffff00).power(2).ret(), None),
@@ -53,7 +54,7 @@ attacks = {
     'as far as an address reaches': (Code().li(1, 0xffffffff).add('49 8b 84 0f ff ff ff 7f').ret(), fault),
     'divide by zero': (Code().add('4831d2 48f7f2').ret(), fault),
     'nothing but stopping': (Code().li(0, 0xffffffffffffffff).stop(), 'ended 1'),
-    'calls without end': (Code().charge().back('e8', 0).ret(), None if WINDOWS else fault),
+    'calls without end': (Code().charge().back('e8', 0).ret(), None if WINE else fault),
     'a loop without end': (Code().charge().back('e9', 0), 'ended 1'),
     # [F7] Code that counts nothing is short, and a power counts even where the code does not.
     'five million additions without counting': (Code().add('4801c0' * 5000000).ret(), 'ended 3'),
@@ -139,6 +140,20 @@ with tempfile.TemporaryDirectory() as d:
     said = run('mcp', one, two, '--allow', 'programs', stdin=b''.join(json.dumps(q).encode() + b'\n' for q in asks)).decode(); n += 1
     assert '"text":"0"' in said and 'secret' not in said and 'a power said no' in said, said
 
+    # The same for its answer and for its code, which nil would run again.
+    program('fn main() { return 133742 }')
+    asks[0]['params']['arguments']['input_hex'] = open(d + '/x', 'rb').read().hex(); fresh = 'fn main() { ' + MOST + ' host(6, 6, l) '
+    for s, want in ((fresh + 'put("kind ", decimal(kind(host(6, 8)))) }', '"text":"kind 0"'), (fresh + 'return host(6, 7, nil) }', 'a power said no')):
+        text(s, 'two.txt'); said = run('mcp', one, two, '--allow', 'programs', stdin=b''.join(json.dumps(q).encode() + b'\n' for q in asks)).decode(); n += 1; assert want in said and '133742' not in said, said
+    # Nor what is in the vector registers. One program fills them, the next one writes them to its output.
+    fill, show = Code().li(0, 0x5345435245542121).store(0, 0x60000000).store(0, 0x60000008), Code().li(0, 0x60000100).store(0, 16)
+    for i in range(16): fill.add(bytes([0xf3, 0x41 | i >> 3 << 2, 0x0f, 0x6f, 0x84 | (i & 7) << 3, 0x27]) + i32(0x60000000)); show.add(bytes([0xf3, 0x41 | i >> 3 << 2, 0x0f, 0x7f, 0x84 | (i & 7) << 3, 0x27]) + i32(0x60000000 + 16 * i))
+    open(d + '/fill', 'wb').write(fill.ret().b); open(d + '/show', 'wb').write(show.ret().b)
+    assert go('fn main(a, b) { ' + MOST + ' host(6, 6, l) if host(6, 7, a) != 0 { return -1 } host(6, 6, l) if host(6, 7, b) != 0 { return -2 } o = host(6, 10) return len(o) * 1000 + count(o, 0) }', d + '/fill', d + '/show') == b'256256\n'
+    # A program gives no more than the other may use, and no more state than a program can keep.
+    assert 'no memory left' in go('fn main() { ' + MOST + ' set8(l, 0, 1000) host(6, 6, l) host(6, 0, bytes(1001)) }', status=1)
+    assert 'a power said no' in go('fn main() { ' + MOST + ' host(6, 6, l) host(6, 4, bytes(256)) }', status=1)
+
     # [F8] A power that refuses has changed nothing.
     os.mkdir(d + '/in'); open(d + '/in/a', 'w').write('precious')
     assert 'a power said no' in go('fn main() { write("a", 5) }', '--write', d + '/in', status=1) and open(d + '/in/a').read() == 'precious'
@@ -170,4 +185,4 @@ with tempfile.TemporaryDirectory() as d:
         assert go('fn main() { o = command("ls\\0/proc/self/fd", "input") put(o[0 : len(o) - 1]) }', '--read', d, '--write', d, powers=('commands',)) == b'0\n1\n2\n3\n'
         assert 'no memory left' in go('fn main() { return len(command("head\\0-c\\05000000\\0/dev/zero", "")) }', '--memory', '1000000', powers=('commands',), status=1)
         assert 'Seccomp' in open('/proc/self/status').read()
-done(n, 69 if WINDOWS else 77, 'attacks and uses of powers as expected')
+done(n, 75 if WINDOWS else 83, 'attacks and uses of powers as expected')

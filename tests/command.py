@@ -2,9 +2,9 @@
 """The humboldt command from outside: options, powers, state, serving, notes, exit status, and the programs against Python.
 
 usage: tests/command.py HUMBOLDT"""
-import collections, csv, hashlib, io, os, random, re, struct, subprocess, sys, tempfile, time, zlib
+import collections, csv, hashlib, io, json, os, random, re, struct, subprocess, sys, tempfile, time, zlib
 from common import *
-P = ROOT + '/programs/'; R = random.Random(5); n = 0; ONE = H[-1]; EACH = 40 if WINE else 150
+MASK = os.umask(0o22); os.umask(MASK); P = ROOT + '/programs/'; R = random.Random(5); n = 0; ONE = H[-1]; EACH = 40 if WINE else 150
 def go(*a, **k): global n; n += 1; return run(*a, **k)
 def threshold(code):
     """What Emperor's borrow form means: the largest accepted value."""
@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory() as d:
     # What it answers.
     assert go('run', text('fn main() { return -5 }')) == b'-5\n' and go('run', text('fn main() { put("a") return 7 }'), status=7) == 'a' and go('run', text('fn main() { return nil }')) == b''
     assert go('run', text('fn main(a, b, c, d) { return kind(a) * 1000 + kind(b) * 100 + kind(c) * 10 + kind(d) }'), '=', '=x') == b'2200\n'
-    assert go('run', text('fn main(a) { return bytes(3) }')) == b'\0\0\0' and go('version') == b'0.3.0\n'
+    assert go('run', text('fn main(a) { return bytes(3) }')) == b'\0\0\0' and go('version') == b'0.4.0\n'
     o = d + '/o.bin'; every = bytes(range(256)); assert go('run', text('fn main(a) { put(a) }'), '-', '--output', o, stdin=every) == b'' and content(o) == every
     assert go('run', text('fn main(a) { return 5 }'), '--output', o) == b'' and content(o) == b'5\n' and 'cannot be written' in go('run', p, '=1', '--output', d + '/none/x', status=0 if 0 else None if 0 else 0) if 0 else True
     assert 'cannot be written' in go('run', text('fn main(a) { return 5 }'), '--output', d + '/none/x', status=2)
@@ -95,12 +95,23 @@ with tempfile.TemporaryDirectory() as d:
     assert 'no steps left' in go('run', text('fn main() { loop { } }'), '--steps', '1000', status=1)
     assert 'no memory left' in go('run', text('fn main() { return len(bytes(5000)) }'), '--memory', '4096', status=1)
     assert 'too many calls' in go('run', text('fn main() { return f(1) } fn f(a) { return f(a) }'), status=1)
+    # A library: only what is used of it becomes part of the program. Its mistakes have their own lines.
+    text('data UNUSED = "nobody asks for this"\nconst K = 5\nfn twice(n) { return n * 2 }\nfn never() { return twice(1) }\n', 'lib.txt'); u = text('use lib\nfn main() { return twice(K) }\n', 'u.txt')
+    assert go('run', u) == b'10\n' and go('make', u) and len(content(d + '/u.hb')) < 40 and go('show', d + '/u.hb').startswith(b'# ' + hashlib.sha256(content(d + '/u.hb')).hexdigest().encode())
+    text('const K = 5\nfn twice(n) { return n * qq }\n', 'lib.txt'); assert 'in the library, line 2' in go('run', u, status=2)
+    assert 'cannot be read: nolib' in go('run', text('use nolib\nfn main() { return other() }', 'v.txt'), status=2)
+    # Mistakes of the text that an earlier compiler overlooked.
+    for t in ('if 1 garbage { return 12 } return 0', 'if 1 { return 123abc } return 0', 'for i in 0 .. 3 { for i in 0 .. 3 { } }', 'put("\\x4")', "return '\\xg0'", 'put("' + 'x' * 60001 + '")'): go('run', text('fn main() { ' + t + ' }'), status=2)
+    assert go('run', text('fn main() { i = 5 s = 0 for i in i - 5 .. i { s += 1 } return s }')) == b'5\n'
+    assert go('run', text('fn main(x) { if len(x) > 99 { return 200 } ' + ' '.join(f'a{i} = 1' for i in range(13)) + ' put(decimal(kind(nil)), decimal(' + ' + '.join(f'a{i}' for i in range(13)) + ')) }'), '=a') == b'013'
+    # What a function releases, when one above it kept an object of one between them.
+    assert go('run', text('fn main() { l = list(2) g(l) c = l[1] return kind(c[0]) } fn g(l) { b = bytes(8) h(l, b) c = list(15) l[1] = c d = bytes(32) for i in 0 .. 32 { d[i] = 42 } return d } fn h(l, b) { x = bytes(104) l[0] = b return 0 }')) == b'0\n'
     # Powers: none without permission, files only inside their folder.
     os.makedirs(d + '/in/sub'); open(d + '/in/a', 'w').write('A'); open(d + '/in/sub/b', 'w').write('B'); open(d + '/out', 'w').write('no')
     p = text('fn main(a) { b = read(a) if kind(b) == 0 { put("nil") return 0 } put(b) return 0 }')
     assert 'not allowed read' in go('run', p, '=a', status=1)
     names = {'a': b'A', 'sub/b': b'B', 'sub': b'nil', 'none': b'nil', '../out': b'nil', d + '/out': b'nil', '': b'nil', '.': b'nil', '..': b'nil', 'sub/../../out': b'nil', '/': b'nil'}
-    if WINDOWS: names |= {'sub\\b': b'B', '..\\out': b'nil', 'a:x': b'nil', 'a::$DATA': b'nil', 'sub/../a': b'nil', '.. /out': b'nil', 'C:/a': b'nil', '\\a': b'nil', '//?/C:/': b'nil', 'sub//b': b'nil', 'a/': b'nil'}
+    if WINDOWS: names |= {'sub\\b': b'B', '..\\out': b'nil', 'a:x': b'nil', 'a::$DATA': b'nil', 'sub/../a': b'nil', '.. /out': b'nil', 'C:/a': b'nil', '\\a': b'nil', '//?/C:/': b'nil', 'sub//b': b'nil', 'a/': b'nil', 'con': b'nil', 'a.': b'nil', 'a ': b'nil'}
     else: os.symlink('../out', d + '/in/l'); os.symlink('a', d + '/in/m'); os.symlink('..', d + '/in/up'); names |= {'m': b'A', 'l': b'nil', 'up/out': b'nil', 'up/in/a': b'nil', 'sub/../a': b'A', '/proc/self/environ': b'nil'}
     for name, want in names.items(): assert go('run', p, '=' + name, '--read', d + '/in') == want, name
     if WINDOWS and not WINE:
@@ -112,6 +123,9 @@ with tempfile.TemporaryDirectory() as d:
     p = text('fn main(a) { return write(a, "new") }')
     if not WINDOWS: assert go('run', p, '=l', '--write', d + '/in') == b'' and open(d + '/out').read() == 'no'
     assert go('run', p, '=../out', '--write', d + '/in') == b'' and open(d + '/out').read() == 'no'
+    if WINDOWS:
+        for name in ('con', 'NUL', 'Aux.txt', 'com1', 'LPT9.a', 'x.', 'x ', 'sub/prn'): assert go('run', p, '=' + name, '--write', d + '/in') == b'', name
+    else: assert go('run', p, '=mode', '--write', d + '/in') == b'1\n' and os.stat(d + '/in/mode').st_mode & 0o777 == 0o666 & ~MASK
     assert go('run', p, '=n', '--write', d + '/in') == b'1\n' and open(d + '/in/n').read() == 'new' and go('run', p, '=a', '--write', d + '/in') == b'1\n' and open(d + '/in/a').read() == 'new'
     assert 'no' in go('run', p, '=n', '--read', d + '/in', status=1) and 'not a folder' in go('run', p, '=n', '--write', d + '/none', status=1) and 'not a folder' in go('run', p, '=n', '--write', d + '/out', status=1)
     # Other commands: this one, so that it works everywhere. The words arrive, and so do input, output and exit status.
@@ -135,6 +149,11 @@ with tempfile.TemporaryDirectory() as d:
     mistakes = {'fn main() { x = y }': ':1: this name has no value yet, at y', 'fn main(d) {put(decimal(1))': ':1: this { is not closed', 'fn main() {\n    if 1 { return 2\n}\nfn f() { return 3 }': ':1: this { is not closed',
         'fn main() {\n return (1 + 2 ]\n}': ':2: this ( is closed by another kind', 'fn main() { return 1 }\n}': ':2: nothing is open here for this }', 'fn main() {\n return é\n}': ':2: a character that has no meaning here, at é'}
     for t, want in mistakes.items(): assert want in go('run', text(t), status=2), (t, want)
+    # A server that may start commands still can after it has run a program that may not.
+    asks = [{'jsonrpc': '2.0', 'id': i, 'method': 'tools/call', 'params': {'name': k, 'arguments': a}} for i, (k, a) in enumerate((('cmd', {'input': ONE}), ('run', {'program': 'fn main() { return 7 }'}), ('cmd', {'input': ONE})))]
+    said = go('mcp', text('fn main(a) { w = bytes(len(a) + 8) paste(w, 0, a) paste(w, len(a) + 1, "version") o = command(w, "") return o[0 : len(o) - 1] }', 'cmd.txt'), '--allow', 'commands', stdin=b''.join(json.dumps(q).encode() + b'\n' for q in asks))
+    assert [json.loads(l)['result']['content'][0]['text'] for l in said.splitlines()] == ['0.4.0\n', '7', '0.4.0\n'], said
+    assert 'has this name already' in go('mcp', text('fn main() { return 1 }', 'show.txt'), status=2)
     # Hexadecimal, programs that are none, texts with other line ends, and machine code for other hosts.
     assert go('run', text('48423033 000000 01 8110 11 ff'), '=abcd') == b'4\n' and go('code', P + 'words.hb')[:1] == b'\xe9'
     for t in ('HB03', 'HB02' + '\0' * 9, 'HB0'): assert 'does not start with HB03' in go('run', '=' + t if '\0' not in t else text(t), status=1) and 'HB03' in go('serve', text(t), status=1)

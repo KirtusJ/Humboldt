@@ -241,16 +241,21 @@ impl Machine<'_> {
         }
         let (i, at) = (self.now.of(LIST, x).and(i)?, own(o.at())?);
         let i = within(o.len(), i, 1)?;
-        // A list now holds an object newer than itself. Functions that started after the
-        // list was made must leave it behind, with everything else they made so far.
+        // A list now holds an object newer than itself. Functions that started after the list was
+        // made must leave the object behind when they return. So each of them that would release it
+        // releases only what is newer: everything from where the next function that started after
+        // the object begins, or from here on. The places where functions begin stay in order.
         if v.is_object() && v.at() > o.at() {
+            let mut from = self.top;
             for f in core::iter::once(&mut self.now).chain(self.frames.iter_mut().take(self.depth).rev()) {
                 self.steps = self.steps.checked_sub(1).ok_or(Stop::Steps)?;
                 if f.base <= o.at() - HEAP {
                     break;
                 }
                 if f.base <= v.at() - HEAP {
-                    f.base = self.top;
+                    f.base = from;
+                } else {
+                    from = f.base;
                 }
             }
         }

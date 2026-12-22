@@ -117,10 +117,11 @@ os_random:
 os_openfile:
     lea   rax, [rip + FLAGS]
     mov   edx, [rax + rdx*4]
-    mov   r10d, edx
-    and   r10d, 0x40
-    neg   r10d
-    and   r10d, 0x1b6                   # a new file: read and write for all, less what the user's mask takes
+    mov   r10d, 0x1b6                   # a new file: read and write for all, less what the user's mask takes
+    test  edx, 0x40
+    jnz   2f
+    xor   r10d, r10d
+2:
     test  esi, esi
     lea   rsi, [rip + NAME]
     jnz   1f
@@ -156,17 +157,14 @@ argument:
     jmp   give
 
 # A second wall, in case the first has a hole: the kernel ends this process if it asks for anything the gate
-# does not need from here on. edi says which files it can still open: 0 none, 1 those in the two folders of the
-# cell at rbx, 2 any.
+# does not need from here on. If it is asked for 0 it can open no more files. With 1 only those in the two folders of
+# the cell at rbx, and in the folders named by the bytes behind it. If the wall cannot be built, the command stops.
 os_lock:
-    push  rdi
     mov   edi, 38                       # PR_SET_NO_NEW_PRIVS
     mov   esi, 1
-    xor   edx, edx
-    xor   r10d, r10d
-    xor   r8d, r8d
-    mov   eax, 157                      # prctl
-    syscall
+    call  prctl
+    test  eax, eax
+    jnz   refuse
     # If the kernel ends it, no copy of its memory goes to a file or, with a limit of exactly 1, to another program.
     push  1
     push  1
@@ -175,8 +173,13 @@ os_lock:
     mov   eax, 160                      # setrlimit
     syscall
     add   rsp, 16
-    cmp   dword ptr [rsp], 1
-    jne   3f
+    test  eax, eax
+    jz    1f
+    mov   edi, 4                        # PR_SET_DUMPABLE, where the limit cannot be changed
+    xor   esi, esi
+    call  prctl
+1:  cmp   dword ptr [rbp + 8], 0
+    je    filter
     # Landlock keeps every file outside the folders closed, whatever name is asked for. Its first version has 13
     # rights, and the third adds the right to empty a file.
     xor   edi, edi
@@ -196,42 +199,60 @@ os_lock:
     syscall
     pop   rcx
     test  eax, eax
-    js    3f                            # a kernel without it
-    mov   r13d, eax
+    js    filter                        # a kernel without it
+    push  rax
     mov   ecx, [rbx + DIRS]
     mov   edx, 4                        # read a file
-    call  2f
+    call  rule
     mov   ecx, [rbx + DIRS + 8]
     mov   edx, 0x4102                   # write, create and empty one
-    and   edx, r12d
-    call  2f
-    mov   edi, r13d
+    call  rule
+    # The folders named
+    mov   edi, 2
+    call  bytes
+    mov   ebx, ecx
+2:  test  ebx, ebx
+    jz    4f
+    lea   rdi, [rip + NAME]
+3:  lodsb
+    stosb
+    dec   ebx
+    jz    5f
+    test  al, al
+    jnz   3b
+5:  mov   byte ptr [rdi], 0
+    push  rsi
+    mov   edi, -100
+    lea   rsi, [rip + NAME]
+    mov   edx, 0x290000
+    mov   eax, 257                      # openat
+    syscall
+    mov   ecx, eax
+    push  rax
+    mov   edx, 0x4106
+    mov   eax, [rsp + 16]
+    call  rule1
+    pop   rdi
+    test  edi, edi
+    js    6f
+    call  os_close
+6:  pop   rsi
+    jmp   2b
+4:  mov   edi, [rsp]
     xor   esi, esi
     mov   eax, 446                      # landlock_restrict_self
     syscall
     test  eax, eax
     jnz   refuse
-    mov   edi, r13d
+    pop   rdi
     call  os_close
-    jmp   3f
-2:  test  ecx, ecx
-    jz    4f                            # no such folder
-    push  rcx
-    push  rdx
-    mov   edi, r13d
-    mov   esi, 1                        # LANDLOCK_RULE_PATH_BENEATH
-    mov   rdx, rsp
-    xor   r10d, r10d
-    mov   eax, 445                      # landlock_add_rule
-    syscall
-    add   rsp, 16
-4:  ret
-3:  sub   rsp, FILTEREND - FILTER
+filter:
+    sub   rsp, FILTEREND - FILTER
     mov   rdi, rsp
     lea   rsi, [rip + FILTER]
     mov   ecx, OFFSET (FILTEREND - FILTER) / 4
     rep   movsd
-    cmp   [rsp + FILTEREND - FILTER], ecx
+    cmp   [rbp + 8], ecx
     jne   1f
     mov   [rsp + BYNAME - FILTER + 4], ecx       # neither of the two that open files. 0 is read
     mov   [rsp + BYNAME - FILTER + 12], ecx
@@ -241,10 +262,39 @@ os_lock:
     mov   edi, 22                       # PR_SET_SECCOMP
     mov   esi, 2                        # SECCOMP_MODE_FILTER
     mov   rdx, rsp
+    call  prctl2
+    test  eax, eax
+    jnz   refuse
+    add   rsp, FILTEREND - FILTER + 16
+    ret
+prctl:
+    xor   edx, edx
+prctl2:
+    xor   r10d, r10d
+    xor   r8d, r8d
     mov   eax, 157
     syscall
-    add   rsp, FILTEREND - FILTER + 24
     ret
+# Files in the folder ecx, if there is one, may be used for edx, as far as this kernel knows these rights (r12).
+# The set of rules is on the stack, or in eax.
+rule:
+    mov   eax, [rsp + 8]
+rule1:
+    test  ecx, ecx
+    jle   1f
+    and   edx, r12d
+    push  rcx
+    push  rdx
+    mov   edi, eax
+    mov   esi, 1                        # LANDLOCK_RULE_PATH_BENEATH
+    mov   rdx, rsp
+    xor   r10d, r10d
+    mov   eax, 445                      # landlock_add_rule
+    syscall
+    add   rsp, 16
+    test  eax, eax
+    jnz   refuse
+1:  ret
 .balign 4
 .macro op code yes no k
     .word \code
@@ -255,11 +305,11 @@ FILTER:
     op 0x20 0 0 4                       # the kind of processor
     op 0x15 0 13 0xc000003e
     op 0x20 0 0 0                       # the number of the call
-    op 0x15 10 0 0                      # read
-    op 0x15 9 0 1                       # write
-    op 0x15 8 0 3                       # close
-    op 0x15 7 0 9                       # mmap
-    op 0x15 6 0 10                      # mprotect
+    op 0x15 12 0 9                      # mmap
+    op 0x15 11 0 10                     # mprotect
+    op 0x15 8 0 0                       # read
+    op 0x15 7 0 1                       # write
+    op 0x15 6 0 3                       # close
     op 0x15 5 0 228                     # clock_gettime
     op 0x15 4 0 231                     # exit_group
     op 0x15 3 0 318                     # getrandom
@@ -269,6 +319,11 @@ BYNAME:
     op 0x15 0 1 15                      # rt_sigreturn
     op 0x06 0 0 0x7fff0000              # allowed
     op 0x06 0 0 0x80000000              # end the process
+    op 0x20 0 0 32                      # what the memory shall be for
+    op 0x54 0 0 6                       # to write and to run at once
+    op 0x15 0 1 6
+    op 0x06 0 0 0x80000000
+    op 0x06 0 0 0x7fff0000
 FILTEREND:
 
 # 7: start another command. First its words, each ended by a zero byte, then its input.

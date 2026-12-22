@@ -250,7 +250,7 @@ fn hostile() {
     let (mut finished, mut why) = (0u64, std::collections::BTreeMap::new());
     let rounds = std::env::var("ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(200_000);
     for i in 0..rounds {
-        match play(&if i % 3 == 2 { random::bulk(&mut r) } else { random::program(&mut r) }, b"an input, (with) \"marks\"\n", 1, 400) {
+        match play(&if i % 4 == 3 { random::nested(&mut r) } else if i % 3 == 2 { random::bulk(&mut r) } else { random::program(&mut r) }, b"an input, (with) \"marks\"\n", 1, 400) {
             Ok(_) => finished += 1,
             Err(e) => *why.entry(std::format!("{:?}", e.why)).or_insert(0u64) += 1,
         }

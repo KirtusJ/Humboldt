@@ -78,6 +78,9 @@ OBJECTS len(x)            length of bytes or a list
         ror wadd wmul     rotate, add and multiply the low 32 bits
         Inputs, strings and data cannot be changed. Copy them first: c = bytes(len(b)) paste(c, 0, b)
 
+LIBRARY use gui, net      at the top of a text: it can use the functions, const and data of the files gui.txt
+        and net.txt beside it. The program contains only what it uses.
+
 CALLS   fn f(a, b) { } takes up to 4 values and returns one, 0 if it does not say. Any order, recursion
         works. What a function makes is released when it returns, except what it returns or stores in
         an older list. Call a function in a long loop and its memory is used again each time.

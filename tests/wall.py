@@ -47,12 +47,14 @@ with tempfile.TemporaryDirectory() as d:
     none, folders, keep = [], ['--read', d + '/in', '--write', d + '/to'], ['--keep', d + '/state']
     for options in none, folders, keep:
         assert ask(options, 228, 1, bytes(16)) == 0                          # the clock, which the gate uses
+        assert ask(options, 9, 0, 4096, 7, 0x22, -1, 0) == ask(options, 10, 0, 4096, 6) == 'ended' and ask(options, 9, 0, 4096, 3, 0x22, -1, 0) > 0       # memory to write and to run at once, or to write
         for call in (39, 41, 56, 57, 59, 62, 87, 101, 165, 321):             # getpid, socket, clone, fork, execve, kill, unlink, ptrace, mount, bpf
             assert ask(options, call, 0, 0, 0) == 'ended', (options, call)
     for file in inside, outside:
         assert ask(none, OPENAT, CWD, file, READ, 0) == ask(none, OPENAT2, CWD, file, how(READ), 24) == 'ended'
-        assert ask(keep, OPENAT, CWD, file, READ, 0) > 2                     # it has to write its state by name in the end
     denied = -13
+    assert ask(keep, OPENAT, CWD, outside, WRITE, 0) > 2                       # beside its state it may
+    if LANDLOCK > 0: assert ask(keep, OPENAT, CWD, b'/etc/passwd\0', READ, 0) == ask(keep, OPENAT2, CWD, b'/etc/passwd\0', how(READ), 24) == denied
     for call in OPENAT, OPENAT2:
         def go(file, flags):
             r = ask(folders, call, CWD, file, *((flags, 0o600) if call == OPENAT else (how(flags), 24))); fine = all(open(f'{d}/{f}').read() == 'content' for f in ('in/a', 'out')); fill(); return r if fine else 'changed'
@@ -64,4 +66,4 @@ with tempfile.TemporaryDirectory() as d:
         assert not os.path.exists(d + '/new') and not os.path.exists(d + '/in/new')
     assert not [f for f in os.listdir(d) if 'core' in f], os.listdir(d)
 print(f'Landlock version {LANDLOCK}' if LANDLOCK > 0 else 'This kernel has no Landlock. Files outside the folders were not tried.')
-done(n, 62 if LANDLOCK >= 3 else 40, 'requests answered by the kernel as they should be')
+done(n, 75 if LANDLOCK >= 3 else 50, 'requests answered by the kernel as they should be')

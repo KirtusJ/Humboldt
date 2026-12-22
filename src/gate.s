@@ -37,6 +37,7 @@
 .set MEMORY, 80                         # its limits
 .set DEPTH, 88
 .set OUTPUT, 96
+.set SETTLED, 104                       # 1 once it has code for the present owner
 
 .globl _start
 .text
@@ -61,6 +62,9 @@ _start:
     movabs rdi, STACK
     mov   esi, 0x100000
     call  open_
+.ifdef WINDOWS
+    call  cushion
+.endif
     movabs rax, CELL
     add   r12, rax
     dec   ebp
@@ -205,6 +209,8 @@ settle:
     mov   rcx, [rsp]
     rep   movsb
     pop   rsi
+    movabs rdi, PAGE
+    mov   dword ptr [r12 + rdi + SETTLED], 1
     movabs rdi, CODE
     add   rsi, 64 + 4095
     and   rsi, -4096
@@ -282,7 +288,7 @@ prepare:
     mov   [r12 + 16], rax
     mov   edi, eax
     mov   ecx, [rbx + 16]
-    and   ecx, 0x1fffffff
+    and   ecx, 0x1ffffff0
     mov   [rbp + OUTPUT], rcx
     add   rax, rcx
     mov   [r12 + 24], rax
@@ -293,6 +299,10 @@ prepare:
     mov   rax, [rbx + 32]
     mov   [rbp + POWERS], rax
     mov   dword ptr [rbp + READY], 1
+    xor   eax, eax                      # and it has not run
+    mov   [rbp + ANSWER], rax
+    mov   [rbp + KIND], rax
+    mov   [rbp + HOW], rax
     lea   rbx, [rbp + DIRS]
     call  forget
     add   rbx, 8
@@ -306,6 +316,7 @@ prepare:
     cmp   r12, rdx
     jae   1f
     mov   dword ptr [rbp + READY], 0
+    mov   dword ptr [rbp + SETTLED], 0
 1:  pop   rbp
     pop   rbx
     ret
@@ -337,7 +348,10 @@ enter:
     add   rsp, r15
     movabs rax, CODE + 64
     add   rax, r15
-    push  rax                           # the program must not learn where it is
+    push  rax                           # the program must not learn where it is, or what others left here
+    .irp  n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    pxor  xmm\n, xmm\n
+    .endr
     xor   eax, eax
     mov   ebx, 0x10080
     xor   ecx, ecx
@@ -374,6 +388,12 @@ leave_:
     ret
 fault:
     cld
+.ifdef WINDOWS
+    movabs rdi, PAGE
+    mov   rsp, [r15 + rdi + SAVED]
+    mov   r12, r15
+    call  cushion
+.endif
     xor   eax, eax
     mov   ecx, 2
     jmp   leave_
@@ -491,10 +511,17 @@ nothing:
     xor   edx, edx
     ret
 
-# Room for a new object. rdi: where it may go, rdx: how much fits.
+# Room for a new object. rdi: where it may go, rdx: how much fits. The program says where, but not beyond its limit.
 room:
+    movabs rax, PAGE
+    mov   eax, [r15 + rax + MEMORY]
+    add   eax, HEAP
     mov   edi, [r15]
     mov   edx, [r15 + 8]
+    cmp   edx, eax
+    ja    full
+    cmp   edi, HEAP
+    jb    full
     sub   edx, edi
     jb    full
     add   rdi, r15
@@ -555,7 +582,8 @@ read:
     jne   1f
     call  own
     jmp   2f
-1:  xor   edi, edi
+1:  call  room                          # nothing stays open if there is none
+    xor   edi, edi
     xor   edx, edx
     xor   ebx, ebx
     call  openfile
@@ -649,10 +677,21 @@ child:
 childinput:
     mov   edi, 1
     call  bytes
-    cmp   ecx, 0x0fffffe0
-    ja    full
     mov   edi, [rbp]
-    call  input
+    cmp   edi, 4
+    jne   1f
+    cmp   ecx, 255                      # no program keeps more
+    ja    refuse
+1:  cmp   ecx, 0x0fffffe0
+    ja    full
+    # Only the command can hand over more than the other may use itself.
+    movabs rax, PAGE
+    cmp   dword ptr [r15 + rax + DIRS], -100
+    je    2f
+    mov   eax, ecx
+    cmp   rax, [rbx + MEMORY]
+    ja    full
+2:  call  input
     jmp   nothing
 # 5: the program file
 childfile:
@@ -710,7 +749,9 @@ childstart:
     test  al, 1                         # a program is not code
     jnz   refuse
     call  settlepart
-4:  # Its steps come out of those of the program that starts it.
+4:  cmp   dword ptr [rbx + SETTLED], 0  # the same again, but there is none
+    je    refuse
+    # Its steps come out of those of the program that starts it.
     mov   rax, [rbx + STEPS]
     cmp   rax, r14
     cmova rax, r14
@@ -779,7 +820,7 @@ childpart:
     call  part
     jmp   give
 # 14: a second wall. From now on this process starts no other and opens no files, or with 1 only those in the folders of
-# the next cell, or with 2 any. Only for the command.
+# the next cell and those named, each ended by a zero byte. Only for the command.
 childlock:
     call  own
     mov   edi, [rbp + 8]

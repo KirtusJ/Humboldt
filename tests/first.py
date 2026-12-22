@@ -138,7 +138,7 @@ class Compiler:
                 q = self.top; b = self.level(n + 1)
                 if b[0] == 'n':
                     x, y = a[1], b[1]
-                    a = ('n', {'+': lambda: x + y, '-': lambda: x - y, '*': lambda: x * y, '/': lambda: x // y, '%': lambda: x % y, '&': lambda: x & y, '|': lambda: x | y, '^': lambda: x ^ y, '<<': lambda: x << y, '>>': lambda: x >> y}[o]()); continue
+                    a = ('n', {'+': lambda: x + y, '-': lambda: x - y, '*': lambda: x * y, '/': lambda: abs(x) // abs(y) * (1 if (x < 0) == (y < 0) else -1), '%': lambda: abs(x) % abs(y) * (-1 if x < 0 else 1), '&': lambda: x & y, '|': lambda: x | y, '^': lambda: x ^ y, '<<': lambda: x << y, '>>': lambda: x >> y}[o]()); continue
                 x = self.reg(a); y = b[1]
             else:
                 x = a[1]; b = self.level(n + 1)

@@ -72,6 +72,8 @@ for a in ({}, {'steps': 10**15}, {'steps': 100001}, {'steps': 10}): assert 'no s
 count = 'fn main(a) { n = 0 while n < 5000 { n += 1 } return n }'
 assert text(s.call('run', program=count), False) == '5000' and 'no steps left' in text(s.call('run', program=count, steps=4000), True); n += 2
 for a in ({'steps': 'x'}, {'steps': -1}, {'steps': 1.5}, {'steps': None}, {'input': 5}, {'input': None}, {'input_hex': ['a']}, {'program': 7}): assert s.call('run', **{'program': count, **a})['error']['code'] == -32602, a; n += 1
+# Input that is not hexadecimal, and a line of text that is longer than the notes can count.
+assert s.call('run', program=count, input_hex='12 zz')['error']['code'] == -32602; assert 'too long' in text(s.call('run', program='fn main() { return 1 / 0 } #' + 'x' * 65571), True); n += 2
 # Large results are cut at the end of a character, and the server goes on.
 s.end(); s = Server(); r = text(s.call('run', program='fn main() { b = bytes(190000000) for i in 0 .. 1000 { b[i] = 65 } return b }'), False); assert r.startswith('A' * 1000 + '\0') and r.endswith('\n[190000000 bytes in all. A result shows the first million]') and len(r) < 1100000; n += 1
 r = text(s.call('run', program='fn main() { b = bytes(1500000) i = 0 while i < len(b) { b[i] = 0xc3 b[i + 1] = 0xa9 i += 2 } return b[1 : len(b)] }'), False); assert r.startswith('in hexadecimal: a9'); n += 1

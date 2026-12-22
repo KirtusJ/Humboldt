@@ -1,4 +1,4 @@
-# 0d89bb0f669f0ed424f1383c2fd84e7aa962e9d5bcaae3648a00a531e7ef432e
+# 6b0701899d8150a16b6a03cd72c15f3a5ca3bd28b55a043e9a7052c53ac97e7e
 # Writes Emperor's machine code for "this unsigned number is at most N".
 # Input: N in decimal, from 0 to 4294967294. Output: a complete x86-64 function, 8 or 11 bytes.
 # For 10 the output is the borrow.bin of Emperor's first example.
