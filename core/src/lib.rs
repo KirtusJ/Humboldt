@@ -1,7 +1,7 @@
-//! Humboldt. Checks an HB02 program, then runs it.
+//! Humboldt. Checks an HB03 program, then runs it.
 //!
 //! No unsafe code, no allocation, no dependencies and no standard library.
-//! The caller supplies all memory. See `docs/HB02.md` for the format.
+//! The caller supplies all memory. See `docs/HB03.md` for the format.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
@@ -27,6 +27,7 @@ pub enum Stop {
     Power,
     Unreachable,
     Room,
+    Long,
     // Stopped while running. Kept state is unchanged.
     Type = 32,
     Range,
@@ -44,16 +45,17 @@ impl Stop {
     /// One sentence for whoever has to repair the program.
     pub fn text(self) -> &'static str {
         match self {
-            Stop::Header => "the file does not start with 48 42 30 32 and a complete header",
+            Stop::Header => "the file does not start with 48 42 30 33 and a complete header",
             Stop::Length => "the file is longer than 65534 bytes or a data item runs past its end",
             Stop::Opcode => "this byte is not an instruction",
             Stop::Operand => "an operand is missing or not allowed here",
             Stop::End => "code must start with 01, every function must end in ret or jmp, and ff must be the last byte",
-            Stop::Block => "no block of this function has this number, or two have it",
+            Stop::Block => "no block of this function has this number",
             Stop::Function => "there is no function with this number",
             Stop::Data => "there is no data item with this number",
             Stop::Power => "the program uses or declares a power it was not given",
             Stop::Unreachable => "code after ret or jmp needs a block number, or nothing can reach it",
+            Stop::Long => "more than 256 bytes without a new block",
             Stop::Room => "the device has too little working memory for this program",
             Stop::Type => "a value has the wrong kind for this instruction",
             Stop::Range => "an index, length or byte value is out of range",

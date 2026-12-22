@@ -1,4 +1,4 @@
-//! Runs received EH01 code on this processor. Linux on x86-64 only. Used for testing.
+//! Runs received EH02 code on this processor. Linux on x86-64 only. Used for testing.
 #![allow(non_camel_case_types)]
 use std::arch::global_asm;
 use std::ffi::c_void;
@@ -56,11 +56,12 @@ faulted:
   mov ecx, 2; jmp leave_
 powered:
   push rbx; push rbp; push rsi; push rdi; push r8; push r9; push r10; push r11; push r12; push r13
-  mov rdi, [rip+GATE]; mov esi, ebx
+  mov rdi, [rip+GATE]; mov esi, ebx; mov [rdi+16], r14
   mov rbp, rsp; and rsp, -16
   call {power}
   mov rsp, rbp
   pop r13; pop r12; pop r11; pop r10; pop r9; pop r8; pop rdi; pop rsi; pop rbp; pop rbx
+  mov rcx, [rip+GATE]; mov r14, [rcx+16]
   xor ecx, ecx
   test edx, edx; js 1f
   ret
@@ -70,7 +71,8 @@ stopped:
 "#, power = sym power);
 
 /// A power of the tests, called from machine code. The arguments lie in the next frame.
-/// Returns a value and its kind, or a reason and a negative kind.
+/// Returns a value and its kind, or a reason and a negative kind. The host counts the steps of a power:
+/// one, and one for each 16 bytes it is handed or gives.
 #[repr(C)]
 struct Pair(u64, i64);
 extern "C" fn power(g: *mut Gate, frame: u32, n: u32) -> Pair {
@@ -78,6 +80,9 @@ extern "C" fn power(g: *mut Gate, frame: u32, n: u32) -> Pair {
         let m = (*g).arena;
         let at = |i: usize| m.add(frame as usize + 88 + i);
         let (v, kind) = (*(at(0) as *const u64), *at(128));
+        let handed: u64 = (0..4).filter(|i| *at(128 + i) == 2).map(|i| *(at(i * 8) as *const u64) >> 32).sum();
+        let pay = |n: u64| (*g).fuel.checked_sub(n).map(|f| (*g).fuel = f).is_some();
+        if !pay(1 + handed / 16) { return Pair(36, -1) }
         match kind {
             0 => Pair(0, 0),
             1 => (v as i64).checked_add(n as i64).map_or(Pair(39, -1), |v| Pair(v as u64, 1)),
@@ -89,6 +94,7 @@ extern "C" fn power(g: *mut Gate, frame: u32, n: u32) -> Pair {
                 std::ptr::copy(m.add(v as u32 as usize), m.add(*top as usize), len as usize);
                 let r = Pair(len << 32 | *top, 2);
                 *top += (len + 7) & !7;
+                if !pay(len / 16) { return Pair(36, -1) }
                 r
             }
         }

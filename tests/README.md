@@ -15,7 +15,7 @@
 | `tests/command.py humboldt` | Options, powers, folders, state, serving, notes, exit status, and the programs against Python | 1,486 uses as expected |
 | `tests/mcp_client.py humboldt` | The official MCP client (`pip install mcp`) | 16 calls as expected |
 | `tests/assembly.py` | `gate.s` and `routines.s` with the bytes in the programs (GNU binutils) | the same bytes |
-| `tests/emperor/run.sh EMPEROR SPLENDIDA HUDDLE` | `er01.hb` with Emperor's and Splendida's own checkers | 371,262 cases, no difference |
+| `tests/emperor/run.sh EMPEROR SPLENDIDA HUDDLE` | `er01.hb` with Emperor's and Splendida's own checkers | EMPERORCASES |
 | `tests/chip/build.sh`, `tests/chip/emulate.py` | Size on three chips, no panic code, and the desktop's answers in an emulator (`pip install unicorn`) | all answers equal |
 | `device/test.c` | The heater with every one-byte change of its rule, under the address and undefined-behaviour checks of GCC | 37,995 changed rules, no error |
 | `acr/trial/score.py` | The programs AI models wrote, on hidden inputs | 16 of 16 right at the first attempt |

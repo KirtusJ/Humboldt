@@ -1,15 +1,14 @@
 # The gate: everything in the humboldt command that is not a received program.
-# It maps memory, enters and leaves code, and carries out powers. Linux on x86-64.
+# It maps memory, enters and leaves code, counts what powers cost, and carries them out. For x86-64.
+# The first part is the same everywhere. The last one is for Linux, or with WINDOWS=1 for Windows.
 #
-# These lines describe the bytes. The bytes themselves are a data item of build.hb.
+# These lines describe the bytes. The bytes themselves are data items of build.hb.
 # Trusted: this code, and the receiver it asks before it enters any other code.
 #
 # A cell is 8 GiB of address space. Received code reaches less than 6 GiB of it from r15.
 #   0          memory of the program. 0 values both sides use, 0x10000 frames,
 #              0x1000000 program file, 0x10000000.. four inputs, 0x60000000 output, 0x80000000 heap
-#   7 GiB      page of the gate: 0 its stack pointer, 8 powers granted, 16 steps, 24 end of output,
-#              32 answer, 40 kind of answer, 48 how it ended: 0 returned, 1 stopped, 2 fault,
-#              56 directory for reading files, or -1, 64 the same for writing, 72 whether names must stay in it
+#   7 GiB      page of the gate, below
 #   7 GiB+64K  exits and code
 #   7.5 GiB    1 MiB of stack, with nothing mapped below it
 # Cell 0 belongs to the receiver. Cell 1 is the command, and each started program gets the next one.
@@ -20,44 +19,52 @@
 .set STACK, 0x1e0000000
 .set HEAP,  0x80000000
 .set OUT,   0x60000000
+.set FILE,  0x1000000
 .set CELLS, 5
 .set CODEMAX, 0x1000000
+.set PARTS, 8                           # so many parts of the archive are code and, behind each, its program
+# The page of a cell
+.set SAVED, 0                           # the gate's stack while the cell runs
+.set POWERS, 8                          # granted, one bit each
+.set STEPS, 16
+.set OUTEND, 24
+.set ANSWER, 32
+.set KIND, 40
+.set HOW, 48                            # it ended: 0 returned, 1 stopped, 2 fault
+.set DIRS, 56                           # directories for reading and for writing, or -1. -100: any file, as the user names it
+.set INSIDE, 72                         # 1 if names have to stay in those
+.set READY, 76                          # 1 once the cell has memory for the present owner
+.set MEMORY, 80                         # its limits
+.set DEPTH, 88
+.set OUTPUT, 96
+
 .globl _start
 .text
 _start:
-    mov   rbp, rsp                      # argument count and arguments
-    # Reserve all cells.
-    xor   edi, edi
+    cld
+.ifndef WINDOWS
+    mov   [rip + ARGS], rsp             # argument count and arguments
+.endif
     movabs rsi, CELL * CELLS + 4096
-    mov   r12, rdi
-    call  reserve
+    call  os_begin                      # reserve all cells, catch faults
     lea   r15, [rax + 4096]             # received code can reach 128 bytes before its cell, where nothing is
     mov   [rip + CELL0], r15
-    mov   [rip + ARGS], rbp
-    # Faults end the cell they happen in. The handler runs on a stack of its own.
-    lea   rdi, [rip + ALT]
-    xor   esi, esi
-    mov   eax, 131                      # sigaltstack
-    syscall
-    lea   rbp, [rip + SIGNALS]
-1:  movzx edi, byte ptr [rbp]
-    inc   rbp
-    test  edi, edi
-    jz    2f
-    lea   rsi, [rip + ACTION]
-    xor   edx, edx
-    mov   r10d, 8
-    mov   eax, 13                       # rt_sigaction
-    syscall
-    jmp   1b
-2:  # The gate's page, exits and stack of every cell.
+    # Page and stack of every cell.
     mov   ebp, CELLS
     mov   r12, r15
-3:  call  furnish
+1:  movabs rdi, PAGE
+    mov   esi, 4096
+    call  open_
+    movabs rdi, PAGE
+    or    qword ptr [r12 + rdi + DIRS], -1
+    or    qword ptr [r12 + rdi + DIRS + 8], -1
+    movabs rdi, STACK
+    mov   esi, 0x100000
+    call  open_
     movabs rax, CELL
     add   r12, rax
     dec   ebp
-    jnz   3b
+    jnz   1b
     # The receiver, and the command. They come with the gate and are not received again.
     mov   r12, r15
     xor   eax, eax
@@ -69,8 +76,8 @@ _start:
     mov   eax, 2
     call  settlepart
     movabs rbx, PAGE
-    mov   dword ptr [r12 + rbx + 56], -100 # it names files as the user does
-    mov   dword ptr [r12 + rbx + 64], -100
+    mov   dword ptr [r12 + rbx + DIRS], -100
+    mov   dword ptr [r12 + rbx + DIRS + 8], -100
     call  enter
     # Its output goes to standard output, its answer is the exit status.
     movabs rbx, PAGE
@@ -81,36 +88,20 @@ _start:
     add   rsi, r12
     mov   edi, 1
     call  writeall
-    cmp   dword ptr [rbx + 48], 0
-    jne   die
-    mov   edi, [rbx + 32]
-    jmp   quit
+    cmp   dword ptr [rbx + HOW], 0
+    jne   1f
+    mov   edi, [rbx + ANSWER]
+    jmp   os_quit
+1:  lea   rsi, [rip + WRONG]
+    mov   edx, OFFSET WRONGEND - WRONG
+    jmp   2f
 die:
-    mov   edi, 2
     lea   rsi, [rip + SORRY]
     mov   edx, OFFSET SORRYEND - SORRY
-    mov   eax, 1
-    syscall
+2:  mov   edi, 2
+    call  os_write
     mov   edi, 70
-quit:
-    mov   eax, 231                      # exit_group
-    syscall
-
-# mmap(rdi, rsi) without access. MAP_FIXED if r12 is not 0.
-reserve:
-    mov   r10d, 0x4022
-    test  r12, r12
-    jz    1f
-    or    r10d, 0x10
-1:  xor   edx, edx
-map:
-    or    r8, -1
-    xor   r9d, r9d
-    mov   eax, 9                        # mmap
-    syscall
-    cmp   rax, -4096
-    ja    die
-    ret
+    jmp   os_quit
 
 # Make [r12 + rdi, + rsi) readable and writable. The end is rounded up.
 open_:
@@ -120,36 +111,12 @@ open_:
     and   rdx, -4096
     mov   rsi, rdx
     add   rdi, r12
-    mov   edx, 3
-protect:
-    mov   eax, 10                       # mprotect
-    syscall
-    test  rax, rax
-    jnz   die
-    ret
-
-furnish:
-    movabs rdi, PAGE
-    mov   esi, 4096
-    call  open_
-    movabs rdi, CODE
-    mov   esi, 4096
-    call  open_
-    movabs rdi, CODE
-    add   rdi, r12
-    # At -64 and -48 from the code: jmp to the two ways out.
-    mov   word ptr [rdi], 0x25ff
-    lea   rax, [rip + stopped]
-    mov   [rdi + 6], rax
-    mov   word ptr [rdi + 16], 0x25ff
-    lea   rax, [rip + power]
-    mov   [rdi + 22], rax
-    movabs rdi, PAGE
-    or    dword ptr [r12 + rdi + 56], -1
-    or    dword ptr [r12 + rdi + 64], -1
-    movabs rdi, STACK
-    mov   esi, 0x100000
-    jmp   open_
+    jmp   os_open
+# There is no memory. If a program asked for it, the program stops.
+lacking:
+    cmp   byte ptr [rip + RUNNING], 0
+    je    die
+    jmp   full
 
 # Part eax of the archive: rsi where it is, ecx how long. The archive starts with the number of its parts,
 # and each part with its length.
@@ -165,7 +132,7 @@ part:
     add   rsi, rcx
     jmp   1b
 2:  ret
-# Parts come in pairs: code, and the program it was made from. Both go to cell r12.
+# Code, and behind it the program it was made from. Both go to cell r12.
 settlepart:
     push  rax
     call  part
@@ -174,7 +141,7 @@ settlepart:
     inc   eax
 placepart:
     call  part
-    mov   edi, 0x1000000
+    mov   edi, FILE
     jmp   place
 
 # Copy ecx bytes from rsi to offset edi of cell r12, after making room.
@@ -182,7 +149,7 @@ place:
     push  rsi
     push  rcx
     push  rdi
-    lea   esi, [rcx + 32]
+    lea   rsi, [rcx + 32]
     call  open_
     pop   rdi
     pop   rcx
@@ -210,30 +177,42 @@ input:
     mov   edi, eax
     jmp   place
 
-# Put ecx bytes of code from rsi into cell r12.
+# Put ecx bytes of code from rsi into cell r12. Nothing of older code stays, and nothing can be written there after.
 settle:
     cmp   ecx, CODEMAX
     ja    die
     push  rcx
     push  rsi
     movabs rdi, CODE
+    add   rdi, r12
     mov   esi, CODEMAX + 4096
+    call  os_clear
+    movabs rdi, CODE
+    mov   rsi, [rsp + 8]
+    add   rsi, 64
     call  open_
+    movabs rdi, CODE
+    add   rdi, r12
+    # At -64 and -48 from the code: jmp to the two ways out.
+    mov   word ptr [rdi], 0x25ff
+    lea   rax, [rip + stopped]
+    mov   [rdi + 6], rax
+    mov   word ptr [rdi + 16], 0x25ff
+    lea   rax, [rip + power]
+    mov   [rdi + 22], rax
+    add   rdi, 64
     pop   rsi
     mov   rcx, [rsp]
-    movabs rdi, CODE + 64
-    add   rdi, r12
     rep   movsb
     pop   rsi
     movabs rdi, CODE
     add   rsi, 64 + 4095
     and   rsi, -4096
     add   rdi, r12
-    mov   edx, 5
-    jmp   protect
+    jmp   os_code
 
 # Ask the receiver about ecx bytes at rsi. If it answers 1, they become the code of cell r12.
-# The zero flag says whether that happened.
+# The zero flag says whether that happened. What the receiver counts, the program that asks pays.
 receive:
     push  r12
     push  rcx
@@ -241,6 +220,9 @@ receive:
     mov   r12, [rip + CELL0]
     lea   rsi, [rip + LIMITS]
     call  prepare
+    movabs rbx, PAGE
+    add   rbx, r12
+    mov   [rbx + STEPS], r14
     mov   rsi, [rsp]
     mov   rcx, [rsp + 8]
     xor   edi, edi
@@ -248,69 +230,83 @@ receive:
     mov   eax, 1
     call  placepart
     call  enter
-    movabs rbx, PAGE
-    add   rbx, r12
     pop   rsi
     pop   rcx
-    mov   esi, 0x10000000
+    mov   r14, [rbx + STEPS]
+    cmp   byte ptr [rbx + ANSWER], 36   # it ran out of steps, and so did the program
+    jne   1f
+    cmp   dword ptr [rbx + HOW], 1
+    je    broke
+1:  mov   esi, 0x10000000
     add   rsi, r12                      # what was checked, not what was given
     pop   r12
-    cmp   dword ptr [rbx + 48], 0
-    jne   1f
-    cmp   qword ptr [rbx + 32], 1
-    jne   1f
+    cmp   dword ptr [rbx + HOW], 0
+    jne   2f
+    cmp   qword ptr [rbx + ANSWER], 1
+    jne   2f
     call  settle
     xor   eax, eax
-1:  ret
+2:  ret
 
 # Give cell r12 fresh memory. rsi: memory, depth, output, steps, powers, 8 bytes each.
 prepare:
     push  rbx
-    push  rsi
+    push  rbp
+    mov   rbx, rsi
     mov   rdi, r12
     movabs rsi, PAGE
-    call  reserve
-    pop   rbx
+    call  os_clear
     xor   edi, edi
     mov   esi, 0x1000
     call  open_
+    movabs rbp, PAGE
+    add   rbp, r12
     mov   eax, HEAP
     mov   [r12], rax
     mov   ecx, [rbx]
     and   ecx, 0x7fffffff
+    mov   [rbp + MEMORY], rcx
     add   rax, rcx
     mov   [r12 + 8], rax
     mov   edi, HEAP
-    lea   esi, [rcx + 32]
-    call  open_
+    call  later
     movzx eax, word ptr [rbx + 8]
+    mov   [rbp + DEPTH], rax
     imul  eax, eax, 216
-    mov   esi, eax
+    lea   esi, [rax + 512]
     add   eax, 0x10080
     mov   [r12 + 32], rax
     mov   edi, 0x10000
-    add   esi, 512
     call  open_
     mov   eax, OUT
     mov   [r12 + 16], rax
+    mov   edi, eax
     mov   ecx, [rbx + 16]
     and   ecx, 0x1fffffff
+    mov   [rbp + OUTPUT], rcx
     add   rax, rcx
     mov   [r12 + 24], rax
-    movabs rdx, PAGE
-    mov   [r12 + rdx + 24], rax
+    mov   [rbp + OUTEND], rax
+    call  later
     mov   rax, [rbx + 24]
-    mov   [r12 + rdx + 16], rax
+    mov   [rbp + STEPS], rax
     mov   rax, [rbx + 32]
-    mov   [r12 + rdx + 8], rax
-    mov   edi, OUT
-    lea   esi, [rcx + 32]
-    call  open_
-    movabs rdx, PAGE
-    lea   rbx, [r12 + rdx + 56]
+    mov   [rbp + POWERS], rax
+    mov   dword ptr [rbp + READY], 1
+    lea   rbx, [rbp + DIRS]
     call  forget
     add   rbx, 8
     call  forget
+    # What an earlier program left in the cell behind this one is not for the new one.
+    movabs rax, CELL
+    add   rbp, rax
+    mov   rdx, [rip + CELL0]
+    movabs rcx, CELL * (CELLS - 1)
+    add   rdx, rcx
+    cmp   r12, rdx
+    jae   1f
+    mov   dword ptr [rbp + READY], 0
+1:  pop   rbp
     pop   rbx
     ret
 
@@ -318,10 +314,10 @@ prepare:
 forget:
     or    edi, -1
     xchg  edi, [rbx]
-    test  edi, edi
-    js    1f
-    mov   eax, 3                        # close
-    syscall
+    cmp   edi, -1
+    je    1f
+    cmp   edi, -100
+    jne   os_close
 1:  ret
 
 # Run the code of cell r12.
@@ -332,10 +328,11 @@ enter:
     push  r13
     push  r14
     push  r15
+    mov   byte ptr [rip + RUNNING], 1
     mov   r15, r12
     movabs rdx, PAGE
-    mov   [r15 + rdx], rsp
-    mov   r14, [r15 + rdx + 16]
+    mov   [r15 + rdx + SAVED], rsp
+    mov   r14, [r15 + rdx + STEPS]
     movabs rsp, STACK + 0x100000
     add   rsp, r15
     movabs rax, CODE + 64
@@ -359,11 +356,15 @@ enter:
 leave_:
     movabs rdi, PAGE
     add   rdi, r15
-    mov   [rdi + 16], r14
-    mov   [rdi + 32], rax
-    mov   [rdi + 40], rdx
-    mov   [rdi + 48], rcx
-    mov   rsp, [rdi]
+    # Counting past the last step leaves a number below zero. It means none are left.
+    xor   esi, esi
+    test  r14, r14
+    cmovs r14, rsi
+    mov   [rdi + STEPS], r14
+    mov   [rdi + ANSWER], rax
+    mov   [rdi + KIND], rdx
+    mov   [rdi + HOW], rcx
+    mov   rsp, [rdi + SAVED]
     pop   r15
     pop   r14
     pop   r13
@@ -393,28 +394,40 @@ power:
     push  r11
     push  r12
     push  r13
+    # The gate works on its own stack.
     movabs rax, PAGE
-    mov   eax, [r15 + rax + 8]
+    add   rax, r15
+    mov   rcx, rsp
+    mov   rsp, [rax + SAVED]
+    push  rcx
+    mov   eax, [rax + POWERS]
     mov   edx, edx                      # only 32 bits of it were looked at
     cmp   edx, 7
     ja    refuse
     bt    eax, edx
     jnc   refuse
-    lea   rbp, [r15 + rbx + 88]        # arguments, and their kinds at +128
-    movzx r8d, byte ptr [rbp + 128]
-    xor   ecx, ecx
-    xor   esi, esi
-    cmp   r8d, 2
-    jne   1f
-    xor   edi, edi
-    call  bytes
-1:
-    lea   rax, [rip + POWERS]
+    lea   rbp, [r15 + rbx + 88]         # arguments, and their kinds at +128
+    # One step, and one more for each 16 bytes it is handed.
+    mov   esi, 16
+    mov   ecx, 3
+1:  cmp   byte ptr [rbp + rcx + 128], 2
+    jne   2f
+    mov   eax, [rbp + rcx*8 + 4]
+    add   rsi, rax
+2:  dec   ecx
+    jns   1b
+    call  pay
+    lea   rax, [rip + TABLE]
     movzx edx, word ptr [rax + rdx*2]
     lea   rax, [rip + _start]
     add   rax, rdx
     call  rax                           # answers rax, and its kind in edx
-back:
+    cmp   edx, 2
+    jne   3f
+    mov   rsi, rax
+    shr   rsi, 32
+    call  pay
+3:  mov   rsp, [rsp]
     pop   r13
     pop   r12
     pop   r11
@@ -426,16 +439,35 @@ back:
     pop   rbp
     pop   rbx
     xor   ecx, ecx
+.ifdef WINDOWS
+    # Windows may have left something of its own here.
+    pxor  xmm0, xmm0
+    pxor  xmm1, xmm1
+    pxor  xmm2, xmm2
+    pxor  xmm3, xmm3
+    pxor  xmm4, xmm4
+    pxor  xmm5, xmm5
+.endif
     ret
+# Count a step for each 16 of rsi.
+pay:
+    shr   rsi, 4
+    sub   r14, rsi
+    jb    broke
+    ret
+broke:
+    xor   r14d, r14d
+    mov   eax, 36
+    jmp   halt
+full:
+    mov   eax, 37                       # too little memory
+    jmp   halt
 # Stop the program: reason 39.
 refuse:
     mov   eax, 39
 halt:
     or    eax, r13d
     jmp   stopped
-full:
-    mov   eax, 37                       # too little memory
-    jmp   halt
 
 # Argument edi must be bytes: rsi where they are, ecx how many. All of it lies below 4 GiB.
 bytes:
@@ -494,65 +526,55 @@ give:
 
 # 0: milliseconds since 1970
 clock:
-    sub   rsp, 16
-    xor   edi, edi
-    mov   rsi, rsp
-    mov   eax, 228                      # clock_gettime
-    syscall
-    imul  rcx, [rsp], 1000
-    mov   rax, [rsp + 8]
-    xor   edx, edx
-    mov   edi, 1000000
-    div   rdi
-    add   rax, rcx
-    add   rsp, 16
+    call  os_clock
     jmp   number
 # 1: n random bytes
 random:
-    cmp   r8d, 1
+    cmp   byte ptr [rbp + 128], 1
     jne   refuse
     call  room
     mov   rsi, [rbp]
     cmp   rsi, rdx
     ja    full
     push  rsi
-    xor   edx, edx
-    mov   eax, 318                      # getrandom
-    syscall
+    call  os_random                     # rsi bytes to rdi
     pop   rcx
-    cmp   rax, rcx
-    jne   refuse
     jmp   object
 # 2: a line of log to standard error
 log:
-    cmp   r8d, 2
-    jne   refuse
+    xor   edi, edi
+    call  bytes
     mov   edx, ecx
     mov   edi, 2
     call  writeall
     jmp   nothing
 # 3: the content of a file by its name, or nil. For the command: what can be read now from input 0
 read:
-    xor   edi, edi
-    cmp   r8d, 1
+    xor   r12d, r12d
+    cmp   byte ptr [rbp + 128], 1
     jne   1f
     call  own
     jmp   2f
-1:  call  name
+1:  xor   edi, edi
     xor   edx, edx
-    xor   r9d, r9d
+    xor   ebx, ebx
     call  openfile
     js    nothing
-    mov   edi, eax
-2:  mov   r12d, edi
-    call  room
-    mov   rsi, rdi
-    mov   r9, rdi
+    mov   r12d, eax
+2:  call  room
+    cmp   byte ptr [rbp + 129], 1       # at most so many bytes
+    jne   6f
+    mov   eax, [rbp + 8]
+    cmp   edx, eax
+    cmova edx, eax
+6:  mov   rsi, rdi
+    mov   rbp, rdi
 3:  mov   edi, r12d
     test  edx, edx
     jz    crowded
-    xor   eax, eax                      # read
-    syscall
+    push  rdx
+    call  os_read
+    pop   rdx
     test  rax, rax
     js    5f
     jz    4f
@@ -561,56 +583,45 @@ read:
     test  r12d, r12d
     jnz   3b
 4:  mov   rcx, rsi
-    sub   rcx, r9
+    sub   rcx, rbp
     call  shut
     jmp   object
 5:  call  shut                          # a folder, or a failure while reading
     jmp   nothing
 # 4: write bytes to a file by its name, 1 or nil. For the command: to output 1 or 2
 write:
-    mov   edi, [rbp]
-    cmp   r8d, 1
+    mov   edi, 1                        # both arguments are looked at before a file changes
+    call  bytes
+    xor   r12d, r12d
+    mov   eax, [rbp]
+    cmp   byte ptr [rbp + 128], 1
     jne   1f
     call  own
-    dec   edi
-    cmp   edi, 1
+    lea   ecx, [rax - 1]
+    cmp   ecx, 1
     ja    refuse
-    inc   edi
-    xor   r12d, r12d
+    mov   ebx, eax
     jmp   2f
-1:  call  name
-    mov   edx, 0x241                    # write only, create, truncate
-    mov   r9d, 1
+1:  xor   edi, edi
+    mov   edx, 1
+    mov   ebx, edx
     call  openfile
     js    nothing
     mov   r12d, eax
-2:  push  rdi
-    mov   edi, 1
+    mov   ebx, eax
+2:  mov   edi, 1
     call  bytes
-    pop   rdi
     mov   edx, ecx
-    test  r12d, r12d
-    cmovnz edi, r12d
+    mov   edi, ebx
     call  writeall
     push  rax
     call  shut
     pop   rax
     jmp   number
-# 5: argument n of the command, or nil
-argument:
-    mov   rdx, [rip + ARGS]
-    mov   rax, [rbp]
-    cmp   rax, [rdx]
-    jae   nothing
-    mov   rsi, [rdx + rax*8 + 8]
-    or    ecx, -1
-1:  inc   ecx
-    cmp   byte ptr [rsi + rcx], 0
-    jne   1b
-    jmp   give
 # 6: a program in the next cell. The first argument says what to do.
 child:
-    mov   eax, [rbp]
+    cmp   byte ptr [rbp + 128], 1
+    jne   refuse
     movabs r12, CELL
     add   r12, r15
     mov   rdx, [rip + CELL0]
@@ -618,303 +629,215 @@ child:
     add   rdx, rcx
     cmp   r15, rdx
     jae   refuse                        # no cell is left
-    push  rax
-    xor   ecx, ecx
-    xor   esi, esi
-    cmp   eax, 7
-    ja    1f
-    mov   edi, 1                        # the second argument, bytes
-    cmp   byte ptr [rbp + 129], 1
-    ja    0f
-    cmp   eax, 7
+    movabs rbx, PAGE
+    add   rbx, r12
+    mov   rdx, [rbp]
+    cmp   rdx, 14
+    ja    refuse
+    cmp   edx, 6
     je    1f
-0:  call  bytes
-1:  pop   rax
-    movabs rdx, PAGE
-    add   rdx, r12
-    mov   edi, eax
-    cmp   eax, 4                        # 0 to 4: an input, or the kept state
-    jbe   1f
-    cmp   eax, 6
-    jb    2f                            # 5: the program file
-    je    3f                            # 6: fresh memory, with limits
-    cmp   eax, 8
-    jb    4f                            # 7: receive this code and run it. Or run a part of the archive, by its number.
-                                        # Answers 0, 1 or 2 as above, or 3 if the code is not received
-    je    5f                            # 8: its answer, or offset * 256 + reason
-    cmp   eax, 10
-    jb    6f                            # 9: the steps left
-    je    7f                            # 10: its output
-    cmp   eax, 12
-    je    8f                            # 12: the directory for reading files, or, with 1 behind it, for writing. Names stay in it
-    ja    9f                            # 13: a part of the archive
-    mov   ecx, [r12 + 100]           # 11: its kept state
-    movzx ecx, cl
-    mov   esi, HEAP
-    add   rsi, r12
-    jmp   give
-1:  cmp   ecx, 0x0fffffe0
+    cmp   edx, 13
+    jae   1f
+    cmp   dword ptr [rbx + READY], 0    # the cell has nothing of this program
+    je    refuse
+1:  lea   rax, [rip + CHILD]
+    movzx eax, word ptr [rax + rdx*2]
+    lea   rcx, [rip + _start]
+    add   rax, rcx
+    jmp   rax
+# 0 to 4: an input, or the kept state
+childinput:
+    mov   edi, 1
+    call  bytes
+    cmp   ecx, 0x0fffffe0
     ja    full
+    mov   edi, [rbp]
     call  input
     jmp   nothing
-2:  cmp   ecx, 0xffff
+# 5: the program file
+childfile:
+    mov   edi, 1
+    call  bytes
+    cmp   ecx, 0xffff
     ja    refuse
-    mov   edi, 0x1000000
+    mov   edi, FILE
     call  place
     jmp   nothing
-3:  cmp   ecx, 40
+# 6: fresh memory, with limits. None is higher than its own, and nobody can grant a power it does not have.
+childfresh:
+    mov   edi, 1
+    call  bytes
+    cmp   ecx, 40
     jne   refuse
-    mov   rax, [rsi + 32]
     movabs rdx, PAGE
-    mov   rdx, [r15 + rdx + 8]
-    not   rdx
-    test  rax, rdx                      # nobody can grant a power it does not have
+    add   rdx, r15
+    mov   rax, [rdx + POWERS]
+    not   rax
+    test  [rsi + 32], rax
     jnz   refuse
+    push  qword ptr [rsi + 32]
+    push  qword ptr [rsi + 24]
+    mov   ecx, 2
+2:  mov   rax, [rsi + rcx*8]
+    cmp   rax, [rdx + rcx*8 + MEMORY]
+    cmova rax, [rdx + rcx*8 + MEMORY]
+    push  rax
+    dec   ecx
+    jns   2b
+    mov   rsi, rsp
     call  prepare
+    add   rsp, 40
     jmp   nothing
-4:  test  rsi, rsi
-    jnz   1f
-    cmp   byte ptr [rbp + 129], 0       # nil: the same code again
-    je    2f
-    mov   eax, [rbp + 8]
-    call  settlepart
-    jmp   2f
-1:  cmp   ecx, CODEMAX
+# 7: receive this code and run it. Or run code of the archive, by the number of its part. Or with nil the same again.
+# Answers how it ended, or 3 if the code is not received.
+childstart:
+    cmp   byte ptr [rbp + 129], 1
+    jb    4f
+    je    3f
+    mov   edi, 1
+    call  bytes
+    cmp   ecx, CODEMAX
     ja    refuse
+    push  rbx
     call  receive
+    pop   rbx
     mov   eax, 3
     jne   number
-2:  # Its steps come out of those of the program that starts it.
-    movabs rdx, PAGE
-    add   rdx, r12
-    mov   rax, [rdx + 16]
+    jmp   4f
+3:  mov   rax, [rbp + 8]
+    cmp   rax, PARTS
+    jae   refuse
+    test  al, 1                         # a program is not code
+    jnz   refuse
+    call  settlepart
+4:  # Its steps come out of those of the program that starts it.
+    mov   rax, [rbx + STEPS]
     cmp   rax, r14
     cmova rax, r14
-    mov   [rdx + 16], rax
+    mov   [rbx + STEPS], rax
     push  rax
     call  enter
-    movabs rdx, PAGE
-    add   rdx, r12
     pop   rax
-    sub   rax, [rdx + 16]
+    sub   rax, [rbx + STEPS]
     sub   r14, rax
-    mov   eax, [rdx + 48]
+    mov   eax, [rbx + HOW]
     jmp   number
-5:  cmp   dword ptr [rdx + 48], 0
-    mov   rax, [rdx + 32]
+# 8: its answer, or offset * 256 + reason
+childanswer:
+    cmp   dword ptr [rbx + HOW], 0
+    mov   rax, [rbx + ANSWER]
     jne   number
-    cmp   dword ptr [rdx + 40], 1
+    cmp   dword ptr [rbx + KIND], 1
     jne   nothing
     jmp   number
-6:  mov   rax, [rdx + 16]
+# 9: the steps left
+childsteps:
+    mov   rax, [rbx + STEPS]
     jmp   number
-8:  mov   edi, 1
-    call  bytes
-    mov   r8d, 2
-    call  name
-    mov   edx, 0x210000                 # O_PATH, O_DIRECTORY
-    mov   r9d, [rbp + 16]
-    and   r9d, 1
-    call  openfile
-    js    nothing
-    movabs rdx, PAGE
-    lea   rbx, [r12 + rdx + 56]
-    mov   dword ptr [rbx + 16], 1
-    lea   rbx, [rbx + r9*8]
-    push  rax
-    call  forget
-    pop   rax
-    mov   [rbx], eax
-    mov   eax, 1
-    jmp   number
-9:  mov   eax, [rbp + 8]
-    call  part
-    jmp   give
-7:  mov   ecx, [r12 + 16]
-    cmp   rcx, [rdx + 24]
+# 10: its output
+childoutput:
+    mov   ecx, [r12 + 16]
+    cmp   rcx, [rbx + OUTEND]
     ja    refuse
     mov   esi, OUT
     sub   ecx, esi
     jb    refuse
     add   rsi, r12
     jmp   give
-# 7: start another command. First its words, each ended by a zero byte, then its input.
-# Answers its output and one more byte, its exit status, or 128 and the signal that ended it.
-start:
-    cmp   r8d, 2
-    jne   refuse
-    cmp   ecx, 4000
-    ja    refuse
-    # The words become the arguments of env, which finds the command.
-    lea   rdi, [rip + NAME]
-    lea   rbx, [rip + WORDS]
-    lea   rax, [rip + ENV + 9]
-    mov   [rbx], rax
-1:  add   rbx, 8
-    mov   [rbx], rdi
-2:  test  ecx, ecx
-    jz    3f
-    dec   ecx
-    lodsb
-    stosb
-    test  al, al
-    jnz   2b
-    jmp   1b
-3:  test  al, al                        # the last word may lack its zero byte
-    jz    8f
-    mov   byte ptr [rdi], 0
-    add   rbx, 8
-8:  mov   qword ptr [rbx], 0
-    # The input goes to a file in memory, so nobody waits for anybody.
-    lea   rdi, [rip + ENV + 12]
-    mov   esi, 1
-    mov   eax, 319                      # memfd_create
-    syscall
-    mov   r12d, eax
+# 11: its kept state
+childstate:
+    mov   ecx, [r12 + 100]
+    movzx ecx, cl
+    mov   esi, HEAP
+    add   rsi, r12
+    jmp   give
+# 12: the directory for reading files, or, with 1 behind it, for writing. Names stay in it
+childfolder:
+    push  rbx
     mov   edi, 1
-    call  bytes
-    mov   edx, ecx
-    mov   edi, r12d
-    call  writeall
-    mov   edi, r12d
-    xor   esi, esi
-    xor   edx, edx
-    mov   eax, 8                        # lseek
-    syscall
-    push  rax
-    mov   rdi, rsp
-    mov   esi, 0x80000
-    mov   eax, 293                      # pipe2
-    syscall
-    mov   eax, 57                       # fork
-    syscall
-    test  eax, eax
-    jnz   4f
-    mov   edi, r12d
-    xor   esi, esi
-    mov   eax, 33                       # dup2
-    syscall
-    mov   edi, [rsp + 4]
-    mov   esi, 1
-    mov   eax, 33
-    syscall
-    lea   rdi, [rip + ENV]
-    lea   rsi, [rip + WORDS]
-    mov   rdx, [rip + ARGS]
-    mov   rax, [rdx]
-    lea   rdx, [rdx + rax*8 + 16]
-    mov   eax, 59                       # execve
-    syscall
-    mov   edi, 127
-    jmp   quit
-4:  mov   ebx, eax
-    call  shut
-    mov   r12d, [rsp + 4]
-    call  shut
-    pop   r12
-    mov   r12d, r12d
-    call  room
-    mov   rsi, rdi
-    mov   r9, rdi
-5:  mov   edi, r12d
-    test  edx, edx
-    jz    crowded
-    xor   eax, eax                      # read
-    syscall
-    test  rax, rax
-    jle   6f
-    add   rsi, rax
-    sub   edx, eax
-    jmp   5b
-6:  call  shut
-    push  rsi
-    push  r9
-    push  0
-    mov   edi, ebx
-    mov   rsi, rsp
-    xor   edx, edx
-    xor   r10d, r10d
-    mov   eax, 61                       # wait4
-    syscall
-    pop   rax
-    pop   r9
+    mov   edx, 2
+    mov   ebx, [rbp + 16]
+    and   ebx, 1
+    push  rbx
+    call  openfile
     pop   rcx
-    mov   edx, eax
-    and   edx, 127
-    jz    7f
-    or    dl, 128
-    mov   ah, dl
-7:  mov   [rcx], ah                     # there is room: every object has 32 bytes after the end of memory
-    sub   ecx, r9d
-    inc   ecx
-    jmp   object
-ENV:
-    .asciz "/usr/bin/env"
+    pop   rbx
+    js    nothing
+    mov   dword ptr [rbx + INSIDE], 1
+    lea   rbx, [rbx + rcx*8 + DIRS]
+    push  rax
+    call  forget
+    pop   rax
+    mov   [rbx], eax
+    mov   eax, 1
+    jmp   number
+# 13: a part of the archive
+childpart:
+    mov   rax, [rbp + 8]
+    cmp   rax, 255
+    ja    refuse
+    call  part
+    jmp   give
+# 14: from now on this process opens no more files by name, except with 1, and starts no other. Only for the command.
+childlock:
+    call  own
+    mov   edi, [rbp + 8]
+    call  os_lock
+    jmp   nothing
 
-# Copy a name to the gate's own memory and end it with a zero byte.
-name:
-    cmp   r8d, 2
-    jne   refuse
+# Argument edi is a name. Open its file for reading, writing or as a folder: edx 0, 1 or 2.
+# ebx says which of the two directories limits it. The sign says whether that worked.
+openfile:
+    push  rdx
+    call  bytes
     cmp   ecx, 4095
     ja    refuse
+    mov   edx, ecx
     lea   rdi, [rip + NAME]
     rep   movsb
     mov   byte ptr [rdi], 0
-    ret
-# Open the file with this name, edx says for what. Directory r9 limits where it can be.
-openfile:
+    # A zero byte inside would hide what follows it.
+    lea   rdi, [rip + NAME]
+    mov   ecx, edx
+    xor   eax, eax
+    inc   ecx
+    repne scasb
+    test  ecx, ecx
+    jnz   refuse
+    pop   rdx
     movabs rax, PAGE
     add   rax, r15
-    mov   edi, [rax + 56 + r9*8]
-    test  edi, edi
-    jns   1f
-    cmp   edi, -100                     # AT_FDCWD: only the command has it
-    jne   refuse
-1:  or    edx, 0x80000                  # close on exec
-    mov   r10d, edx
-    and   r10d, 0x40
-    neg   r10d
-    and   r10d, 0x1b6                   # a new file: read and write for all, less what the user's mask takes
-    lea   rsi, [rip + NAME]
-    cmp   dword ptr [rax + 72], 0
-    jne   2f
-    mov   eax, 257                      # openat
-    jmp   3f
-    # The kernel itself keeps the name inside the directory. Linux 5.6 or later.
-2:  push  10                            # RESOLVE_BENEATH, RESOLVE_NO_MAGICLINKS
-    push  r10
-    push  rdx
-    mov   rdx, rsp
-    mov   r10d, 24
-    mov   eax, 437                      # openat2
-    syscall
-    add   rsp, 24
-    test  rax, rax
-    ret
-3:  syscall
+    mov   edi, [rax + rbx*8 + DIRS]
+    cmp   edi, -1
+    je    refuse
+    mov   esi, [rax + INSIDE]
+    call  os_openfile                   # directory edi, limited if esi, for what in edx
     test  rax, rax
     ret
 # Stop unless this is the command.
 own:
-    movabs rax, PAGE
-    cmp   dword ptr [r15 + rax + 56], -100
+    movabs rcx, PAGE
+    cmp   dword ptr [r15 + rcx + DIRS], -100
     jne   refuse
     ret
+# Close r12d, unless it is 0. Keeps rax and rcx.
 shut:
     mov   edi, r12d
     test  edi, edi
     jz    1f
     push  rcx
-    mov   eax, 3                        # close
-    syscall
+    push  rax
+    call  os_close
+    pop   rax
     pop   rcx
 1:  ret
 # Write edx bytes at rsi to edi. Answers 1, or 0 if that fails.
 writeall:
     test  edx, edx
     jz    1f
-    mov   eax, 1                        # write
-    syscall
+    push  rdx
+    call  os_write
+    pop   rdx
     test  rax, rax
     jle   2f
     add   rsi, rax
@@ -925,24 +848,23 @@ writeall:
 2:  xor   eax, eax
     ret
 
-SORRY:
-    .ascii "humboldt cannot run here. It needs Linux on x86-64 and reserves 40 GiB of address space, which it does not fill.\n"
-SORRYEND:
-POWERS:
+WRONG:
+    .ascii "humboldt has a mistake: the command itself stopped.\n"
+WRONGEND:
+.balign 2
+TABLE:
     .word clock - _start, random - _start, log - _start, read - _start, write - _start, argument - _start, child - _start, start - _start
-SIGNALS:
-    .byte 4, 7, 8, 11, 0                # illegal instruction, bus error, arithmetic, protected memory
+CHILD:
+    .rept 5
+    .word childinput - _start
+    .endr
+    .word childfile - _start, childfresh - _start, childstart - _start, childanswer - _start, childsteps - _start
+    .word childoutput - _start, childstate - _start, childfolder - _start, childpart - _start, childlock - _start
 .balign 8
-ACTION:
-    .quad fault, 0x4c000000, restore, 0 # own stack, not blocked, restorer
-restore:
-    mov   eax, 15
-    syscall
-.balign 8
-ALT:
-    .quad ALTSTACK
-    .quad 0
-    .quad 65536
 LIMITS: # of the command and the receiver
-    .quad 0x40000000, 1000, 0x1ffffff0, 0x7fffffffffffffff, 0xff
-ARCHIVE:
+    .quad 0x40000000, 4000, 0x1ffffff0, 0x7fffffffffffffff, 0xff
+.ifdef WINDOWS
+.include "windows.s"
+.else
+.include "linux.s"
+.endif

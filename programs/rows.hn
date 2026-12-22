@@ -1,18 +1,42 @@
-# be434580c3543da3519db2ac3cc6965ebfe4930446fa90d98433ec704f03d098
-# Counts the rows of a CSV file. A line break inside quotes does not end a row.
-# A last row without a line break counts.
+# ac57300e8f52a9d765ef343ffad9735795967dfda02b1e8859be14f7b0951b5f
+# Counts the rows of a CSV file as Python's csv module reads them. A quote opens only at the start of a field, and two
+# quotes inside are one. A row ends with a line feed, a return, or both. A last row without an end counts.
 fn main(text) {
-    n = 0
+    n = len(text)
+    rows = 0
+    from = 0
     at = 0
-    end = len(text)
-    while at < end {
-        # outside quotes, up to the next quote
+    loop {
         q = find(text, '"', at)
-        n += count(text[at : q], '\n')
-        if q == end { return n + (text[end - 1] != '\n') }
-        # inside quotes
-        at = find(text, '"', q + 1) + 1
-        if at >= end { return n + 1 }
+        if q > 0 and q < n {
+            # In the middle of a field a quote is a character like others.
+            c = text[q - 1]
+            if c != ',' and c != '\n' and c != '\r' { at = q + 1; continue }
+        }
+        rows += ends(text[from : q])
+        if q == n { break }
+        # To the quote that closes this one.
+        loop {
+            q = find(text, '"', q + 1)
+            if q == n { return rows + 1 }
+            if q + 1 < n { if text[q + 1] == '"' { q += 1; continue } }
+            break
+        }
+        from = q + 1
+        at = from
     }
-    return n
+    if n == 0 { return 0 }
+    c = text[n - 1]
+    return rows + (from == n or not (c == '\n' or c == '\r'))
+}
+fn ends(t) {
+    k = count(t, '\n')
+    r = find(t, '\r', 0)
+    while r < len(t) {
+        k += 1
+        r += 1
+        if r < len(t) { if t[r] == '\n' { k -= 1 } }
+        r = find(t, '\r', r)
+    }
+    return k
 }

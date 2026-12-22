@@ -1,11 +1,12 @@
-# 27aa584c2ffae49f5919bd27cf83c7cdc03a72ca2f40525af69359bc508244ab
-# Receives Emperor machine code of the profile EH01. Answers 1 if every rule holds.
+# 1079ad30e60727302df92cd5387a097f33125926b7bd3e2fe40e8a5aaa29daf5
+# Receives Emperor machine code of the profile EH02. Answers 1 if every rule holds.
 # Otherwise it answers -1 minus the offset of the first instruction that breaks one.
 # Accepted code reads and writes only the memory it is given, stays inside itself,
 # and stops after the number of steps its caller sets. Each instruction is judged alone.
 
 const STOP = 64         # The exits lie this far before the code.
 const POWER = 48
+const LONGEST = 32000 # bytes of code without counting
 # Registers a program may read: not rsp, r14 or r15. It may write 64 bits to these too,
 # except rcx and rbx. They take part in addresses, so they only ever get 32 bits.
 const FREE = 0x3fef
@@ -37,11 +38,23 @@ fn main(code) {
     }
     if last != 0xe9 and last != 0xc3 { return 0 - 1 - n }
     marks = marks[0 : n]
+    # For the target of each jump forward the longest way to it, in bytes, since steps were counted.
+    ways = bytes(n * 2)
+    way = 0
     at = 0
     while at < n {
         k = marks[at]
         b = c[at]
-        if k > 127 or b >= 0xe8 and b < 0xea or b == 0x0f { if lands(c, at, marks) == 0 { return 0 - 1 - at } }
+        w = get2(ways, at * 2)
+        if w > way { way = w }
+        way = way + (k & 127)
+        if way > LONGEST { return 0 - 1 - at }
+        if k > 127 or b >= 0xe8 and b < 0xea or b == 0x0f {
+            w = lands(c, at, marks)
+            if w == 0 { return 0 - 1 - at }
+            if w > at and b != 0xe8 { if get2(ways, w * 2) < way { set2(ways, w * 2, way) } }
+        }
+        if k > 127 or b == 0xe9 or b == 0xc3 { way = 0 }
         at = at + (k & 127)
     }
     return 1
@@ -66,20 +79,21 @@ fn classes() {
     return t
 }
 
-# 1 if the jump here goes where it may.
+# If the jump here goes where it may: its target if that is forward, otherwise -1. 0 if it does not.
 fn lands(c, at, marks) {
     k = marks[at]
     t = at + (k & 127)
     t = t + (get4(c, t - 4) ^ 0x80000000) - 0x80000000
-    if k > 127 { return t == 0 - STOP }
+    if k > 127 { if t == 0 - STOP { return 0 - 1 } return 0 }
     b = c[at]
     if b == 0xe8 {
-        if t == 0 - POWER { return 1 }
-    } else if t == 0 - STOP { return 1 }
+        if t == 0 - POWER { return 0 - 1 }
+    } else if t == 0 - STOP { return 0 - 1 }
     if t < 0 or t >= len(marks) { return 0 }
     # A call, and a jump back, only to a place that counts steps.
-    if b == 0xe8 or t <= at { return marks[t] > 127 }
-    return marks[t] > 0
+    if b == 0xe8 or t <= at { if marks[t] > 127 { return 0 - 1 } return 0 }
+    if marks[t] == 0 { return 0 }
+    return t
 }
 
 # The length of the instruction here, or 0 if the profile does not have it.

@@ -3,7 +3,7 @@
 #![cfg_attr(target_os = "none", no_std)]
 
 use core::{ffi::c_void, ptr, slice};
-use humboldt::{run, Arg, Fault, Host, Program, Reply, FRAME};
+use humboldt::{run, Arg, Fault, Host, Program, Reply, Stop, FRAME};
 
 /// How deep calls may nest. Each level takes 152 bytes of stack.
 const FRAMES: usize = 8;
@@ -71,8 +71,11 @@ unsafe fn write<'a>(p: *mut u8, n: usize) -> &'a mut [u8] {
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn humboldt_run(file: *const u8, file_length: usize, input: *const u8, input_length: usize, keep: *mut u8, keep_length: usize, memory: *mut u8, memory_length: usize, steps: u32, host: *const Callbacks) -> Outcome {
-    let mut host = &*host;
     let stop = |f: Fault| Outcome { answer: 0, steps_left: 0, at: f.at, why: f.why as u8, has_answer: false };
+    if host.is_null() {
+        return stop(Fault { why: Stop::Host, at: 0 });
+    }
+    let mut host = &*host;
     let (program, rest) = match Program::check(read(file, file_length), host.powers, write(memory, memory_length)) {
         Ok(p) => p,
         Err(f) => return stop(f),

@@ -129,8 +129,9 @@ struct Machine<'m> {
 /// Run a checked program. At most `frames.len()` functions can be active at once.
 /// `keep` is state from the last run. It changes only if the program finishes.
 ///
-/// A step is spent on each function and each block entered. An instruction that
-/// works through n bytes spends one when its operands have the right kinds, and then n / 16.
+/// A step is spent on each function and each block entered. An instruction that works
+/// through n bytes spends one when its operands have the right kinds, and n / 16 before it
+/// does the work. A power counts the bytes it is handed and those it answers with.
 pub fn run(program: &Program, inputs: &[&[u8]], keep: &mut [u8], frames: &mut [Frame], memory: &mut [u8], steps: u64, host: &mut dyn Host) -> Result<Done, Fault> {
     let room = Fault { why: Stop::Room, at: 5 };
     let mut m = Machine { now: FRAME, frames, depth: 0, memory, top: round(program.keep() as u64) as u32, inputs, file: program.file, steps };
@@ -285,15 +286,17 @@ impl Machine<'_> {
         self.now.set(into, v);
         Ok(Some(back as usize))
     }
-    fn enter(&mut self, x: u8, function: u8, back: usize) -> Result<(), Stop> {
+    /// Call a function with up to four values, four bits for the register of each. `x` gets the result.
+    fn enter(&mut self, x: u8, function: u8, back: usize, values: &[u8]) -> Result<(), Stop> {
         self.spend(1)?;
         if self.depth + 1 >= self.frames.len() {
             return Err(Stop::Depth);
         }
         *self.frames.get_mut(self.depth).ok_or(Stop::Depth)? = self.now;
         let mut g = FRAME;
-        for i in 0..4 {
-            g.set(i, self.now.get(x + i));
+        for (i, v) in (0u8..).step_by(2).zip(values) {
+            g.set(i, self.now.get(v >> 4));
+            g.set(i + 1, self.now.get(v & 15));
         }
         (g.base, g.back, g.function, g.into) = (self.top, back as u16, function, x);
         self.depth += 1;
@@ -324,10 +327,9 @@ impl Machine<'_> {
             return Err(Stop::Type);
         }
         self.spend(1)?;
-        if !(if v.kind == INT { host.put(&[byte(v.word as i64)?]) } else { host.put(self.bytes(v)?) }) {
-            return Err(Stop::Output);
-        }
-        self.work(if v.kind == INT { 0 } else { v.len() })
+        let one = if v.kind == INT { [byte(v.word as i64)?] } else { [0] };
+        self.work(if v.kind == INT { 0 } else { v.len() })?;
+        if host.put(if v.kind == INT { &one } else { self.bytes(v)? }) { Ok(()) } else { Err(Stop::Output) }
     }
     fn arithmetic(&self, op: u8, y: u8, z: u8) -> Result<i64, Stop> {
         let (a, b) = (self.now.int(y)?, self.now.int(z)?);
@@ -367,53 +369,37 @@ impl Machine<'_> {
             };
             let r = op & 15;
             let (x, y) = (a >> 4, a & 15);
-            let mut jump = None;
+            let (mut jump, mut done) = (None, None);
             #[cfg(test)]
             assert!(self.sound());
             // The high half of the first byte chooses the group.
             match op >> 4 {
-                0 if op == 2 => {
-                    self.spend(1).map_err(fail)?;
-                    pc += 2;
-                }
                 0 if op == 3 => jump = Some(a),
-                1 => {
-                    let v = self.now.get(r);
-                    match self.leave(v).map_err(fail)? {
-                        Some(back) => {
-                            pc = back;
-                            blocks = p.function(self.now.function as usize).1;
-                        }
-                        None => {
-                            // The object may have moved.
-                            let v = Value { kind: v.kind, word: self.now.words[0] };
-                            return match v.kind {
-                                NIL => Ok(None),
-                                INT => Ok(Some(v.word as i64)),
-                                _ => self.output(v, host).map(|_| None).map_err(fail),
-                            }
-                        }
-                    }
+                0 => {
+                    self.spend(1).map_err(fail)?;
+                    pc += 1;
                 }
+                1 => done = Some(self.now.get(r)),
+                8 if op == 0x86 => done = Some(int(a as i8 as i64)),
                 2 => {
                     self.now.set(r, int(a as i8 as i64));
                     pc += 2;
                 }
-                3 | 4 => {
-                    pc += 2;
-                    if (self.now.int(r).map_err(fail)? == 0) == (op < 0x40) {
-                        jump = Some(a);
-                    }
+                3 => {
+                    self.now.set(r, int(get16(self.file, pc + 1) as i16 as i64));
+                    pc += 3;
                 }
                 5 => {
                     let (s, n) = p.data(a).ok_or(fail(Stop::Data))?;
                     self.now.set(r, object(BYTES, s as u32, n as u32));
                     pc += 2;
                 }
-                6 => {
-                    let v = self.now.get(r);
-                    self.output(v, host).map_err(fail)?;
-                    pc += 1;
+                6 | 11 => {
+                    let (start, first) = p.function(a as usize);
+                    let n = if op < 0x70 { 4 } else { 3 };
+                    let values = self.file.get(pc + 2..pc + n).ok_or(fail(Stop::Operand))?;
+                    self.enter(r, a, pc + n, values).map_err(|why| Fault { why, at: start as u16 - 1 })?;
+                    (pc, blocks) = (start, first);
                 }
                 7 => {
                     let w = get16(self.file, pc + 1) as u32 | (get16(self.file, pc + 3) as u32) << 16;
@@ -422,7 +408,12 @@ impl Machine<'_> {
                 }
                 8 => {
                     let v = self.now.get(y);
+                    pc += 2;
                     let v = match op {
+                        0x85 => {
+                            self.output(v, host).map_err(fail)?;
+                            continue;
+                        }
                         0x80 => v,
                         0x81 if v.is_object() => int(v.len() as i64),
                         0x81 => return Err(fail(Stop::Type)),
@@ -430,7 +421,6 @@ impl Machine<'_> {
                         _ => self.now.int(y).and_then(|n| self.make(if op == 0x82 { BYTES } else { LIST }, n)).map_err(fail)?,
                     };
                     self.now.set(x, v);
-                    pc += 2;
                 }
                 9 if r == 15 => {
                     let e = self.same(y, b).map_err(fail)?;
@@ -446,14 +436,11 @@ impl Machine<'_> {
                     self.object_work(op, x, y, b).map_err(fail)?;
                     pc += 3;
                 }
-                11 => {
-                    let (start, first) = p.function(a as usize);
-                    self.enter(r, a, pc + 2).map_err(|why| Fault { why, at: start as u16 - 1 })?;
-                    (pc, blocks) = (start, first);
-                }
                 12 => {
                     pc += 3;
                     let take = match op {
+                        0xc6 | 0xc7 => (self.now.int(x).map_err(fail)? < y as i64) == (op == 0xc6),
+                        0xc4 | 0xc5 => (self.now.int(x).map_err(fail)? == 0) == (op == 0xc4),
                         0xc0 | 0xc1 => {
                             let (i, j) = (self.now.int(x).map_err(fail)?, self.now.int(y).map_err(fail)?);
                             i < j || i == j && op == 0xc1
@@ -477,25 +464,41 @@ impl Machine<'_> {
                     self.now.set(x, int(v.ok_or(fail(Stop::Overflow))?));
                     pc += 3;
                 }
-                14 => {
+                4 | 14 => {
                     pc += 3;
                     let v = self.now.get(r);
                     if v.kind == NIL {
                         return Err(fail(Stop::Type));
                     }
-                    if v == int(a as i64) {
+                    if (v == int(a as i64)) == (op > 0x4f) {
                         jump = Some(b);
                     }
                 }
                 15 if r == 0 => {
-                    let v = self.host(b, y, host).map_err(fail)?;
+                    let values = [self.file.get(pc + 3).copied().unwrap_or(0), self.file.get(pc + 4).copied().unwrap_or(0)];
+                    let v = self.host(b, &[values[0] >> 4, values[0] & 15, values[1] >> 4, values[1] & 15][..(y & 7).min(4) as usize], host).map_err(fail)?;
                     self.now.set(x, v);
-                    pc += 3;
+                    pc += 5;
                 }
                 _ => return Err(fail(Stop::Opcode)),
             }
             if let Some(n) = jump {
                 pc = p.block(blocks, n);
+            }
+            if let Some(v) = done {
+                match self.leave(v).map_err(fail)? {
+                    Some(back) => {
+                        pc = back;
+                        blocks = p.function(self.now.function as usize).1;
+                    }
+                    None => {
+                        if v.is_object() {
+                            // The object may have moved.
+                            self.output(Value { kind: v.kind, word: self.now.words[0] }, host).map_err(fail)?;
+                        }
+                        return Ok((v.kind == INT).then_some(v.word as i64));
+                    }
+                }
             }
         }
     }
@@ -504,8 +507,8 @@ impl Machine<'_> {
         let (z, w) = (b >> 4, (b & 7) as u32);
         let f = &self.now;
         let v = match op {
-            0xa0 => {
-                let (o, i) = (f.get(y), f.int(b)?);
+            0xa0 | 0xa8 => {
+                let (o, i) = (f.get(y), if op == 0xa8 { b as i64 } else { f.int(b)? });
                 if !o.is_object() {
                     return Err(Stop::Type);
                 }
@@ -573,12 +576,17 @@ impl Machine<'_> {
         Ok(())
     }
 
-    fn host(&mut self, n: u8, y: u8, host: &mut dyn Host) -> Result<Value, Stop> {
-        let (count, n) = (n >> 4, n & 15);
-        if (0..count).any(|i| self.now.get(y + i).kind == LIST) {
-            return Err(Stop::Type);
+    fn host(&mut self, n: u8, values: &[u8], host: &mut dyn Host) -> Result<Value, Stop> {
+        let mut size = 16;
+        for r in values {
+            let v = self.now.get(*r);
+            match v.kind {
+                LIST => return Err(Stop::Type),
+                BYTES => size += v.len() as u64,
+                _ => {}
+            }
         }
-        self.spend(1)?;
+        self.spend(size / 16)?;
         let top = self.top as usize;
         if top > self.memory.len() {
             return Err(Stop::Memory);
@@ -586,8 +594,8 @@ impl Machine<'_> {
         let (used, room) = self.memory.split_at_mut(top);
         let (file, inputs) = (self.file, self.inputs);
         let mut args = [Arg::Nil; 4];
-        for (i, a) in args.iter_mut().enumerate().take(count as usize) {
-            let v = self.now.get(y + i as u8);
+        for (a, r) in args.iter_mut().zip(values) {
+            let v = self.now.get(*r);
             let (space, at) = (v.at() >> 28, (v.at() & SPACE) as usize);
             *a = match v.kind {
                 NIL => Arg::Nil,
@@ -609,12 +617,12 @@ impl Machine<'_> {
             Reply::Nil => NOTHING,
             Reply::Int(i) => int(i),
             Reply::Bytes(n) => {
-                let size = round(n as u64);
-                if size > free as u64 {
+                if n > free || round(n as u64) > free as u64 {
                     return Err(Stop::Memory);
                 }
                 let v = object(BYTES, HEAP | self.top, n as u32);
-                self.top += size as u32;
+                self.top += round(n as u64) as u32;
+                self.work(n as u32)?;
                 v
             }
         })

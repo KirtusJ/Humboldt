@@ -1,5 +1,9 @@
-"""The eight tasks of the trial, their reference answers and hidden inputs, as frozen before it."""
-import csv,io,json,os,random,re,struct,subprocess,sys,tempfile
+"""The eight tasks of the trial, their reference answers and hidden inputs.
+
+The inputs are a second edition. In the first, two tasks (W2, D2) took names from a set, and Python orders sets anew in
+each process, so those inputs cannot be made again. A review found that. Here they are sorted, W3 also has the empty
+input, and score.py compares all inputs with the digests in INPUTS.txt before it uses them."""
+import csv,hashlib,io,json,os,random,re,struct,subprocess,sys,tempfile
 HERE=os.path.dirname(os.path.abspath(__file__))
 H=os.environ.get('HUMBOLDT') or HERE+'/../../humboldt'
 # --- reference answers
@@ -82,7 +86,7 @@ def earlier(t):
     if t=='W2':
         A=list('ab{}:,"\\\n é0 ');w=lambda n:''.join(r.choice('abkeyNx') for _ in range(n))
         for _ in range(60):
-            names=list({w(r.randrange(1,5)) for _ in range(r.randrange(0,7))});r.shuffle(names)
+            names=sorted({w(r.randrange(1,5)) for _ in range(r.randrange(0,7))});r.shuffle(names)
             obj={n:''.join(r.choice(A) for _ in range(r.choice([0,1,5,12,40]))) for n in names}
             for n in names:
                 if r.random()<.2:obj[n]='"'+r.choice(names)+'":"no"'
@@ -135,14 +139,17 @@ def hidden(t):
             g=lambda:''.join(r.choice(r.choice(['ab ','",\\\n','é{}[]:'])) for _ in range(r.choice([1,2,5,20])))
             h=set()
             while len(h)<n:h.add(g())
-            w.writerow(list(h))
+            w.writerow(sorted(h))
             for _ in range(r.randrange(0,9)):w.writerow([g() if r.random()<.9 else ('' if n>1 else 'x') for _ in range(n)])
             o.append(f.getvalue().encode())
+    if t=='W3':o.append(b'')
     return o
+def digest(t):return hashlib.sha256(repr(hidden(t)).encode()).hexdigest()
 def want(t,d):return TASKS[t][1](d if isinstance(d,(bytes,list)) else d.encode())
 def run(p,d,*a):
     r=subprocess.run([H,'run',p,'-','--steps','200000000',*a],input=d,capture_output=True)
-    return r.stdout if r.returncode==0 or r.stdout else r.stderr.decode()
+    # An answer counts only if the program ended well.
+    return r.stdout if r.returncode==0 else None
 def same(t,p,d,folder):
     """Does the program give what the task asks for this input?"""
     if t=='E2':

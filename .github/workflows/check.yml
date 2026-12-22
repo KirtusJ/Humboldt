@@ -1,0 +1,44 @@
+name: check
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: chmod +x humboldt && ./humboldt version
+      - name: The command builds itself and the Windows version
+        run: |
+          ./humboldt run src/build.hb --read src --allow programs | cmp - humboldt
+          ./humboldt run src/build.hb = =windows --read src --allow programs | cmp - humboldt.exe
+      - run: cargo test --release
+      - run: cargo build --release
+      - run: python3 tests/bootstrap.py "target/release/hh run"
+      - run: python3 tests/gate.py ./humboldt
+      - run: python3 tests/command.py ./humboldt
+      - run: python3 tests/messages.py ./humboldt 20000
+      - run: python3 tests/text.py ./humboldt 600 1
+      - run: python3 tests/second.py compare target/release/hh 20000 1
+      - run: target/release/hh fuzz src/x64.hb 200000 1
+      - run: target/release/hh receivers src/x64.hb src/eh02.hb 200000 1
+      - run: target/release/hh ways src/x64.hb src/eh02.hb 2000 1
+      - run: target/release/hh edge src/x64.hb
+      - run: python3 tests/assembly.py
+      - run: python3 -m pip install --quiet mcp capstone && python3 tests/mcp_client.py ./humboldt && python3 tests/forms.py target/release/hh
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./humboldt.exe version
+      - run: python tests/gate.py ./humboldt.exe
+      - run: python tests/command.py ./humboldt.exe
+      - run: python tests/messages.py ./humboldt.exe 20000
+      - run: python -m pip install --quiet mcp && python tests/mcp_client.py ./humboldt.exe
+      - name: The Windows command builds both
+        shell: bash
+        run: |
+          ./humboldt.exe run src/build.hb --read src --allow programs --output one && cmp one humboldt
+          ./humboldt.exe run src/build.hb = =windows --read src --allow programs --output two && cmp two humboldt.exe
+      - run: cargo build --release
+      - run: python tests/second.py compare target/release/hh.exe 5000 1

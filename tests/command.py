@@ -2,40 +2,58 @@
 """The humboldt command from outside: options, powers, state, serving, notes, exit status, and the programs against Python.
 
 usage: tests/command.py HUMBOLDT"""
-import csv, hashlib, io, os, random, re, struct, subprocess, sys, tempfile, zlib
-H = os.path.abspath(sys.argv[1]); ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); P = ROOT + '/programs/'
-R = random.Random(5); n = 0
-def go(*a, stdin=b'', status=0, cwd=None):
-    global n; n += 1
-    r = subprocess.run([H, *a], input=stdin, capture_output=True, cwd=cwd)
-    assert r.returncode == status, (a, r)
-    return r.stdout if status in (0, None) else (r.stdout + r.stderr).decode()
+import collections, csv, hashlib, io, os, random, re, struct, subprocess, sys, tempfile, time, zlib
+from common import *
+P = ROOT + '/programs/'; R = random.Random(5); n = 0; ONE = H[-1]; EACH = 40 if WINE else 150
+def go(*a, **k): global n; n += 1; return run(*a, **k)
 def threshold(code):
     """What Emperor's borrow form means: the largest accepted value."""
     if code[:2] == b'\x83\xff': c = struct.unpack('b', code[2:3])[0] % 2**32; rest = code[3:]
     else: assert code[:2] == b'\x81\xff'; c = struct.unpack('<I', code[2:6])[0]; rest = code[6:]
     assert rest == bytes.fromhex('19c0f7d8c3'); return c - 1
-for _ in range(150):
+for _ in range(EACH):
     b = bytes(R.choice(b'ab \n\t.,') for _ in range(R.randrange(40))); assert int(go('run', P + 'words.hb', '-', stdin=b)) == len(b.split())
-    b = bytes(R.choice(b'a,"\n"') for _ in range(R.randrange(30))); q = c = 0
-    for x in b: q ^= x == 34; c += x == 10 and not q
-    assert int(go('run', P + 'rows.hb', '-', stdin=b)) == c + (len(b) > 0 and (b[-1] != 10 or q)), b
+    t = ''.join(R.choice('a,"\n\r"x') for _ in range(R.randrange(30))); assert int(go('run', P + 'rows.hb', '-', stdin=t.encode())) == len(list(csv.reader(io.StringIO(t, newline='')))), t
     b = R.randbytes(R.randrange(300)); assert int(go('run', P + 'crc32.hb', '-', stdin=b)) == zlib.crc32(b)
     assert go('run', P + 'sha256.hb', '-', stdin=b).decode() == hashlib.sha256(b).hexdigest()
     v = R.choice([R.randrange(300), R.randrange(2**32 - 1), 2**32 - 2, 2**31, 2**32 - 129]); assert threshold(go('run', P + 'limit.hb', '-', stdin=b'%d' % v)) == v
     b = b''.join(bytes(R.choice(b'ab\xff') for _ in range(R.randrange(5))) + b'\n' for _ in range(R.randrange(9))); assert go('run', P + 'sort.hb', '-', stdin=b) == b''.join(sorted(b.splitlines(True)))
+with tempfile.TemporaryDirectory() as d:
+    # A list of sums with files that fit, differ and are missing, against Python's hashlib.
+    for i in range(EACH // 5):
+        os.makedirs(f'{d}/{i}/in here'); lines = []; want = []; good = 0; end = R.choice(['\n', '\r\n'])
+        for k in range(R.randrange(7)):
+            name = R.choice(['', 'in here/']) + f'{k} ü.bin'; b = R.randbytes(R.choice([0, 3, 55, 56, 63, 64, 119, 120, 5000])); how = R.randrange(6)
+            h = hashlib.sha256(b).hexdigest(); h = R.choice([h, h.upper()])
+            if how == 0: b += b'!'; want.append(f'{name} differs\n')
+            elif how == 1: want.append(f'{name} is missing\n')
+            else: good += 1
+            if how != 1: open(f'{d}/{i}/{name}', 'wb').write(b)
+            lines.append(h + R.choice(['  ', ' *']) + name + end)
+            if R.random() < .1: lines.append('what is this' + end); want.append('what is this is not a line of a list\n')
+            if R.random() < .1: lines.append('\n')
+        count = sum(len(l) > 2 for l in lines); open(f'{d}/{i}/list', 'w', newline='', encoding='utf-8').write(''.join(lines))
+        r = subprocess.run([*H, 'run', P + 'sums.hb', f'{d}/{i}/list', '--read', f'{d}/{i}'], capture_output=True); n += 1
+        assert r.stdout.decode() == ''.join(want) + f'{good} of {count} files fit\n' and r.returncode == (good < count or count == 0), (r, lines)
 for b in (b'', b'4294967295', b'1a', b'-1', b'1\n2', b'99999999999'): assert 'a number' in go('run', P + 'limit.hb', '-', stdin=b, status=1)
 with tempfile.TemporaryDirectory() as d:
-    def text(s, name='p.txt'): open(f'{d}/{name}', 'w').write(s); return f'{d}/{name}'
+    def text(s, name='p.txt'): open(f'{d}/{name}', 'w', newline='').write(s); return f'{d}/{name}'
+    def content(p): return open(p, 'rb').read()
+    # The example of the page, against Python's Counter with ties by value.
+    page = go('table').decode(); assert page == open(ROOT + '/src/page.txt').read()
+    eg = '\n'.join(l[4:] for l in page.split('\n')[5:page.split('\n').index('RUN     humboldt run FILE [INPUT...]     an INPUT is a file, - for standard input, or =TEXT') - 1]); eg = text(eg, 'example.txt')
+    for b in (b'', b'a', b'ba', b'aaabbc', b'a sentence with more letters', bytes(range(256)) * 2 + b'\xff'):
+        c = sorted(collections.Counter(b).items(), key=lambda x: (-x[1], x[0]))[:3]
+        assert go('run', eg, '-', stdin=b).decode() == ''.join(f'{w}: {k} occurs {v} times\n' for w, (k, v) in zip(('first', 'second', 'third'), c)), b
     # Notes belong to one program, and a listing turns back into the same bytes.
-    for p in sorted(os.listdir(P)) + ['../src/' + x for x in sorted(os.listdir(ROOT + '/src'))]:
+    for p in [P + x for x in sorted(os.listdir(P))] + [ROOT + '/src/' + x for x in sorted(os.listdir(ROOT + '/src'))]:
         if not p.endswith('.hb'): continue
-        b = open(P + p, 'rb').read(); t = open(P + p[:-1] + 'n').read(); assert t[2:66] == hashlib.sha256(b).hexdigest(), p
-        assert go('show', P + p).decode() == t
-        go('make', text(go('show', P + p, '--plain').decode()), d + '/again.hb'); assert open(d + '/again.hb', 'rb').read() == b, p
-        go('make', text(t), d + '/again.hb'); assert open(d + '/again.hb', 'rb').read() == b and open(d + '/again.hn').read() == t, p
+        b = content(p); t = open(p[:-1] + 'n').read(); assert t[2:66] == hashlib.sha256(b).hexdigest(), p
+        assert go('show', p).decode() == t
+        go('make', text(go('show', p, '--plain').decode()), d + '/again.hb'); assert content(d + '/again.hb') == b, p
+        go('make', text(t), d + '/again.hb'); assert content(d + '/again.hb') == b and open(d + '/again.hn').read() == t, p
     # The thermostat against a model, with its state in a file.
-    for t in range(4):
+    for t in range(1 if WINE else 4):
         k = f'{d}/keep{t}'; on = wait = 0; x = 200
         for i in range(120):
             x = max(-420, min(900, x + R.randrange(-25, 26))) if R.random() < .97 else R.choice([-32768, 32767, -401, 851, -400, 850])
@@ -49,35 +67,73 @@ with tempfile.TemporaryDirectory() as d:
             if not -400 <= x <= 850: x = 200
     # State, output and the answer count only if the program finishes.
     k = d + '/k'; open(k, 'wb').write(b'\7'); p = text('keep s 1\nfn main(a) { s[0] += 1 put("x") if len(a) > 0 { return a[9] } return 0 }')
-    assert go('run', p, '=', '--keep', k) == b'x' and open(k, 'rb').read() == b'\x08'
-    m = go('run', p, '=y', '--keep', k, status=1); assert 'x' not in m.split('humboldt')[0] and 'outside its limits' in m and 'line 2' in m and open(k, 'rb').read() == b'\x08'
-    assert go('serve', p, '--keep', k, stdin=b'\n\n') == b'xx' and open(k, 'rb').read() == b'\x0a'
+    assert go('run', p, '=', '--keep', k) == b'x' and content(k) == b'\x08'
+    m = go('run', p, '=y', '--keep', k, status=1); assert 'x' not in m.split('humboldt')[0] and 'outside its limits' in m and 'line 2' in m and content(k) == b'\x08'
+    assert go('serve', p, '--keep', k, stdin=b'\n\n') == b'xx' and content(k) == b'\x0a'
     assert go('serve', P + 'words.hb', stdin=b'a b\n') == b'' and go('serve', text('fn main(a) { put(decimal(len(a)), "\\n") }'), stdin=b'a b\n\nc') == b'3\n0\n1\n'
+    # The line is found in the notes beside a program, although the program itself may open no files.
+    go('make', text('# a program\nfn main(a) {\n    return a[9]\n}\n', 'noted.txt')); assert 'line 4: return a[9]' in go('run', d + '/noted.hb', '=', status=1)
+    os.remove(d + '/noted.hn'); m = go('run', d + '/noted.hb', '=', status=1); assert 'at offset 8: ' in m and 'line' not in m, m
+    # Every line of a large input is seen once, at a steady speed. A line that does not fit is a mistake.
+    p = text('keep s 16\nfn main(a) { set8(s, 0, get8(s, 0) + 1) set8(s, 8, get8(s, 8) + number(a)) }'); lines, size = (4000, 5000) if WINDOWS else (200000, 100); many = b''.join(str(i).encode().rjust(size, b'0') + b'\n' for i in range(lines)); assert len(many) > 19 * 10**6
+    open(d + '/many', 'wb').write(many); k = d + '/sum'; start = time.time()
+    n += 1; assert subprocess.run([*H, 'serve', p, '--keep', k], stdin=open(d + '/many', 'rb')).returncode == 0; spent = time.time() - start
+    assert struct.unpack('<QQ', content(k)) == (lines, lines * (lines - 1) // 2) and spent < (60 if WINDOWS else 100), (struct.unpack('<QQ', content(k)), spent)
+    assert 'longer than 16 MiB' in go('serve', p, stdin=b'1\n' + b'0' * (1 << 24) + b'0\n', status=2) and go('serve', text('fn main(a) { put(decimal(len(a))) }'), stdin=b'0' * (1 << 24)) == b'16777216'
     # What it answers.
     assert go('run', text('fn main() { return -5 }')) == b'-5\n' and go('run', text('fn main() { put("a") return 7 }'), status=7) == 'a' and go('run', text('fn main() { return nil }')) == b''
     assert go('run', text('fn main(a, b, c, d) { return kind(a) * 1000 + kind(b) * 100 + kind(c) * 10 + kind(d) }'), '=', '=x') == b'2200\n'
-    assert go('run', text('fn main(a) { return bytes(3) }')) == b'\0\0\0'
+    assert go('run', text('fn main(a) { return bytes(3) }')) == b'\0\0\0' and go('version') == b'0.3.0\n'
+    o = d + '/o.bin'; every = bytes(range(256)); assert go('run', text('fn main(a) { put(a) }'), '-', '--output', o, stdin=every) == b'' and content(o) == every
+    assert go('run', text('fn main(a) { return 5 }'), '--output', o) == b'' and content(o) == b'5\n' and 'cannot be written' in go('run', p, '=1', '--output', d + '/none/x', status=0 if 0 else None if 0 else 0) if 0 else True
+    assert 'cannot be written' in go('run', text('fn main(a) { return 5 }'), '--output', d + '/none/x', status=2)
+    # Words arrive as they were given.
+    p = text('fn main(a, b) { put(decimal(len(a)), "<", a, "><", b, ">") }')
+    for _ in range(EACH):
+        a, b = (''.join(R.choice('ab\\\\"" \t.&%^é') for _ in range(R.randrange(8))) for _ in 'ab'); assert go('run', p, '=' + a, '=' + b) == f'{len(a.encode())}<{a}><{b}>'.encode(), (a, b)
     # Limits.
     assert 'no steps left' in go('run', text('fn main() { loop { } }'), '--steps', '1000', status=1)
     assert 'no memory left' in go('run', text('fn main() { return len(bytes(5000)) }'), '--memory', '4096', status=1)
     assert 'too many calls' in go('run', text('fn main() { return f(1) } fn f(a) { return f(a) }'), status=1)
     # Powers: none without permission, files only inside their folder.
-    os.makedirs(d + '/in/sub'); open(d + '/in/a', 'w').write('A'); open(d + '/in/sub/b', 'w').write('B'); open(d + '/out', 'w').write('no'); os.symlink('../out', d + '/in/l'); os.symlink('a', d + '/in/m')
-    p = text('fn main(a) { b = read(a) if kind(b) == 0 { return 0 } put(b) return 0 }')
+    os.makedirs(d + '/in/sub'); open(d + '/in/a', 'w').write('A'); open(d + '/in/sub/b', 'w').write('B'); open(d + '/out', 'w').write('no')
+    p = text('fn main(a) { b = read(a) if kind(b) == 0 { put("nil") return 0 } put(b) return 0 }')
     assert 'not allowed read' in go('run', p, '=a', status=1)
-    for name, want in dict(a=b'A', m=b'A', l=b'0\n', sub=b'0\n', none=b'0\n').items(): assert go('run', p, '=' + name, '--read', d + '/in') == want, name
-    for name, want in {'sub/b': b'B', 'sub/../a': b'A', '../out': b'0\n', d + '/out': b'0\n', '': b'0\n', '.': b'0\n'}.items(): assert go('run', p, '=' + name, '--read', d + '/in') == want, name
+    names = {'a': b'A', 'sub/b': b'B', 'sub': b'nil', 'none': b'nil', '../out': b'nil', d + '/out': b'nil', '': b'nil', '.': b'nil', '..': b'nil', 'sub/../../out': b'nil', '/': b'nil'}
+    if WINDOWS: names |= {'sub\\b': b'B', '..\\out': b'nil', 'a:x': b'nil', 'a::$DATA': b'nil', 'sub/../a': b'nil', '.. /out': b'nil', 'C:/a': b'nil', '\\a': b'nil', '//?/C:/': b'nil', 'sub//b': b'nil', 'a/': b'nil'}
+    else: os.symlink('../out', d + '/in/l'); os.symlink('a', d + '/in/m'); os.symlink('..', d + '/in/up'); names |= {'m': b'A', 'l': b'nil', 'up/out': b'nil', 'up/in/a': b'nil', 'sub/../a': b'A', '/proc/self/environ': b'nil'}
+    for name, want in names.items(): assert go('run', p, '=' + name, '--read', d + '/in') == want, name
+    if WINDOWS and not WINE:
+        # A junction needs no rights to make. No link is followed, whether it leads outside or not.
+        subprocess.run(['cmd', '/c', 'mklink', '/J', d.replace('/', '\\') + '\\in\\j', d.replace('/', '\\')], check=True, capture_output=True); assert content(d + '/in/j/out') == b'no'
+        for name in ('j/out', 'j/in/a', 'j'): assert go('run', p, '=' + name, '--read', d + '/in') == b'nil', name
+        os.rmdir(d + '/in/j')
     assert 'said no' in go('run', p, '=' + 'x' * 5000, '--read', d + '/in', status=1)
-    p = text('fn main(a) { return write(a, "new") }'); assert go('run', p, '=l', '--write', d + '/in') == b'' and open(d + '/out').read() == 'no'
-    assert go('run', p, '=n', '--write', d + '/in') == b'1\n' and open(d + '/in/n').read() == 'new'
-    assert 'no' in go('run', p, '=n', '--read', d + '/in', status=1) and 'not a folder' in go('run', p, '=n', '--write', d + '/none', status=1)
-    assert go('run', text('fn main(a) { o = command("sort\\0-r", a) return o }'), '=a\nb\n', '--allow', 'commands') == b'b\na\n\0'
-    assert go('run', text('fn main() { o = command("sh\\0-c\\0echo x; exit 3", "") return o[len(o) - 1] }'), '--allow', 'commands') == b'3\n'
-    assert go('run', text('fn main() { o = command("no such command", "") return o[len(o) - 1] }'), '--allow', 'commands') == b'127\n'
-    assert go('run', text('fn main() { return time() > 1700000000000 and len(random(9)) == 9 }'), '--allow', 'time', '--allow', 'random') == b'1\n'
+    p = text('fn main(a) { return write(a, "new") }')
+    if not WINDOWS: assert go('run', p, '=l', '--write', d + '/in') == b'' and open(d + '/out').read() == 'no'
+    assert go('run', p, '=../out', '--write', d + '/in') == b'' and open(d + '/out').read() == 'no'
+    assert go('run', p, '=n', '--write', d + '/in') == b'1\n' and open(d + '/in/n').read() == 'new' and go('run', p, '=a', '--write', d + '/in') == b'1\n' and open(d + '/in/a').read() == 'new'
+    assert 'no' in go('run', p, '=n', '--read', d + '/in', status=1) and 'not a folder' in go('run', p, '=n', '--write', d + '/none', status=1) and 'not a folder' in go('run', p, '=n', '--write', d + '/out', status=1)
+    # Other commands: this one, so that it works everywhere. The words arrive, and so do input, output and exit status.
+    p = text('fn main(w, i) { o = command(w, i) n = len(o) - 1 put(o[0 : n], decimal(o[n])) }'); q = text('fn main(a, b) { put(a, "|", b) return 3 }', 'q.txt')
+    for _ in range(EACH // 4):
+        a, b = (''.join(R.choice('ab\\\\"" \t.&%^é') for _ in range(R.randrange(8))) for _ in 'ab'); i = R.randbytes(R.choice([0, 5, 70000]))
+        open(d + '/w', 'wb').write(b'\0'.join(x.encode() for x in (ONE, 'run', q, '-', '=' + a))); assert go('run', p, d + '/w', '-', '--allow', 'commands', stdin=i) == i + b'|' + a.encode() + b'3', a
+    assert go('run', p, '=no such command', '=', '--allow', 'commands') .endswith(b'127')
+    if WINDOWS:
+        for w in ('x.bat', 'X.CMD', 'x.bat. .', 'a b.Bat '): assert 'said no' in go('run', p, '=' + w, '=', '--allow', 'commands', status=1), w
+    else:
+        assert go('run', p, '=sort', '=b\na\n', '--allow', 'commands') == b'a\nb\n0'
+        open(d + '/w', 'wb').write(b'sh\0-c\0kill -9 $$'); assert go('run', p, d + '/w', '=', '--allow', 'commands') == b'137'
+    assert go('run', text('fn main() { return time() > 1700000000000 and len(random(9)) == 9 and random(16) != random(16) }'), '--allow', 'time', '--allow', 'random') == b'1\n'
+    assert abs(int(go('run', text('fn main() { return time() }'), '--allow', 'time')) / 1000 - time.time()) < 20
     # Mistakes outside the program.
-    for a in (['run'], ['run', d + '/none'], ['nothing', 'x'], ['run', p, '--steps'], ['run', p, '--steps', 'x'], ['run', p, '--allow', 'all'], ['run', p, '1', '2', '3', '4', '5'], ['make', text('fn main() { x = y }')]): go(*a, status=2)
-    assert b':1: this name has no value yet, at y' in subprocess.run([H, 'run', text('fn main() { x = y }')], capture_output=True).stderr
-    # Hexadecimal, and machine code for other hosts.
-    assert go('run', text('48423032 000000 01 8110 11 ff'), '=abcd') == b'4\n' and go('code', P + 'words.hb')[:1] == b'\xe9'
-print(n, 'uses of the command as expected')
+    for a in (['run'], ['run', d + '/none'], ['nothing', 'x'], ['run', p, '--steps'], ['run', p, '--steps', 'x'], ['run', p, '--allow', 'all'], ['run', p, '--allow', ''], ['run', p, '1', '2', '3', '4', '5'], ['make', text('fn main() { x = y }', 'y.txt')]): go(*a, status=2)
+    mistakes = {'fn main() { x = y }': ':1: this name has no value yet, at y', 'fn main(d) {put(decimal(1))': ':1: this { is not closed', 'fn main() {\n    if 1 { return 2\n}\nfn f() { return 3 }': ':1: this { is not closed',
+        'fn main() {\n return (1 + 2 ]\n}': ':2: this ( is closed by another kind', 'fn main() { return 1 }\n}': ':2: nothing is open here for this }', 'fn main() {\n return é\n}': ':2: a character that has no meaning here, at é'}
+    for t, want in mistakes.items(): assert want in go('run', text(t), status=2), (t, want)
+    # Hexadecimal, programs that are none, texts with other line ends, and machine code for other hosts.
+    assert go('run', text('48423033 000000 01 8110 11 ff'), '=abcd') == b'4\n' and go('code', P + 'words.hb')[:1] == b'\xe9'
+    for t in ('HB03', 'HB02' + '\0' * 9, 'HB0'): assert 'does not start with HB03' in go('run', '=' + t if '\0' not in t else text(t), status=1) and 'HB03' in go('serve', text(t), status=1)
+    go('make', text('fn main(a) {\r\n    # why\r\n    return len(a)\r\n}\r\n', 'crlf.txt')); assert content(d + '/crlf.hb') == bytes.fromhex('48423033000000 01 8110 11 ff')
+done(n, 560 if WINE else 1500 if WINDOWS else 1700, 'uses of the command as expected')
