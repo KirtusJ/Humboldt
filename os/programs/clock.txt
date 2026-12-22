@@ -5,10 +5,13 @@ const S_MONTH = 1       # how many months from this one
 const S_RUNS = 2        # since when the stopwatch runs, or 0
 const S_SUM = 3         # what it had before
 const S_ZONE = 4
+const S_DIAL = 5        # the picture without hands
+const S_INK = 6         # the colour it has
 fn main() {
     g = ui("Clock", 330, 400, FIXED)
-    s = list(5)
-    for i in 0 .. 5 { s[i] = 0 }
+    s = list(7)
+    for i in 0 .. 7 { s[i] = 0 }
+    s[S_DIAL] = bytes(330 * 400 * 4)
     s[S_ZONE] = number(setting("zone", "0"))
     while step(g, soon(s)) { picture(g, s) }
 }
@@ -22,7 +25,7 @@ fn picture(g, s) {
     v = choice(g, box(12, 12, 306, 32), "Time\0Month\0Stopwatch\0", s[S_VIEW])
     if v >= 0 { s[S_VIEW] = v s[S_MONTH] = 0 again(g) }
     t = host(0) + s[S_ZONE] * 60000
-    if s[S_VIEW] == 0 { dial(g, t) }
+    if s[S_VIEW] == 0 { dial(g, t, s) }
     if s[S_VIEW] == 1 { month(g, s, t) }
     if s[S_VIEW] == 2 { stopwatch(g, s) }
     show(g)
@@ -55,11 +58,20 @@ fn hand(c, i, ab, colour) {
     q = 165 * 16 + sar(x * b * 16, 20) | 205 * 16 + sar(y * b * 16, 20) << 32
     stroke(c, p, q, colour | (ab >> 32) << 32)
 }
-fn dial(g, t) {
+fn face_of(g, s) {
     c = g[G_C]
+    # it takes a while, and it is always the same
+    n = 330 * 280 * 4
+    if s[S_INK] == tint(g, T_INK) { paste(c[C_BUF], 330 * 4 * 65, s[S_DIAL][0 : n]) return 0 }
     disc(c, 330, 410, tint(g, T_LINE) | 266 << 32)
     disc(c, 330, 410, tint(g, T_FIELD) | 262 << 32)
     for i in 0 .. 60 { if i % 5 == 0 { hand(c, i * 4, 108 | 122 << 16 | 48 << 32, tint(g, T_INK)) } else { hand(c, i * 4, 117 | 122 << 16 | 20 << 32, tint(g, T_FAINT)) } }
+    paste(s[S_DIAL], 0, c[C_BUF][330 * 4 * 65 : 330 * 4 * 65 + n])
+    s[S_INK] = tint(g, T_INK)
+}
+fn dial(g, t, s) {
+    c = g[G_C]
+    face_of(g, s)
     d = date(t)
     h = d >> 8 & 255
     m = d & 255

@@ -409,7 +409,8 @@ fn paint_bar(s) {
     copy(c, i, box(0, 1, 24, 23), xy(11, 5))
     face(g, BOLD | 14 << 8)
     left(c, box(42, 0, 100, HIGH), "Humboldt", snow)
-    if clicked(g, b) { menu(s) }
+    # it draws the bar again, which must not see this click
+    if clicked(g, b) { g[G_EVENT] = 0 g[G_ACTIVE] = 0 menu(s) return 0 }
     face(g, SANS | 14 << 8)
     x = 130
     n = s[D_WINDOWS][2047]

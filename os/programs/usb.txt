@@ -1,0 +1,813 @@
+# USB: one xHCI controller, with hubs, keyboards, mice, tablets and disks on it. Server 7, which the disk driver asks.
+#
+# Orders and their ends go through rings in memory that the controller also reads. An entry of a ring has 16 bytes:
+# 8 a place or value, 4 how much, 4 what it is. Its lowest bit says whether it is new, and changes with each round.
+use os, devices, usb
+const U_M = 0           # the memory both see
+const U_B = 1           # its physical address
+const U_R = 2           # memory of the controller
+const U_OP = 3          # where its working part starts there
+const U_RT = 4          # and the part about interrupts
+const U_DB = 5          # and the bells
+const U_CTX = 6         # bytes in one description: 32 or 64
+const U_PORTS = 7
+const U_CMD = 8         # next place in the ring of orders | round << 8
+const U_EV = 9          # the same for what it tells
+const U_DONE = 10       # how the last order ended: code | slot << 8, or -1
+const U_DEVS = 11       # what is in each slot
+const U_CHANGED = 12    # something was plugged in or out
+const U_ROOT = 13       # the slot at each port, 0: none
+const U_STORES = 14     # disks: slots
+const U_STOREN = 15
+const U_KEY = 16        # the key that is held down, or 0
+const U_AGAIN = 17      # when it counts once more
+
+const V_SLOT = 0
+const V_WHERE = 1       # speed | port of the controller << 8 | way through the hubs << 16 | port of the last hub << 40
+const V_PARENT = 2      # the slot of that hub
+const V_M = 3           # its 5 pages: descriptions to send, descriptions in use and answers, rings, reports, orders for disks
+const V_B = 4
+const V_RINGS = 5       # RING bytes for each of 4
+const V_NOW = 6         # which ring is meant
+const V_HID = 7         # for each ring: what a report means
+const V_PORTS = 8       # of a hub, or 0
+const V_LOOK = 9        # the hub has something to say
+const V_KIDS = 10       # slots at its ports
+const V_SECTORS = 11    # of a disk
+const V_SHIFT = 12
+const V_NAME = 13
+const V_TAG = 14
+const V_LAST = 15       # the last report of a keyboard
+const V_TOP = 16        # the highest ring in use, by the number of the controller
+const V_TT = 17         # for slow things behind a fast hub: its slot | port << 8
+const V_BULK = 18       # of a disk: the ring that comes from it. The next one goes there
+const V_DATA = 19       # and where its data is
+
+const RING = 48
+const R_WHO = 0         # number of the ring for the controller
+const R_AT = 8
+const R_ROUND = 16
+const R_KIND = 24       # 0 orders for the thing itself, 1 keyboard, 2 pointer, 3 hub, 4 comes from a disk, 5 goes there
+const R_DONE = 32       # code | what is left << 8, or -1
+const R_SIZE = 40       # of a packet
+const PAGE = 4096
+const EACH = 20480      # bytes for one thing
+const FIRST_ = 20480
+
+data KEYS = 00 00 00 00 1e 30 2e 20 12 21 22 23 17 24 25 26 32 31 18 19 10 13 1f 14 16 2f 11 2d 15 2c 02 03 04 05 06 07 08 09 0a 0b 1c 01 0e 0f 39 0c 0d 1a 1b 2b 2b 27 28 29 33 34 35 3a 3b 3c 3d 3e 3f 40 41 42 43 44 57 58 b7 46 00 d2 c7 c9 d3 cf d1 cd cb d0 c8 45 b5 37 4a 4e 9c 4f 50 51 4b 4c 4d 47 48 49 52 53 56 dd
+data SHIFTS = 1d 2a 38 db 9d 36 b8 dc
+
+fn main() {
+    u = list(20)
+    u[U_STOREN] = 0
+    u[U_KEY] = 0
+    u[U_CHANGED] = 0
+    p = pci_next(0)
+    while p >= 0 { if pci_class(p) == 0x0c0330 { break } p = pci_after(p) }
+    ok = 0
+    if p >= 0 { ok = start_(u, p) }
+    if ok {
+        # what is there already gets some time
+        end = now() + SECOND / 2
+        while now() < end { ports(u) sleep(20000000) events(u) }
+        hubs(u)
+    }
+    serve(USB)
+    if not ok { loop { m = wait(-1) if what(m) >= 0 { reply(m, nil) } } }
+    loop { turn(u) }
+}
+fn turn(u) {
+    until = -1
+    if u[U_KEY] != 0 { until = u[U_AGAIN] }
+    m = wait(until)
+    w = what_or(m)
+    if w == -3 { again_(u) }
+    if w == -1 or w == -3 { events(u) }
+    if w >= 0 { answer(u, m, w) }
+    if u[U_CHANGED] { u[U_CHANGED] = 0 ports(u) hubs(u) events(u) }
+}
+fn what_or(m) { if kind(m) == 0 { return -3 } return what(m) }
+fn again_(u) {
+    if u[U_KEY] == 0 or now() < u[U_AGAIN] { return 0 }
+    u[U_AGAIN] = now() + 33000000
+    ask(SCREEN | 13 << 8, 1, u[U_KEY], nil)
+}
+
+# ---- The controller
+fn get(u, at) { return get4(u[U_R], at) }
+fn set(u, at, v) { set4(u[U_R], at, v) }
+fn start_(u, p) {
+    r = pci_memory(p, 0, 0x100000)
+    if kind(r) == 0 { return 0 }
+    u[U_R] = r
+    u[U_OP] = r[0]
+    u[U_RT] = get(u, 0x18) & 0xffffffe0
+    u[U_DB] = get(u, 0x14) & 0xfffffffc
+    u[U_PORTS] = get(u, 4) >> 24
+    u[U_CTX] = 32
+    if get(u, 0x10) & 4 { u[U_CTX] = 64 }
+    mine(u)
+    o = u[U_OP]
+    # stop, forget everything, and be ready again
+    set(u, o, get(u, o) & 0xfffffffe)
+    if not becomes(u, o + 4, 1, 1) { return 0 }
+    set(u, o, 2)
+    if not becomes(u, o, 2, 0) { return 0 }
+    if not becomes(u, o + 4, 0x800, 0) { return 0 }
+    m = piece(FIRST_ + 33 * EACH)
+    if kind(m) != 2 { return 0 }
+    u[U_M] = m
+    u[U_B] = physical(m)
+    u[U_CMD] = 1 << 8
+    u[U_EV] = 1 << 8
+    u[U_DEVS] = list(33)
+    u[U_ROOT] = bytes(256)
+    u[U_STORES] = bytes(8)
+    set(u, o + 0x38, least_(get(u, 4) & 255, 32))
+    set8(r, o + 0x30, u[U_B])
+    spare_pages(u)
+    set8(r, o + 0x18, u[U_B] + PAGE | 1)
+    # one piece of memory for what it tells
+    set8(m, 3 * PAGE, u[U_B] + 2 * PAGE)
+    set4(m, 3 * PAGE + 8, 256)
+    i = u[U_RT] + 0x20
+    set(u, i + 8, 1)
+    set8(r, i + 0x18, u[U_B] + 2 * PAGE | 8)
+    set8(r, i + 0x10, u[U_B] + 3 * PAGE)
+    set(u, i + 4, 1000)
+    set(u, i, 3)
+    pci_interrupt(p, 0)
+    set(u, o, 5)
+    return becomes(u, o + 4, 1, 0)
+}
+# Waits until the bits `mask` at `at` are v (0, or any of them).
+fn becomes(u, at, mask, v) {
+    end = now() + SECOND
+    while (get(u, at) & mask != 0) != v { if now() > end { return 0 } sleep(1000000) }
+    return 1
+}
+# The firmware used it until now.
+fn mine(u) {
+    at = (get(u, 0x10) >> 16) * 4
+    while at != 0 and at < len(u[U_R]) - 8 {
+        v = get(u, at)
+        if v & 255 == 1 {
+            set(u, at, v | 1 << 24)
+            becomes(u, at, 1 << 16, 0)
+            set(u, at + 4, get(u, at + 4) & 0x1f0ee | 0xe0000000)
+            return 1
+        }
+        if v >> 8 & 255 == 0 { return 0 }
+        at += (v >> 8 & 255) * 4
+    }
+}
+# Some controllers want pages for themselves.
+fn spare_pages(u) {
+    v = get(u, 8)
+    n = v >> 27 & 31 | (v >> 21 & 31) << 5
+    if n == 0 { return 0 }
+    n = least_(n, 512)
+    s = piece(n * PAGE)
+    a = physical(s)
+    for i in 0 .. n { set8(u[U_M], 4 * PAGE + i * 8, a + i * PAGE) }
+    set8(u[U_M], 0, u[U_B] + 4 * PAGE)
+}
+# An order for the controller itself: p a place, c what it is. Returns how it ended: 1 is good | slot << 8
+fn command(u, p, c) {
+    i = u[U_CMD] & 255
+    round = u[U_CMD] >> 8
+    m = u[U_M]
+    entry(m, PAGE + i * 16, p, c << 32 | round << 32)
+    i += 1
+    if i == 255 { entry(m, PAGE + i * 16, u[U_B] + PAGE, (6 << 10 | 2 | round) << 32) round = round ^ 1 i = 0 }
+    u[U_CMD] = i | round << 8
+    u[U_DONE] = -1
+    set(u, u[U_DB], 0)
+    end = now() + 2 * SECOND
+    n = 0
+    loop {
+        events(u)
+        if u[U_DONE] >= 0 { return u[U_DONE] }
+        n += 1
+        if n > 50 { sleep(200000) }
+        if now() > end { return 0 }
+    }
+}
+# w: how much | what it is << 32
+fn entry(m, at, p, w) {
+    set8(m, at, p)
+    set4(m, at + 8, w & 0xffffffff)
+    set4(m, at + 12, w >> 32)
+}
+# Everything the controller has told since the last time
+fn events(u) {
+    m = u[U_M]
+    n = 0
+    loop {
+        i = u[U_EV] & 255
+        at = 2 * PAGE + i * 16
+        c = get4(m, at + 12)
+        if c & 1 != u[U_EV] >> 8 { break }
+        s = get4(m, at + 8)
+        t = c >> 10 & 63
+        n += 1
+        i += 1
+        if i == 256 { u[U_EV] = (u[U_EV] >> 8 ^ 1) << 8 } else { u[U_EV] = u[U_EV] & 256 | i }
+        if t == 33 { u[U_DONE] = s >> 24 | c >> 24 << 8 }
+        if t == 34 { u[U_CHANGED] = 1 }
+        if t == 32 { came(u, c, s) }
+    }
+    if n > 0 or get(u, u[U_OP] + 4) & 8 {
+        set(u, u[U_OP] + 4, 8)
+        set8(u[U_R], u[U_RT] + 0x38, u[U_B] + 2 * PAGE + (u[U_EV] & 255) * 16 | 8)
+    }
+}
+# Something ended on the ring of a thing.
+fn came(u, c, s) {
+    v = u[U_DEVS][least_(c >> 24, 32)]
+    if kind(v) != 3 { return 0 }
+    r = v[V_RINGS]
+    k = 0
+    while k < 4 { if get8(r, k * RING + R_WHO) == c >> 16 & 31 { break } k += 1 }
+    if k == 4 { return 0 }
+    code = s >> 24
+    q = get8(r, k * RING + R_KIND)
+    if q == 0 or q > 3 { set8(r, k * RING + R_DONE, code | (s & 0xffffff) << 8) return 0 }
+    if code != 1 and code != 13 { return 0 }
+    n = least_(get8(r, k * RING + R_SIZE), 256)
+    b = v[V_M][3 * PAGE + k * 1024 : 3 * PAGE + k * 1024 + n - least_(s & 0xffffff, n)]
+    if q == 1 { keyboard(u, v, b) }
+    if q == 2 { pointer(v[V_HID][k], b) }
+    if q == 3 { v[V_LOOK] = 1 u[U_CHANGED] = 1 }
+    v[V_NOW] = k
+    listen(u, v)
+}
+# The next report may come.
+fn listen(u, v) {
+    k = v[V_NOW]
+    n = least_(get8(v[V_RINGS], k * RING + R_SIZE), 256)
+    put_(v, v[V_B] + 3 * PAGE + k * 1024, n | (1 << 10 | 1 << 5 | 4) << 32)
+    ring(u, v)
+}
+# One entry on ring V_NOW
+fn put_(v, p, w) {
+    k = v[V_NOW]
+    r = v[V_RINGS]
+    i = get8(r, k * RING + R_AT)
+    round = get8(r, k * RING + R_ROUND)
+    at = 2 * PAGE + k * 1024
+    entry(v[V_M], at + i * 16, p, w | round << 32)
+    i += 1
+    if i == 63 { entry(v[V_M], at + i * 16, v[V_B] + at, (6 << 10 | 2 | round | w >> 32 & 16) << 32) i = 0 set8(r, k * RING + R_ROUND, round ^ 1) }
+    set8(r, k * RING + R_AT, i)
+}
+fn ring(u, v) { set(u, u[U_DB] + v[V_SLOT] * 4, get8(v[V_RINGS], v[V_NOW] * RING + R_WHO)) }
+# Waits for the end of what was put on ring V_NOW. Its code, or 0
+fn ended(u, v, ns) {
+    r = v[V_RINGS]
+    at = v[V_NOW] * RING + R_DONE
+    end = now() + ns
+    n = 0
+    loop {
+        events(u)
+        if get8(r, at) >= 0 { return get8(r, at) & 255 }
+        n += 1
+        if n > 100 { sleep(100000) }
+        if now() > end { return 0 }
+    }
+}
+# A question to the thing itself, as 8 bytes: how, what, value, index, length. The answer is in its page 1, from 2048 on.
+fn control(u, v, q) {
+    v[V_NOW] = 0
+    set8(v[V_RINGS], R_DONE, -1)
+    n = q >> 48
+    in = q >> 7 & 1
+    t = 0
+    if n > 0 { t = 2 + in }
+    put_(v, q, 8 | (2 << 10 | 1 << 6 | t << 16) << 32)
+    if n > 0 { put_(v, v[V_B] + PAGE + 2048, n | (3 << 10 | in << 16) << 32) }
+    if n > 0 and in { t = 0 } else { t = 1 }
+    put_(v, 0, (4 << 10 | 1 << 5 | t << 16) << 32)
+    ring(u, v)
+    c = ended(u, v, SECOND)
+    if c == 1 or c == 13 { return 1 }
+    mend(u, v)
+    return 0
+}
+fn said(v, n) { return v[V_M][PAGE + 2048 : PAGE + 2048 + n] }
+# Ring V_NOW stopped with an error. It starts again where we are.
+fn mend(u, v) {
+    k = v[V_NOW]
+    r = v[V_RINGS]
+    w = get8(r, k * RING + R_WHO)
+    if command(u, 0, 14 << 10 | w << 16 | v[V_SLOT] << 24) & 255 != 1 { command(u, 0, 15 << 10 | w << 16 | v[V_SLOT] << 24) }
+    command(u, v[V_B] + 2 * PAGE + k * 1024 + get8(r, k * RING + R_AT) * 16 | get8(r, k * RING + R_ROUND), 16 << 10 | w << 16 | v[V_SLOT] << 24)
+}
+
+# ---- What is plugged in
+fn ports(u) {
+    for p in 1 .. u[U_PORTS] + 1 {
+        at = u[U_OP] + 0x400 + (p - 1) * 16
+        s = get(u, at)
+        i = u[U_ROOT][p & 255]
+        if s & 1 << 17 or s & 1 == 0 { if i != 0 { gone(u, i) u[U_ROOT][p & 255] = 0 i = 0 } }
+        # what has changed is seen now
+        set(u, at, s & 0x0e00c200 | s & 0xfe0000)
+        if s & 1 and i == 0 { u[U_ROOT][p & 255] = port_reset(u, at, p) }
+    }
+}
+fn port_reset(u, at, p) {
+    sleep(100000000)
+    s = get(u, at)
+    if s & 1 == 0 { return 0 }
+    if s & 2 == 0 {
+        set(u, at, s & 0x0e00c200 | 16)
+        becomes(u, at, 1 << 21, 1)
+        s = get(u, at)
+        set(u, at, s & 0x0e00c200 | s & 0xfe0000)
+        sleep(20000000)
+        s = get(u, at)
+    }
+    if s & 2 == 0 { return 0 }
+    return thing(u, s >> 10 & 15 | p << 8, 0)
+}
+# Slot i is empty now, and so is everything behind it.
+fn gone(u, i) {
+    v = u[U_DEVS][i]
+    if kind(v) != 3 { return 0 }
+    if v[V_PORTS] > 0 { for k in 1 .. v[V_PORTS] + 1 { if v[V_KIDS][k] != 0 { gone(u, v[V_KIDS][k]) } } }
+    log("usb: ") log(v[V_NAME]) log(" is gone\n")
+    if kind(v[V_LAST]) == 2 { u[U_KEY] = 0 }
+    u[U_DEVS][i] = nil
+    command(u, 0, 10 << 10 | i << 24)
+    set8(u[U_M], i * 8, 0)
+}
+# Something new. Returns its slot, or 0 if nothing can be done with it.
+fn thing(u, w, parent) {
+    c = command(u, 0, 9 << 10)
+    i = c >> 8
+    if c & 255 != 1 or i > 32 { return 0 }
+    v = list(20)
+    v[V_SLOT] = i
+    v[V_WHERE] = w
+    v[V_PARENT] = parent
+    v[V_M] = u[U_M][FIRST_ + i * EACH - EACH : FIRST_ + i * EACH]
+    v[V_B] = u[U_B] + FIRST_ + i * EACH - EACH
+    v[V_RINGS] = bytes(4 * RING)
+    v[V_HID] = list(4)
+    v[V_PORTS] = 0
+    v[V_LOOK] = 0
+    v[V_SECTORS] = 0
+    v[V_NAME] = "something"
+    v[V_TAG] = 1
+    v[V_TT] = 0
+    v[V_TOP] = 1
+    for k in 0 .. 5 { paste(v[V_M], k * PAGE, bytes(PAGE)) }
+    set8(v[V_RINGS], R_WHO, 1)
+    for k in 0 .. 4 { set8(v[V_RINGS], k * RING + R_ROUND, 1) }
+    u[U_DEVS][i] = v
+    set8(u[U_M], i * 8, v[V_B] + PAGE)
+    if parent > 0 { behind(u, v, w) }
+    if addressed(u, v) { if known(u, v) { return i } }
+    u[U_DEVS][i] = nil
+    command(u, 0, 10 << 10 | i << 24)
+    set8(u[U_M], i * 8, 0)
+    return 0
+}
+# Slow things behind a fast hub are spoken to by that hub.
+fn behind(u, v, w) {
+    h = u[U_DEVS][v[V_PARENT]]
+    s = w & 255
+    if s < 3 { if h[V_WHERE] & 255 == 3 { v[V_TT] = h[V_SLOT] | (w >> 40) << 8 } else { v[V_TT] = h[V_TT] } }
+}
+# The description of the slot, in the page that is sent. more: 0, or for a hub: 1 << 26 and its ports << 32
+fn slot_(u, v, more) {
+    m = v[V_M]
+    w = v[V_WHERE]
+    c = u[U_CTX]
+    set4(m, c, w >> 16 & 0xfffff | (w & 15) << 20 | v[V_TOP] << 27 | more & 0xffffffff)
+    set4(m, c + 4, (w >> 8 & 255) << 16 | more >> 32 << 24)
+    set4(m, c + 8, v[V_TT] & 0xffff)
+}
+fn addressed(u, v) {
+    m = v[V_M]
+    c = u[U_CTX]
+    size = "\0\x08\x08\x40\0\0\0\0"[v[V_WHERE] & 7]
+    if size == 0 { size = 512 }
+    set8(v[V_RINGS], R_SIZE, size)
+    set4(m, 4, 3)
+    slot_(u, v, 0)
+    set4(m, 2 * c + 4, 3 << 1 | 4 << 3 | size << 16)
+    set8(m, 2 * c + 8, v[V_B] + 2 * PAGE | 1)
+    set4(m, 2 * c + 16, 8)
+    if command(u, v[V_B], 11 << 10 | v[V_SLOT] << 24) & 255 != 1 { return 0 }
+    sleep(10000000)
+    # Full speed: only the thing itself knows the size of its packets.
+    if not control(u, v, 0x80 | 6 << 8 | 0x100 << 16 | 8 << 48) { return 0 }
+    n = said(v, 8)[7]
+    if v[V_WHERE] & 255 < 4 and n != size and n > 7 {
+        set4(m, 4, 2)
+        set4(m, 2 * c + 4, 3 << 1 | 4 << 3 | n << 16)
+        set8(v[V_RINGS], R_SIZE, n)
+        if command(u, v[V_B], 13 << 10 | v[V_SLOT] << 24) & 255 != 1 { return 0 }
+    }
+    return 1
+}
+fn copy_(b) { o = bytes(len(b)) paste(o, 0, b) return o }
+# What is it, and what can it do?
+fn known(u, v) {
+    if not control(u, v, 0x80 | 6 << 8 | 0x100 << 16 | 18 << 48) { return 0 }
+    d = copy_(said(v, 18))
+    if d[15] != 0 { v[V_NAME] = name_of(u, v, d[15]) }
+    if not control(u, v, 0x80 | 6 << 8 | 0x200 << 16 | 9 << 48) { return 0 }
+    n = least_(get2(said(v, 9), 2), 2048)
+    if not control(u, v, 0x80 | 6 << 8 | 0x200 << 16 | n << 48) { return 0 }
+    c = copy_(said(v, n))
+    if n < 9 { return 0 }
+    # its first way to work
+    if not control(u, v, 9 << 8 | c[5] << 16) { return 0 }
+    log("usb: ") log(v[V_NAME]) log("\n")
+    if d[4] == 9 { return hub(u, v, c) }
+    at = 0
+    used = 0
+    f = ""
+    while at + 2 <= n {
+        l = c[at]
+        if l < 2 or at + l > n { break }
+        # a part with a class, and behind it where its data goes
+        if c[at + 1] == 4 and l >= 9 { f = c[at : n] if c[at + 3] == 0 and used < 3 { used += part_(u, v, f, used) } }
+        at += l
+    }
+    return used > 0
+}
+# String i in Latin letters
+fn name_of(u, v, i) {
+    if not control(u, v, 0x80 | 6 << 8 | 0x300 + i << 16 | 0x409 << 32 | 64 << 48) { return "something" }
+    b = said(v, 64)
+    n = least_(b[0], 64) / 2 - 1
+    if n < 1 { return "something" }
+    o = bytes(n)
+    for k in 0 .. n { o[k] = b[2 + k * 2] if o[k] < 32 or o[k] > 126 { o[k] = '?' } }
+    while n > 1 { if o[n - 1] != ' ' { break } n -= 1 }
+    return o[0 : n]
+}
+# One part f of a thing, whose rings start behind `used`. Returns how many it needs, 0 if it is not for us.
+fn part_(u, v, f, used) {
+    if f[5] == 8 and f[6] == 6 and f[7] == 0x50 and used < 2 {
+        a = end_of(f, 0x80 | 2)
+        b = end_of(f, 2)
+        if kind(a) == 0 or kind(b) == 0 { return 0 }
+        v[V_NOW] = used + 1
+        if not opened(u, v, a, 4) { return 0 }
+        v[V_NOW] = used + 2
+        if not opened(u, v, b, 5) { return 0 }
+        return store(u, v, used + 1)
+    }
+    if f[5] != 3 { return 0 }
+    a = end_of(f, 0x80 | 3)
+    if kind(a) == 0 { return 0 }
+    i = f[2]
+    v[V_NOW] = used + 1
+    if f[6] == 1 and f[7] == 1 {
+        # a keyboard, in its simplest language, and only when something changes
+        control(u, v, 0x21 | 11 << 8 | i << 32)
+        control(u, v, 0x21 | 10 << 8 | i << 32)
+        v[V_LAST] = bytes(8)
+        k = 1
+    } else {
+        n = get2(f, 9 + 7)
+        if f[10] != 0x21 or n > 2048 { return 0 }
+        if not control(u, v, 0x81 | 6 << 8 | 0x2200 << 16 | i << 32 | n << 48) { return 0 }
+        h = meaning(said(v, n))
+        if kind(h) == 0 { return 0 }
+        v[V_HID][used + 1] = h
+        control(u, v, 0x21 | 10 << 8 | i << 32)
+        k = 2
+    }
+    v[V_NOW] = used + 1
+    if not opened(u, v, a, k) { return 0 }
+    listen(u, v)
+    return 1
+}
+# The first end of part f that is like w: 0x80 comes from it, 2 in large pieces, 3 now and then
+fn end_of(f, w) {
+    at = f[0]
+    while at + 7 <= len(f) {
+        if f[at] < 2 or f[at + 1] == 4 { return nil }
+        if f[at + 1] == 5 and f[at + 2] & 0x80 == w & 0x80 and f[at + 3] & 3 == w & 3 { return f[at : len(f)] }
+        at += f[at]
+    }
+    return nil
+}
+# Ring V_NOW is for end a.
+fn opened(u, v, a, kind_) {
+    k = v[V_NOW]
+    m = v[V_M]
+    r = v[V_RINGS]
+    who = (a[2] & 15) * 2 + (a[2] >> 7)
+    size = get2(a, 4) & 0x7ff
+    burst = 0
+    if v[V_WHERE] & 255 > 3 and len(a) >= 13 { if a[8] == 0x30 { burst = a[9] } }
+    set8(r, k * RING + R_WHO, who)
+    set8(r, k * RING + R_KIND, kind_)
+    set8(r, k * RING + R_SIZE, size)
+    if who > v[V_TOP] { v[V_TOP] = who }
+    set4(m, 0, 0)
+    set4(m, 4, 1 | 1 << who)
+    slot_(u, v, 0)
+    c = (who + 1) * u[U_CTX]
+    t = a[3] & 3
+    if a[2] >> 7 { t += 4 }
+    set4(m, c, often(v, a) << 16)
+    set4(m, c + 4, 3 << 1 | t << 3 | burst << 8 | size << 16)
+    set8(m, c + 8, v[V_B] + 2 * PAGE + k * 1024 | 1)
+    set4(m, c + 16, size | (t & 3 == 3) * size << 16)
+    return command(u, v[V_B], 12 << 10 | v[V_SLOT] << 24) & 255 == 1
+}
+# How often it is asked, as a power of 2 of 1/8 milliseconds
+fn often(v, a) {
+    if a[3] & 3 != 3 { return 0 }
+    n = a[6]
+    if v[V_WHERE] & 255 > 2 { if n < 1 { return 0 } return least_(n, 16) - 1 }
+    k = 3
+    while 1 << k + 1 <= n * 8 and k < 10 { k += 1 }
+    return k
+}
+
+# ---- Hubs
+fn hub(u, v, c) {
+    fast = v[V_WHERE] & 255 > 3
+    q = 0xa0 | 6 << 8 | (0x29 + fast) << 24 | 12 << 48
+    if not control(u, v, q) { return 0 }
+    n = least_(said(v, 12)[2], 15)
+    v[V_KIDS] = bytes(16)
+    # The controller has to know that it is one.
+    set4(v[V_M], 0, 0)
+    set4(v[V_M], 4, 1)
+    slot_(u, v, 1 << 26 | n << 32)
+    if command(u, v[V_B], 12 << 10 | v[V_SLOT] << 24) & 255 != 1 { return 0 }
+    if fast { control(u, v, 0x20 | 12 << 8 | depth(v) << 16) }
+    v[V_PORTS] = n
+    for p in 1 .. n + 1 { control(u, v, 0x23 | 3 << 8 | 8 << 16 | p << 32) }
+    sleep(100000000)
+    a = end_of(c[9 : len(c)], 0x80 | 3)
+    if kind(a) != 0 { v[V_NOW] = 1 if opened_hub(u, v, a, n) { listen(u, v) } }
+    v[V_LOOK] = 1
+    u[U_CHANGED] = 1
+    return 1
+}
+fn opened_hub(u, v, a, n) {
+    if not opened(u, v, a, 3) { return 0 }
+    # that order forgot that it is a hub
+    set4(v[V_M], 0, 0)
+    set4(v[V_M], 4, 1)
+    slot_(u, v, 1 << 26 | n << 32)
+    return command(u, v[V_B], 12 << 10 | v[V_SLOT] << 24) & 255 == 1
+}
+# So many hubs are before this one.
+fn depth(v) { w = v[V_WHERE] >> 16 & 0xfffff n = 0 while w != 0 { n += 1 w = w >> 4 } return n }
+fn hubs(u) {
+    loop {
+        some = 0
+        for i in 1 .. 33 {
+            v = u[U_DEVS][i]
+            if kind(v) != 3 { continue }
+            if v[V_LOOK] { v[V_LOOK] = 0 some = 1 for p in 1 .. v[V_PORTS] + 1 { hub_port(u, v, p) if kind(u[U_DEVS][i]) != 3 { break } } }
+        }
+        if not some { return 0 }
+    }
+}
+fn hub_port(u, v, p) {
+    if not control(u, v, 0xa3 | p << 32 | 4 << 48) { return 0 }
+    s = get4(said(v, 4), 0)
+    i = v[V_KIDS][p]
+    if s >> 16 & 1 { control(u, v, 0x23 | 1 << 8 | 16 << 16 | p << 32) }
+    if s & 1 == 0 or s >> 16 & 1 { if i != 0 { gone(u, i) v[V_KIDS][p] = 0 i = 0 } }
+    if s & 1 == 0 or i != 0 or depth(v) > 4 { return 0 }
+    sleep(100000000)
+    control(u, v, 0x23 | 3 << 8 | 4 << 16 | p << 32)
+    n = 0
+    loop {
+        sleep(10000000)
+        if not control(u, v, 0xa3 | p << 32 | 4 << 48) { return 0 }
+        s = get4(said(v, 4), 0)
+        if s >> 20 & 1 { break }
+        n += 1
+        if n > 50 { return 0 }
+    }
+    control(u, v, 0x23 | 1 << 8 | 20 << 16 | p << 32)
+    sleep(20000000)
+    if s & 2 == 0 { return 0 }
+    # how fast it is: from the hub, or as fast as the hub
+    w = v[V_WHERE] & 255
+    if w < 4 { w = 1 if s >> 9 & 1 { w = 2 } if s >> 10 & 1 { w = 3 } }
+    w = w | v[V_WHERE] & 0xff00 | (v[V_WHERE] >> 16 & 0xfffff | p << 4 * depth(v)) << 16 | p << 40
+    v[V_KIDS][p] = thing(u, w, v[V_SLOT])
+}
+
+# ---- Keyboards: 8 bytes, the first with a bit for shift and the like, from the third on up to 6 keys that are down
+fn keyboard(u, v, b) {
+    if len(b) < 8 { return 0 }
+    o = v[V_LAST]
+    if b[2] == 1 { return 0 }
+    for i in 0 .. 8 { if (o[0] ^ b[0]) >> i & 1 { press(SHIFTS[i], b[0] >> i & 1) } }
+    for i in 2 .. 8 { if o[i] > 3 and find(b[2 : 8], o[i], 0) == 6 { k = code(o[i]) if k == u[U_KEY] { u[U_KEY] = 0 } press(k, 0) } }
+    for i in 2 .. 8 { if b[i] > 3 and find(o[2 : 8], b[i], 0) == 6 { k = code(b[i]) press(k, 1) u[U_KEY] = k u[U_AGAIN] = now() + 400000000 } }
+    paste(o, 0, b[0 : 8])
+}
+fn code(i) { if i >= len(KEYS) { return 0 } return KEYS[i] }
+fn press(k, down) { if k != 0 { ask(SCREEN | 13 << 8, 1, k | (down ^ 1) << 8, nil) } }
+
+# ---- Mice, tablets and the like. They say in a small language what the bits of a report mean.
+# For 0 X, 1 Y, 2 the wheel, 3 to 5 three buttons, 32 bytes each: 0 first bit, 8 bits, 16 the largest value, 24 what:
+# 1 it is there, 2 it is a change and not a place, 4 it can be below 0. At 192 the number of the report, or -1.
+fn meaning(d) {
+    h = bytes(200)
+    set8(h, 192, -1)
+    g = bytes(64)
+    # g: 0 page, 8 least, 16 most, 24 bits, 32 report, 40 how many, 48 usages so far
+    at_ = bytes(512)
+    l = bytes(64)
+    i = 0
+    while i < len(d) {
+        b = d[i]
+        n = b & 3
+        if n == 3 { n = 4 }
+        if b == 0xfe or i + 1 + n > len(d) { break }
+        x = 0
+        for k in 0 .. n { x = x | d[i + 1 + k] << 8 * k }
+        i += 1 + n
+        t = b & 0xfc
+        # the least value can be below 0
+        if t == 0x14 and n > 0 { x = sar(x << 64 - n * 8, 64 - n * 8) }
+        k = find("\x04\x14\x24\x74\x84\x94", t, 0)
+        if k < 6 { set8(g, k * 8, x) }
+        if t == 0x08 { k = get8(g, 48) if k < 14 { set4(l, k * 4, x) set8(g, 48, k + 1) } }
+        if t == 0x18 { set4(l, 56, x) }
+        if t == 0x28 { set4(l, 60, x) }
+        if t == 0x80 { set8(g, 56, x) fields(h, g, l, at_) }
+        if b & 0x0c == 0 { set8(g, 48, 0) set8(l, 56, 0) }
+    }
+    if get8(h, 24) & get8(h, 56) & 1 == 0 { return nil }
+    return h
+}
+fn fields(h, g, l, at_) {
+    id = get8(g, 32) & 255
+    at = get2(at_, id * 2)
+    n = get8(g, 40)
+    bits = get8(g, 24)
+    set2(at_, id * 2, at + n * bits)
+    if get8(g, 56) & 1 { return 0 }
+    for k in 0 .. least_(n, 64) {
+        w = 0
+        if get8(g, 48) > 0 { w = get4(l, least_(k, get8(g, 48) - 1) * 4) } else { w = least_(get4(l, 56) + k, get4(l, 60)) }
+        p = get8(g, 0)
+        if w >> 16 { p = w >> 16 w = w & 0xffff }
+        j = -1
+        if p == 1 { if w == 0x30 { j = 0 } if w == 0x31 { j = 1 } if w == 0x38 { j = 2 } }
+        if p == 9 and w > 0 and w < 4 { j = w + 2 }
+        if j >= 0 and bits < 33 { noted(h, j * 32, g, at + k * bits) }
+    }
+}
+fn noted(h, j, g, at) {
+    id = get8(g, 32) & 255
+    if get8(h, j + 24) != 0 or get8(h, 192) >= 0 and get8(h, 192) != id { return 0 }
+    set8(h, 192, id)
+    set8(h, j, at)
+    set8(h, j + 8, get8(g, 24))
+    set8(h, j + 16, get8(g, 16))
+    set8(h, j + 24, 1 | (get8(g, 56) >> 2 & 1) << 1 | (get8(g, 8) < 0) << 2)
+}
+fn part_of(h, j, b) {
+    at = get8(h, j * 32)
+    n = get8(h, j * 32 + 8)
+    f = get8(h, j * 32 + 24)
+    if f == 0 { return 0 }
+    v = 0
+    for i in at >> 3 .. least_(at + n + 7 >> 3, len(b)) { v = v | b[i] << (i - (at >> 3)) * 8 }
+    v = v >> (at & 7) & (1 << n) - 1
+    if f & 4 { v = sar(v << 64 - n, 64 - n) }
+    return v
+}
+fn pointer(h, b) {
+    if kind(h) == 0 or len(b) == 0 { return 0 }
+    if get8(h, 192) > 0 { if b[0] != get8(h, 192) { return 0 } b = b[1 : len(b)] }
+    x = part_of(h, 0, b)
+    y = part_of(h, 1, b)
+    z = part_of(h, 2, b)
+    n = part_of(h, 3, b) & 1 | (part_of(h, 4, b) & 1) << 1 | (part_of(h, 5, b) & 1) << 2
+    z = 0x8000 - z & 0xffff
+    if get8(h, 24) & 2 { return ask(SCREEN | 13 << 8, 2, x + 0x8000 & 0xffff | (y + 0x8000 & 0xffff) << 16 | z << 32 | n << 48, nil) }
+    x = least_(32767, x * 32767 / (get8(h, 16) | 1))
+    y = least_(32767, y * 32767 / (get8(h, 48) | 1))
+    ask(SCREEN | 13 << 8, 3, x | y << 16 | z << 32 | n << 48, nil)
+}
+
+# ---- Disks: an order of 31 bytes, the data, and 13 bytes about how it went
+# n bytes at the physical address, w: that | n << 40, over ring k. 1 if it worked
+fn bulk(u, v, k, w) {
+    v[V_NOW] = k
+    r = v[V_RINGS]
+    set8(r, k * RING + R_DONE, -1)
+    p = w & 0xffffffffff
+    n = w >> 40
+    size = get8(r, k * RING + R_SIZE)
+    while n > 0 {
+        l = least_(n, 65536 - (p & 65535))
+        n -= l
+        t = 1 << 10 | 1 << 5 | 4
+        if n > 0 { t = 1 << 10 | 1 << 4 }
+        put_(v, p, l | least_(31, (n + size - 1) / size) << 17 | t << 32)
+        p += l
+    }
+    ring(u, v)
+    c = ended(u, v, 10 * SECOND)
+    if c == 1 or c == 13 { return 1 }
+    mend(u, v)
+    w = get8(r, k * RING + R_WHO)
+    if c == 6 { control(u, v, 2 | 1 << 8 | (w >> 1 | (w & 1) << 7) << 32) }
+    return 0
+}
+# Order c. w: bytes of data at V_DATA | 1 << 32 if they come from the disk. 1 if it worked
+fn scsi(u, v, c, w) {
+    n = w & 0xffffffff
+    in = w >> 32
+    m = v[V_M]
+    at = 4 * PAGE
+    v[V_TAG] = v[V_TAG] + 1
+    paste(m, at, bytes(128))
+    paste(m, at, "USBC")
+    set4(m, at + 4, v[V_TAG])
+    set4(m, at + 8, n)
+    m[at + 12] = in << 7
+    m[at + 14] = 6 + (c[0] > 0x1f) * 4
+    paste(m, at + 15, c)
+    if not bulk(u, v, v[V_BULK] + 1, v[V_B] + at | 31 << 40) { return 0 }
+    if n > 0 { bulk(u, v, v[V_BULK] + 1 - in, v[V_DATA] | n << 40) }
+    if not bulk(u, v, v[V_BULK], v[V_B] + at + 64 | 13 << 40) { if not bulk(u, v, v[V_BULK], v[V_B] + at + 64 | 13 << 40) { return 0 } }
+    return m[at + 64 : at + 68] == "USBS" and get4(m, at + 68) == v[V_TAG] and m[at + 76] == 0
+}
+fn order(what_, n) { c = bytes(10) c[0] = what_ c[4] = n return c }
+fn store(u, v, k) {
+    if u[U_STOREN] == 8 { return 0 }
+    v[V_BULK] = k
+    v[V_DATA] = v[V_B] + PAGE + 2048
+    if not scsi(u, v, order(0x12, 36), 36 | 1 << 32) { return 0 }
+    if said(v, 1)[0] & 31 != 0 { return 0 }
+    # a disk may need a moment
+    n = 0
+    while not scsi(u, v, order(0, 0), 0) { scsi(u, v, order(3, 18), 18 | 1 << 32) n += 1 if n > 20 { return 0 } sleep(100000000) }
+    if not scsi(u, v, order(0x25, 0), 8 | 1 << 32) { return 0 }
+    d = said(v, 8)
+    n = d[0] << 24 | d[1] << 16 | d[2] << 8 | d[3]
+    size = d[4] << 24 | d[5] << 16 | d[6] << 8 | d[7]
+    s = 0
+    while 512 << s < size and s < 4 { s += 1 }
+    if 512 << s != size { return 0 }
+    v[V_SHIFT] = s
+    v[V_SECTORS] = n + 1 << s
+    u[U_STORES][u[U_STOREN]] = v[V_SLOT]
+    u[U_STOREN] = u[U_STOREN] + 1
+    return 2
+}
+fn answer(u, m, w) {
+    if get8(m, 56) & DEVICES == 0 { return reply(m, nil) }
+    if w == USB_COUNT { return reply(m, u[U_STOREN]) }
+    a = int(m, 0)
+    i = a & 255
+    if i >= u[U_STOREN] { return reply(m, nil) }
+    v = u[U_DEVS][u[U_STORES][i]]
+    if kind(v) != 3 { return reply(m, nil) }
+    if v[V_SECTORS] == 0 { return reply(m, nil) }
+    if w == USB_ABOUT {
+        o = bytes(16 + len(v[V_NAME]))
+        set8(o, 0, v[V_SECTORS])
+        set8(o, 8, v[V_SHIFT])
+        paste(o, 16, v[V_NAME])
+        return reply(m, o)
+    }
+    if w != USB_RUN { return reply(m, nil) }
+    how = a >> 8 & 255
+    n = a >> 16
+    s = v[V_SHIFT]
+    at = int(m, 1)
+    # not all of them know how to make sure, and those have written it already
+    if how == 2 { scsi(u, v, order(0x35, 0), 0) return reply(m, 1) }
+    if n < 1 or n > 1024 or at < 0 or at + n > v[V_SECTORS] or (at | n) & (1 << s) - 1 != 0 { return reply(m, nil) }
+    v[V_DATA] = int(m, 2)
+    if moved_(u, v, at >> s | (how == 1) << 40, n) { return reply(m, 1) }
+    return reply(m, nil)
+}
+# at: first sector of its own size | 1 << 40 to write
+fn moved_(u, v, at, n) {
+    c = order(0x28, 0)
+    in = 1
+    if at >> 40 { c[0] = 0x2a in = 0 }
+    for i in 0 .. 4 { c[2 + i] = at >> 24 - i * 8 & 255 }
+    k = n >> v[V_SHIFT]
+    c[7] = k >> 8 & 255
+    c[8] = k & 255
+    # once more if it says no: it does that after it was plugged in
+    if scsi(u, v, c, n * 512 | in << 32) { return 1 }
+    return scsi(u, v, c, n * 512 | in << 32)
+}

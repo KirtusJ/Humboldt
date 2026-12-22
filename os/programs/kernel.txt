@@ -130,7 +130,6 @@ const LOADS = 80        # who waits for that: first, last
 const SERIALS = 96
 const NEWEST = 104      # the cell used last
 const LOGGED = 112
-const VECTORS = 120     # the next number for interrupts
 const PORTS = 128       # 16 servers
 const WHO = 256         # who gets interrupt i
 
@@ -157,7 +156,6 @@ fn main(parcel) {
     set8(g, SOON, NEVER)
     set8(g, LOADING, -1)
     set8(g, LOADS, -1)
-    set8(g, VECTORS, 33)
     set8(k[T], JUDGE * SIZE + LEVEL, 2)
     set8(k[T], JUDGE * SIZE + PARENT, -1)
     first(k)
@@ -550,9 +548,9 @@ fn device(k, p, w, a) {
     }
     if w == VECTOR {
         g = k[G]
-        v = get8(g, VECTORS)
+        v = 33
+        while v < 64 { if get8(g, WHO + v * 8) == 0 { break } v += 1 }
         if v == 64 { return answer(k, p, 0, 0) }
-        set8(g, VECTORS, v + 1)
         set8(g, WHO + v * 8, p)
         return answer(k, p, v, 1)
     }

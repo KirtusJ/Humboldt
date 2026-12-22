@@ -3,6 +3,7 @@ program start programs/start.txt
 program screen programs/screen.txt
 program keys programs/keys.txt
 program disk programs/disk.txt
+program usb programs/usb.txt
 program files programs/files.txt
 program card programs/card.txt
 program net programs/net.txt
@@ -74,6 +75,7 @@ file lib/png.txt lib/png.txt
 file lib/screen.txt lib/screen.txt
 file lib/tls.txt lib/tls.txt
 file lib/url.txt lib/url.txt
+file lib/usb.txt lib/usb.txt
 file lib/wallpaper.txt lib/wallpaper.txt
 file lib/words.txt lib/words.txt
 file programs/calculator.txt programs/calculator.txt
@@ -86,6 +88,7 @@ file programs/disk.txt programs/disk.txt
 file programs/drawing.txt programs/drawing.txt
 file programs/echo.txt programs/echo.txt
 file programs/fetch.txt programs/fetch.txt
+file programs/fetchloop.txt programs/fetchloop.txt
 file programs/files.txt programs/files.txt
 file programs/folder.txt programs/folder.txt
 file programs/guide.txt programs/guide.txt
@@ -100,5 +103,6 @@ file programs/settings.txt programs/settings.txt
 file programs/start.txt programs/start.txt
 file programs/terminal.txt programs/terminal.txt
 file programs/text.txt programs/text.txt
+file programs/usb.txt programs/usb.txt
 file programs/web.txt programs/web.txt
 file gate/gate.s gate/gate.s

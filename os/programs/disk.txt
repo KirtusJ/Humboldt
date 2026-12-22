@@ -1,7 +1,7 @@
-# Disks: virtio (emulators), AHCI (SATA) and NVMe. Server 5. It asks the devices whether they are done instead of being told.
-use os, devices, disk
+# Disks: virtio (emulators), AHCI (SATA), NVMe, and those the USB driver has. Server 5. It asks the devices whether they are done instead of being told.
+use os, devices, disk, usb
 # What is known of a disk
-const D_KIND = 0        # 1 virtio, 2 AHCI, 3 NVMe
+const D_KIND = 0        # 1 virtio, 2 AHCI, 3 NVMe, 4 USB
 const D_SECTORS = 1
 const D_NAME = 2
 const D_REGS = 3        # memory of the device
@@ -19,7 +19,11 @@ fn main() {
     s[8] = piece(1 << 20)
     s[9] = physical(s[8])
     s[10] = 0
+    s[11] = 0
     find_all(s)
+    n = 0
+    while not host(5, 26, USB) and n < 250 { sleep(20000000) n += 1 }
+    from_usb(s)
     serve(DISK)
     loop { turn(s) }
 }
@@ -34,6 +38,24 @@ fn find_all(s) {
         d = pci_after(d)
     }
 }
+# Disks that were plugged in since the last time
+fn from_usb(s) {
+    n = ask(USB | USB_COUNT << 8, nil, nil, nil)
+    if kind(n) != 1 { return 0 }
+    while s[11] < n {
+        b = ask(USB | USB_ABOUT << 8, s[11], nil, nil)
+        if kind(b) == 2 {
+            d = list(12)
+            d[D_KIND] = 4
+            d[D_SECTORS] = get8(b, 0)
+            d[D_NAME] = copy_(b[16 : len(b)])
+            d[D_PORT] = s[11]
+            d[D_MOST] = 256
+            keep_disk(s, d)
+        }
+        s[11] = s[11] + 1
+    }
+}
 fn keep_disk(s, d) {
     if s[10] == 8 { return 0 }
     log("disk ") log(decimal(s[10])) log(": ") log(d[D_NAME]) log(", ") log(decimal(d[D_SECTORS] >> 11)) log(" MiB\n")
@@ -44,7 +66,7 @@ fn turn(s) {
     m = wait(-1)
     w = what(m)
     if w < 0 { return 0 }
-    if w == DISKS { return reply(m, s[10]) }
+    if w == DISKS { from_usb(s) return reply(m, s[10]) }
     if w == BUFFER { return lend(m, s[8]) }
     a = int(m, 0)
     i = a & 255
@@ -75,6 +97,7 @@ fn done(r) { if r { return 1 } return nil }
 fn run(d, how, at, w) {
     if d[D_KIND] == 1 { return virtio_run(d, how, at, w) }
     if d[D_KIND] == 2 { return ahci_run(d, how, at, w) }
+    if d[D_KIND] == 4 { return kind(ask(USB | USB_RUN << 8, d[D_PORT] | how << 8 | (w & 0xffffffff) << 16, at, w >> 32)) == 1 }
     return nvme_run(d, how, at, w)
 }
 # Waits a little: first awake, then asleep.

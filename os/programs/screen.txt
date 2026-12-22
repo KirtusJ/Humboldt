@@ -919,7 +919,7 @@ fn shade(s, c, f) {
     i = inner(f, ROUND)
     for y in by(o) .. by(o) + bh(o) {
         if y >= by(i) and y < by(i) + bh(i) {
-            dark(s, c, y | bx(o) << 16 | smaller(bx(o) + bw(o), bx(f)) << 32, b)
+            dark(s, c, y | bx(o) << 16 | larger(0, smaller(bx(o) + bw(o), bx(f))) << 32, b)
             dark(s, c, y | larger(bx(o), bx(f) + bw(f)) << 16 | bx(o) + bw(o) << 32, b)
         } else { dark(s, c, y | bx(o) << 16 | bx(o) + bw(o) << 32, b) }
     }

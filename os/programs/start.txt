@@ -1,24 +1,57 @@
-# The first process. It starts all others, and knows how late it is.
-use os, devices
+# The first process. It starts all others, starts those again that stopped, and knows how late it is.
+use os, devices, words
 const ALL = 0xffff
+const NAME_ = 0
+const RIGHTS_ = 1
+const MEMORY_ = 2
+const LEVEL_ = 3
+const NUMBER_ = 4       # of the process
+const TIMES_ = 5        # so many times it was started
 fn main() {
     clock_set()
-    launch("screen", ALL | DEVICES | SERVES | SEES, 1 << 30, 1)
-    launch("keys", ALL | DEVICES, 1 << 24, 0)
-    launch("disk", ALL | DEVICES | SERVES, 1 << 26, 0)
-    launch("files", ALL | SERVES, 1 << 30, 1)
-    launch("card", ALL | DEVICES | SERVES, 1 << 26, 0)
-    launch("net", ALL | SERVES, 1 << 28, 1)
-    until_there(SCREEN)
-    launch("desk", ALLRIGHTS - DEVICES, 1 << 28, 1)
-    loop { wait(-1) }
+    l = list(9)
+    l[0] = service("screen", ALL | DEVICES | SERVES | SEES, 1 << 30, 1)
+    l[1] = service("keys", ALL | DEVICES, 1 << 24, 0)
+    l[2] = service("disk", ALL | DEVICES | SERVES, 1 << 26, 0)
+    l[3] = service("files", ALL | SERVES, 1 << 30, 1)
+    l[4] = service("card", ALL | DEVICES | SERVES, 1 << 26, 0)
+    l[5] = service("net", ALL | SERVES, 1 << 28, 1)
+    l[6] = service("usb", ALL | DEVICES | SERVES, 1 << 26, 0)
+    l[7] = service("desk", ALLRIGHTS - DEVICES, 1 << 28, 1)
+    for i in 0 .. 8 { launch(l[i]) }
+    loop {
+        m = wait(-1)
+        if what(m) == -2 { for i in 0 .. 8 { if arg(m, 0) >> (l[i][NUMBER_] & 63) & 1 { once_more(l[i]) } } }
+    }
 }
-fn launch(name, rights, memory, level) {
-    o = options(name, rights, memory, none())
-    set4(o, 24, level)
-    begin(name, o)
+fn service(name, rights, memory, level) {
+    s = list(6)
+    s[NAME_] = name
+    s[RIGHTS_] = rights
+    s[MEMORY_] = memory
+    s[LEVEL_] = level
+    s[TIMES_] = 0
+    return s
 }
-fn until_there(server) { while not host(5, 26, server) { sleep(20000000) } }
+fn launch(s) {
+    o = options(s[NAME_], s[RIGHTS_], s[MEMORY_], none())
+    set4(o, 24, s[LEVEL_])
+    set4(o, 28, 1)
+    if s[NAME_] == "desk" { while not host(5, 26, SCREEN) { sleep(20000000) } }
+    s[NUMBER_] = begin(s[NAME_], o)
+    s[TIMES_] = s[TIMES_] + 1
+}
+# Something that all others need has stopped. It gets a few more chances. A program without a device for it ends by itself
+# and is not missed.
+fn once_more(s) {
+    r = host(5, 9, s[NUMBER_])
+    s[NUMBER_] = 0
+    if kind(r) == 2 { if get8(r, 0) == 0 { return 0 } }
+    if s[TIMES_] > 8 { log(s[NAME_]) log(" stopped too often\n") return 0 }
+    sleep(100000000)
+    log(s[NAME_]) log(" is started again\n")
+    launch(s)
+}
 
 # ---- The clock in the chipset. It is taken to be in universal time.
 fn cmos(i) { port_out(0x70, i) return port_in(0x71) }
