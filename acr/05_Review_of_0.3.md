@@ -37,3 +37,14 @@ A third review looked at version 0.3, commit `2809ddd`, on Windows. It has more 
 - `write` still answers 0 when a file could not be written whole. That is documented. The command now looks.
 
 The most valuable part of this review is H1. Three machines written separately agreed on a wrong rule, because one author gave them the same one. No comparison between them could find that.
+
+## Four more, from use
+
+Kirtus Justus passed on four observations while version 0.4 was being made. All four were true for version 0.3.
+
+| Observation | Change |
+|---|---|
+| A file of 300 MB ends the command with "humboldt has a mistake" | The largest input is 268,435,424 bytes. More is a message with status 2. Input from a pipe takes less memory on the way |
+| The largest whole numbers are refused in decimal and accepted in hexadecimal | Both go up to 9,223,372,036,854,775,807. Constants are calculated with all 64 bits |
+| A program that uses `put` and returns 256 looks like a success | An exit status is 0 to 255. Every other answer becomes 255 |
+| Comparing nil with `==` stops the program, which the page barely mentions | The page says it where it introduces nil |

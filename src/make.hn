@@ -1,4 +1,4 @@
-# b4349977fc38c02d167b02169f532a9e78b0e7008bb5895e750da87530832beb
+# 7650157309a34779a6542fb4d0aec34badcd0beba03bec9727c829969edde149
 # Turns text into a Humboldt program. A second input can hold more text, a library: the program gets of it what it uses.
 # The answer is the length of the program, and the output is the program and then its notes: for each line of
 # the text the offset it led to or 0, u16, its length, u16, and the line. If the text has a mistake, the answer
@@ -279,10 +279,12 @@ fn digits(t, at, e) {
     b = 10
     if e - at > 2 { if t[at] == '0' and t[at + 1] | 32 == 'x' { b = 16; at = at + 2 } }
     n = 0
+    # the largest is 2^63 - 1
+    top = lowest() ^ (0 - 1)
     while at < e {
         d = hex(t[at])
-        # the largest is 2^63 - 1
-        if d >= b or d < 0 or n > (0x7fffffffffffffff - d) / b { return 0 - 1 }
+        if d >= b or d < 0 { return 0 - 1 }
+        if n > (top - d) / b { return 0 - 1 }
         n = n * b + d
         at = at + 1
     }
@@ -820,12 +822,7 @@ fn combine(s, o, ba, uw) {
 # v and NUM, both constant
 fn fold(s, o, v) {
     k = s[NUM]
-    if o < 0x95 {
-        # products of numbers below 2^31 and sums of numbers below 2^62 fit
-        m = 62
-        if o == 0x92 { m = 31 }
-        if large(v, m) != 0 or large(k, m) != 0 { fail(s, "this constant is too large"); return 0 }
-    }
+    if o < 0x95 { if fits(o, v, k) == 0 { fail(s, "this constant is too large"); return 0 } }
     if o == 0x90 { return v + k }
     if o == 0x91 { return v - k }
     if o == 0x92 { return v * k }
@@ -839,7 +836,24 @@ fn fold(s, o, v) {
     return v % k
 }
 
-fn large(k, m) { return k >= 1 << m or k <= 0 - (1 << m) }
+# The smallest number with 64 bits. The first compiler knows none with more than 32.
+fn lowest() {
+    n = 1
+    return n << 63
+}
+# Does the result have 64 bits?
+fn fits(o, v, k) {
+    low = lowest()
+    top = low ^ (0 - 1)
+    if o == 0x90 { if k > 0 { return v <= top - k } return v >= low - k }
+    if o == 0x91 { if k > 0 { return v >= low + k } return v <= top + k }
+    if v == 0 or k == 0 or v == 1 or k == 1 { return 1 }
+    if v == low or k == low { return o > 0x92 and k != 0 - 1 }
+    if o != 0x92 { return 1 }
+    if v < 0 { v = 0 - v }
+    if k < 0 { k = 0 - k }
+    return v <= top / k
+}
 
 fn unary(s, want) {
     k = peek(s)
