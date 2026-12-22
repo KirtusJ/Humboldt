@@ -20,11 +20,13 @@ const D_LOOK = 15       # what is in it: see lib/browse.txt
 const D_NAME = 16       # the name typed there
 const D_FOR = 17        # who asked: its token
 const D_SAVE = 18       # what for: see CHOOSE in lib/desk.txt
+const D_KIDS = 20       # programs started from here: number, which one of the list
 const HIGH = 32         # of the bar
 const N_APPS = 32
 
 fn main() {
-    s = list(20)
+    s = list(21)
+    s[D_KIDS] = bytes(64 * 16)
     s[D_SETS] = bytes(16384)
     s[D_LONG] = 0
     s[D_NOTEEND] = 0
@@ -166,6 +168,8 @@ fn rights_of(words) {
     if has(words, "net") { r = r | 1 << 8 + NET }
     if has(words, "sees") { r = r | SEES }
     if has(words, "start") { r = r | STARTS }
+    if has(words, "space") { r = r | 1 << 8 + FILES }
+    if has(words, "manages") { r = r | MANAGES }
     return r
 }
 fn launch(s, name, a) {
@@ -183,6 +187,8 @@ fn launch(s, name, a) {
     }
     p = begin(name, o)
     if p < 0 { notify(s, join(piece_of(l, 1), " could not be started", "")) return nil }
+    set8(s[D_KIDS], (p & 63) * 16, p)
+    set8(s[D_KIDS], (p & 63) * 16 + 8, i)
     return p
 }
 
@@ -194,6 +200,9 @@ fn answer(s, m, w) {
         if kind(a) != 2 { return reply(m, nil) }
         return reply(m, get_(s, a))
     }
+    if get8(m, 56) & MANAGES == 0 and (w == SET or w == LAUNCH or w == OPENS or w == LEAVE) { return reply(m, nil) }
+    if w == RUN { if kind(a) != 2 { return reply(m, nil) } return reply(m, run_file(s, a, b)) }
+    if w == KEEP or w == KEPT_ { return reply(m, kept_by(s, get8(m, 0), w, a)) }
     if w == SET {
         if kind(a) == 2 and kind(b) == 2 { set_(s, a, b) changed(s, a) write(KEPT, s[D_SETS][0 : s[D_LONG]]) }
         return reply(m, 1)
@@ -205,6 +214,24 @@ fn answer(s, m, w) {
     if w == APPS { return reply(m, s[D_APPS]) }
     if w == LEAVE { reply(m, 1) return leave(s, a) }
     return reply(m, nil)
+}
+fn run_file(s, f, windows) {
+    if find(f, '"', 0) < len(f) or len(f) > 255 { return nil }
+    if len(f) == 0 { return nil }
+    if f[0] != '/' { return nil }
+    a = ""
+    if windows == 1 { a = " --allow windows" }
+    return launch(s, "terminal", join("run \"", f, join("\"", a, "")))
+}
+# What the program with this number keeps for itself
+fn kept_by(s, who, w, a) {
+    k = s[D_KIDS]
+    if get8(k, (who & 63) * 16) != who { return nil }
+    n = join("/settings/kept/", piece_of(app(s, get8(k, (who & 63) * 16 + 8)), 0), "")
+    if w == KEPT_ { return read(n) }
+    if kind(a) != 2 { return nil }
+    if len(a) > 65536 { return nil }
+    return write(n, a)
 }
 fn leave(s, how) {
     host(5, 22, how)

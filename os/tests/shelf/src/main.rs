@@ -19,7 +19,7 @@ enum Order { Write(String, Vec<u8>), Read(String), Remove(String, bool), Rename(
 #[derive(Clone, Debug, PartialEq)]
 enum Answer { Nil, Int(i64), Bytes(Vec<u8>) }
 
-struct World { r: Random, disk: Vec<u8>, doubt: Vec<(usize, Vec<u8>)>, orders: Vec<Order>, at: usize, answers: Vec<Answer>, cut: Option<usize>, clock: i64, writes: usize, said: Vec<u8> }
+struct World { r: Random, disk: Vec<u8>, doubt: Vec<(usize, Vec<u8>)>, orders: Vec<Order>, at: usize, answers: Vec<Answer>, cut: Option<usize>, clock: i64, writes: usize, said: Vec<u8>, walks: bool }
 fn folders(name: &str) -> Vec<String> { name.match_indices('/').skip(1).map(|(i, _)| name[..i].to_string()).collect() }
 
 impl World {
@@ -68,6 +68,12 @@ impl Host for World {
             2 => { if self.at == self.orders.len() { return Reply::Refused } let m = self.message(); give(room, &m) }
             3 => {
                 self.answers.push(match a[2] { Arg::Nil => Answer::Nil, Arg::Int(v) => Answer::Int(v), Arg::Bytes(b) => Answer::Bytes(b.to_vec()) });
+                if self.walks {
+                    // Everything that is there: each folder that is listed leads to more questions.
+                    if let (Order::List(n), Answer::Bytes(b)) = (self.orders[self.at].clone(), self.answers.last().unwrap()) {
+                        for (name, kind, _) in entries(b) { if !(n.is_empty() && name == "system") { let p = format!("{n}/{name}"); self.orders.push(if kind == 2 { Order::List(p) } else { Order::Read(p) }) } }
+                    }
+                }
                 self.at += 1;
                 Reply::Int(1)
             }
@@ -127,8 +133,7 @@ fn model(f: &mut Files, o: &Order) -> Answer {
 fn plain(o: &Order, a: &Answer) -> Answer {
     match (o, a) {
         (Order::List(_), Answer::Bytes(b)) => {
-            let (mut v, mut i) = (vec![], 0);
-            while i < b.len() { let n = b[i] as usize | (b[i + 1] as usize) << 8; v.push((String::from_utf8(b[i + 19..][..n].to_vec()).unwrap(), b[i + 2], u64::from_le_bytes(b[i + 3..][..8].try_into().unwrap()))); i += 19 + n }
+            let mut v = entries(b);
             v.sort();
             Answer::Bytes(format!("{v:?}").into_bytes())
         }
@@ -141,10 +146,10 @@ fn name(r: &mut Random) -> String {
     for _ in 0..1 + r.below(3) { s += &format!("/{}", ["a", "b", "cc", "long name with spaces", "é", "f1", "f2", "f3"][r.below(8)]) }
     s
 }
-fn order(r: &mut Random) -> Order {
+fn order(r: &mut Random, large: bool) -> Order {
     match r.below(20) {
         0..=8 => {
-            let n = match r.below(12) { 0 => 0, 1 => BLOCK, 2 => 1 + r.below(300_000), 3 => (1 << 20) + r.below(700_000), _ => r.below(20_000) };
+            let n = match if large && r.below(2) == 0 { 2 } else { r.below(12) } { 0 => 0, 1 => BLOCK, 2 => 1 + r.below(300_000), 3 => (1 << 20) + r.below(700_000), _ => r.below(20_000) };
             let k = r.next();
             Order::Write(name(r), (0..n).map(|i| (k.wrapping_mul(i as u64 | 1) >> 29) as u8).collect())
         }
@@ -161,16 +166,29 @@ fn go(p: &Program, w: &mut World, memory: &mut [u8], frames: &mut [Frame]) -> Fa
     run(p, &[], &mut [], frames, memory, 1 << 50, w).err().expect("it does not return")
 }
 /// Everything that is there, by its own answers
-fn look(p: &Program, w: &mut World, memory: &mut [u8], frames: &mut [Frame], names: &[String]) -> Files {
+fn look(p: &Program, w: &mut World, memory: &mut [u8], frames: &mut [Frame]) -> Files {
     w.cut = None;
-    w.orders = names.iter().map(|n| Order::Facts(n.clone())).chain(names.iter().map(|n| Order::Read(n.clone()))).collect();
+    w.orders = vec![Order::List(String::new())];
+    w.walks = true;
     let e = go(p, w, memory, frames);
+    w.walks = false;
+    assert!(!String::from_utf8_lossy(&w.said).contains("missing"), "{}", String::from_utf8_lossy(&w.said));
     assert!(w.answers.len() == w.orders.len(), "it stopped at {} ({}) after {} answers. {}", e.at, e.why.text(), w.answers.len(), String::from_utf8_lossy(&w.said));
     let mut f = Files::new();
-    for (i, n) in names.iter().enumerate() {
-        match &w.answers[i] { Answer::Nil => {}, Answer::Bytes(b) if b[0] == 2 => { f.insert(n.clone(), None); } _ => { let Answer::Bytes(d) = &w.answers[names.len() + i] else { panic!("{n} cannot be read. {}", String::from_utf8_lossy(&w.said)) }; f.insert(n.clone(), Some(d.clone())); } }
+    for (o, a) in w.orders.iter().zip(&w.answers) {
+        match (o, a) {
+            (Order::List(n), Answer::Bytes(_)) => { if !n.is_empty() { f.insert(n.clone(), None); } }
+            (Order::Read(n), Answer::Bytes(d)) => { f.insert(n.clone(), Some(d.clone())); }
+            _ => panic!("{o:?} cannot be answered. {}", String::from_utf8_lossy(&w.said)),
+        }
     }
     f
+}
+/// The entries of a list: name, kind, size
+fn entries(b: &[u8]) -> Vec<(String, u8, u64)> {
+    let (mut v, mut i) = (vec![], 0);
+    while i < b.len() { let n = b[i] as usize | (b[i + 1] as usize) << 8; v.push((String::from_utf8(b[i + 19..][..n].to_vec()).unwrap(), b[i + 2], u64::from_le_bytes(b[i + 3..][..8].try_into().unwrap()))); i += 19 + n }
+    v
 }
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -181,17 +199,15 @@ fn main() {
     let (mut memory, mut frames) = (vec![0u8; 80 << 20], vec![FRAME; 1000]);
     let (mut cuts, mut done, mut before, mut full) = (0, 0u64, 0, 0);
     let mut kinds: HashMap<&str, usize> = HashMap::new();
-    for i in 0..rounds {
+    for i in a.get(3).map_or(0, |s| s.parse::<u64>().unwrap())..rounds {
         let mut r = Random((seed << 32 | i).wrapping_mul(0x9e3779b97f4a7c15) | 1);
         let blocks = 1100 + r.below(1200);
-        let mut w = World { r: Random(r.next() | 1), disk: vec![0; blocks * BLOCK], doubt: vec![], orders: vec![], at: 0, answers: vec![], cut: None, clock: 1_700_000_000_000, writes: 0, said: vec![] };
+        let mut w = World { r: Random(r.next() | 1), disk: vec![0; blocks * BLOCK], doubt: vec![], orders: vec![], at: 0, answers: vec![], cut: None, clock: 1_700_000_000_000, writes: 0, said: vec![], walks: false };
         let mut f = Files::new();
         for n in ["/notes", "/programs", "/pictures", "/settings"] { f.insert(n.into(), None); }
-        let mut names: Vec<String> = f.keys().cloned().collect();
         for part in 0..6 {
             // More than one table of all files has to be written, so some rounds are long.
-            w.orders = (0..if r.below(4) == 0 { 400 } else { 30 }).map(|_| order(&mut r)).collect();
-            for o in &w.orders { for n in match o { Order::Write(n, _) | Order::Folder(n) => vec![n], Order::Rename(_, b) => vec![b], _ => vec![] } { for x in folders(n).into_iter().chain([n.clone()]) { if !names.contains(&x) { names.push(x) } } } }
+            w.orders = (0..if r.below(4) == 0 { 400 } else { 30 }).map(|_| order(&mut r, i % 4 == 3)).collect();
             w.cut = if part == 0 && r.below(3) > 0 { None } else { Some(1 + r.below(w.orders.len() * 4)) };
             let orders = w.orders.clone();
             let e = go(&p, &mut w, &mut memory, &mut frames);
@@ -205,26 +221,22 @@ fn main() {
                 if let (Order::Write(n, d), Answer::Nil) = (o, &got) {
                     // It may refuse a file for which there is no room. The folders for it can exist then.
                     let used: usize = f.values().flatten().map(|d| d.len().div_ceil(BLOCK)).sum();
-                    if want != Answer::Nil { assert!(used + d.len().div_ceil(BLOCK) + 258 + 40 + 8 > blocks || f.len() > 60, "round {i}: {n} refused, though there is room"); full += 1; for x in folders(n) { f.insert(x, None); } continue }
+                    if want != Answer::Nil { assert!(used + d.len().div_ceil(BLOCK) + 258 + 2 * (blocks / 16) + 100 > blocks, "round {i}: {n} refused, though there is room"); full += 1; for x in folders(n) { f.insert(x, None); } continue }
                 }
                 assert!(got == want, "round {i}: {} gave {} and not {}. Before: {:?}", short(o), short(&got), short(&want), f.iter().map(|(k, v)| (k, v.as_ref().map(|d| d.len()))).collect::<Vec<_>>());
                 f = g; done += 1;
             }
             let interrupted = orders.get(answers.len()).filter(|_| w.cut == Some(w.writes));
             if w.cut == Some(w.writes) { cuts += 1; w.fail() } else if w.r.below(2) == 0 { w.fail() }
-            // Names that come from renaming folders
-            let mut later = f.clone();
-            if let Some(o) = interrupted { model(&mut later, o); }
-            for n in f.keys().chain(later.keys()) { if !names.contains(n) { names.push(n.clone()) } }
-            let now = look(&p, &mut w, &mut memory, &mut frames, &names);
+            let now = look(&p, &mut w, &mut memory, &mut frames);
             if now == f { before += 1; continue }
-            let o = interrupted.unwrap_or_else(|| panic!("round {i}: files changed without an order: {:?}", differences(&f, &now)));
+            let o = interrupted.unwrap_or_else(|| panic!("round {i}: files changed without an order: {:?}. The last ones: {:?}", differences(&f, &now), orders.iter().zip(&answers).rev().take(12).map(|(o, a)| (short(o), short(a))).collect::<Vec<_>>()));
             let mut g = f.clone();
             model(&mut g, o);
             if now != g {
                 // Several files at once: each of them is in one of the two states.
                 match o {
-                    Order::Remove(..) | Order::Rename(..) => for n in &names {
+                    Order::Remove(..) | Order::Rename(..) => for n in f.keys().chain(g.keys()).chain(now.keys()) {
                         let (x, y, z) = (f.get(n), g.get(n), now.get(n));
                         assert!(z == x || z == y || matches!(z, Some(None)), "round {i}: {n} after {o:?} is neither old nor new");
                     },
@@ -232,7 +244,7 @@ fn main() {
                     _ => panic!("round {i}: {o:?} changed files"),
                 }
                 // Nothing is lost by a new name: every content is still somewhere.
-                if let Order::Rename(a, b) = o { for (n, d) in &f { if d.is_some() && n != b && !n.starts_with(&format!("{b}/")) { assert!(now.values().any(|v| v == d), "round {i}: the content of {n} is lost after {a} became {b}") } } }
+                if let Order::Rename(a, b) = o { for (n, d) in &f { if d.is_some() && n != b && !n.starts_with(&format!("{b}/")) { assert!(now.values().any(|v| v == d), "round {i}: the content of {n} is lost after {a} became {b}. Before and now: {:?}. After it and now: {:?}", differences(&f, &now), differences(&g, &now)) } } }
             }
             f = now;
         }
@@ -243,4 +255,4 @@ fn main() {
 fn differences(a: &Files, b: &Files) -> Vec<String> {
     a.keys().chain(b.keys()).filter(|k| a.get(*k) != b.get(*k)).map(|k| { let s = |x: Option<&Option<Vec<u8>>>| match x { None => "nothing".into(), Some(None) => "folder".into(), Some(Some(d)) => format!("{} bytes", d.len()) }; format!("{k}: {} / {}", s(a.get(k)), s(b.get(k))) }).collect()
 }
-fn short(x: &impl std::fmt::Debug) -> String { format!("{x:?}").chars().take(300).collect() }
+fn short(x: &impl std::fmt::Debug) -> String { format!("{x:?}").chars().take(90).collect() }

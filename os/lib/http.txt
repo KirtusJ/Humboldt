@@ -1,0 +1,240 @@
+# Fetches what an address on the web names.
+use os, net, words, url, tls, inflate
+const H_STATUS = 0      # 200 and the like, or 0
+const H_TYPE = 1        # what kind of thing it is, or why it did not work
+const H_URL = 2         # where it was in the end
+const H_BODY = 3
+const H_JAR = 4         # cookies: for each a line: name=value, tab, name of the place, tab, how: 1 for all below it, 2 only with TLS
+const MOST = 60000000
+
+# way: "GET" or "POST". form: what is sent with it. jar: cookies, or nil: they are neither sent nor kept
+fn fetch(url, way, form, jar) {
+    o = list(5)
+    o[H_BODY] = ""
+    o[H_JAR] = jar
+    for turns in 0 .. 9 {
+        o[H_STATUS] = 0
+        o[H_URL] = url
+        u = parts_of(url)
+        if kind(u) == 0 { o[H_TYPE] = "this is no address of the web" return o }
+        r = one_fetch(o, u, way, form)
+        if kind(r) != 2 { return o }
+        url = whole_url(url, r)
+        # what is moved is asked for in the plain way, unless it says otherwise
+        if o[H_STATUS] < 307 { way = "GET" form = "" }
+    }
+    o[H_STATUS] = 0
+    o[H_TYPE] = "it points from one address to the next without end"
+    return o
+}
+# One question and its answer. Returns where to look instead, or nil when it is over.
+fn one_fetch(o, u, way, form) {
+    until = now() + 30 * SECOND
+    c = list(2)
+    c[0] = u[0]
+    if u[0] {
+        t = secure(u[1], u[2], until)
+        if kind(t[T_WHY]) == 2 { o[H_TYPE] = t[T_WHY] return nil }
+        c[1] = t
+    } else {
+        c[1] = connect(u[1], u[2], until)
+        if kind(c[1]) != 1 { o[H_TYPE] = "there is no answer from this address" return nil }
+    }
+    host_ = u[1]
+    if u[2] != 80 and u[2] != 443 { host_ = join3(host_, ":", decimal(u[2])) }
+    q = join4(join4(way, " ", u[3], " HTTP/1.1\r\nHost: "), host_, "\r\nUser-Agent: Mozilla/5.0 (HumboldtOS 0.1)\r\nAccept: text/html,image/png,image/jpeg,text/plain,*/*;q=0.5\r\nAccept-Language: en\r\nAccept-Encoding: gzip\r\nConnection: close\r\n", "")
+    if len(form) > 0 or way == "POST" { q = join4(q, "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: ", decimal(len(form)), "\r\n") }
+    if kind(o[H_JAR]) == 2 { k = cookies_for(o[H_JAR], u[1], u[0]) if len(k) > 0 { q = join4(q, "Cookie: ", k, "\r\n") } }
+    q = join3(q, "\r\n", form)
+    if u[0] { ok = tell_(c[1], q) } else { ok = send_all(c[1], q) }
+    if not ok { o[H_TYPE] = "the connection broke" return nil }
+    b = all_of(c, o)
+    if u[0] { hang_up(c[1][T_C]) } else { hang_up(c[1]) }
+    if kind(b) != 2 { return nil }
+    if kind(o[H_JAR]) == 2 { cookies_in(o, b, u) }
+    return understood(o, b)
+}
+fn some_from(c, until) { if c[0] { return hear_(c[1]) } return receive(c[1], until) }
+# Everything that comes: the head and what follows it, as far as the head says
+fn all_of(c, o) {
+    b = bytes(262144)
+    n = 0
+    head = -1
+    want = -1
+    while n < MOST {
+        p = some_from(c, now() + 30 * SECOND)
+        if kind(p) == 0 {
+            if c[0] and head > 0 and want < 0 { break }
+            o[H_TYPE] = "the answer did not come to its end"
+            if c[0] { if kind(c[1][T_WHY]) == 2 { o[H_TYPE] = c[1][T_WHY] } }
+            return nil
+        }
+        if len(p) == 0 { break }
+        if n + len(p) > len(b) { x = bytes(len(b) * 2 + len(p)) paste(x, 0, b[0 : n]) b = x }
+        paste(b, n, p)
+        n += len(p)
+        if head < 0 {
+            head = where_is(b[0 : n], "\r\n\r\n", 0, 0)
+            if head >= 0 {
+                head += 4
+                v = header(b[0 : head], "content-length")
+                if kind(v) == 2 { want = head + number(v) }
+                s = b[9 : smaller_(12, head)]
+                if number(s) == 204 or number(s) == 304 { break }
+            }
+        }
+        if want >= 0 and n >= want { break }
+        # the end of pieces
+        if head > 0 and want < 0 and n > head + 5 { if b[n - 5 : n] == "0\r\n\r\n" { if kind(header(b[0 : head], "transfer-encoding")) == 2 { break } } }
+    }
+    if head < 0 { o[H_TYPE] = "the answer makes no sense" return nil }
+    if n < want { o[H_TYPE] = "the answer did not come to its end" return nil }
+    return b[0 : n]
+}
+# The value of a line in the head, or nil
+fn header(h, name) {
+    at = find(h, '\n', 0) + 1
+    while at < len(h) {
+        e = find(h, '\n', at)
+        i = find(h, ':', at)
+        if i < e { if i - at == len(name) { k = 0 while k < len(name) { if small_(h[at + k]) != name[k] { break } k += 1 } if k == len(name) { return trim(h[i + 1 : e]) } } }
+        at = e + 1
+    }
+    return nil
+}
+fn understood(o, b) {
+    i = where_is(b, "\r\n\r\n", 0, 0) + 4
+    h = b[0 : i]
+    d = b[i : len(b)]
+    o[H_STATUS] = number(b[9 : smaller_(12, len(b))])
+    s = o[H_STATUS]
+    if s == 301 or s == 302 or s == 303 or s == 307 or s == 308 { l = header(h, "location") if kind(l) == 2 { return l } }
+    v = header(h, "transfer-encoding")
+    if kind(v) == 2 { if where_is(v, "chunked", 0, 1) >= 0 { d = pieces(d) } }
+    v = header(h, "content-encoding")
+    if kind(v) == 2 { if where_is(v, "gzip", 0, 1) >= 0 {
+        d = gunzip(d)
+        if kind(d) == 0 { o[H_STATUS] = 0 o[H_TYPE] = "what came is damaged" return nil }
+    } }
+    v = header(h, "content-type")
+    if kind(v) != 2 { v = "text/html" }
+    o[H_TYPE] = v
+    o[H_BODY] = d
+    return nil
+}
+# Pieces with their length in front become one.
+fn pieces(d) {
+    o = bytes(len(d))
+    n = 0
+    at = 0
+    while at < len(d) {
+        k = 0
+        while at < len(d) { c = d[at] | 32 if c >= '0' and c <= '9' { k = k << 4 | c - 48 } else if c >= 'a' and c <= 'f' { k = k << 4 | c - 87 } else { break } if k > MOST { return o[0 : n] } at += 1 }
+        at = find(d, '\n', at) + 1
+        if k == 0 { break }
+        k = smaller_(k, larger_(len(d) - at, 0))
+        paste(o, n, d[at : at + k])
+        n += k
+        at += k + 2
+    }
+    return o[0 : n]
+}
+fn gunzip(d) {
+    if len(d) < 18 { return nil }
+    if d[0] != 0x1f or d[1] != 0x8b or d[2] != 8 { return nil }
+    f = d[3]
+    at = 10
+    if f & 4 { at += 2 + get2(d, at) }
+    if f & 8 { at = find(d, 0, at) + 1 }
+    if f & 16 { at = find(d, 0, at) + 1 }
+    if f & 2 { at += 2 }
+    if at >= len(d) - 8 { return nil }
+    n = get4(d, len(d) - 4)
+    if n > MOST { return nil }
+    return inflate(d[at : len(d) - 8], n)
+}
+
+# ---- Cookies. They are for the name they came from, or for all names below it if it says so.
+fn below_(n, d) { if n == d { return 1 } if len(n) <= len(d) { return 0 } return n[len(n) - len(d) : len(n)] == d and n[len(n) - len(d) - 1] == '.' }
+fn cookies_for(jar, n, tls) {
+    o = bytes(len(jar))
+    k = 0
+    at = 0
+    while at < len(jar) {
+        e = find(jar, '\n', at)
+        a = find(jar, '\t', at)
+        b = find(jar, '\t', a + 1)
+        how = number(jar[b + 1 : e])
+        d = jar[a + 1 : b]
+        if (n == d or how & 1 and below_(n, d)) and (tls or how & 2 == 0) { if k > 0 { paste(o, k, "; ") k += 2 } paste(o, k, jar[at : a]) k += a - at }
+        at = e + 1
+    }
+    return o[0 : k]
+}
+# All lines of the head that set one
+fn cookies_in(o, b, u) {
+    h = b[0 : where_is(b, "\r\n\r\n", 0, 0) + 2]
+    at = find(h, '\n', 0) + 1
+    while at < len(h) {
+        e = find(h, '\n', at)
+        if e - at > 12 { if where_is(h[at : at + 11], "set-cookie:", 0, 1) == 0 { cookie(o, trim(h[at + 11 : e]), u[1], u[0]) } }
+        at = e + 1
+    }
+}
+fn cookie(o, l, n, tls) {
+    e = find(l, ';', 0)
+    v = trim(l[0 : e])
+    i = find(v, '=', 0)
+    if i == 0 or i == len(v) or len(v) > 4096 or find(v, '\t', 0) < len(v) { return 0 }
+    how = 0
+    gone = 0
+    d = n
+    while e < len(l) {
+        a = e + 1
+        e = find(l, ';', a)
+        p = trim(l[a : e])
+        k = find(p, '=', 0)
+        x = trim(p[smaller_(k + 1, len(p)) : len(p)])
+        if is_named(p[0 : k], "secure") { how = how | 2 }
+        if is_named(p[0 : k], "max-age") { if len(x) > 0 { gone = x[0] == '-' or x == "0" } }
+        if is_named(p[0 : k], "expires") and gone == 0 { gone = where_is(x, "1970", 0, 0) >= 0 }
+        if is_named(p[0 : k], "domain") {
+            if starts(x, ".") { x = x[1 : len(x)] }
+            x = lower_(x)
+            if below_(n, x) and wide_enough(x) { d = x how = how | 1 }
+        }
+    }
+    if how & 2 and not tls { return 0 }
+    o[H_JAR] = in_jar(o[H_JAR], v, d, join3(decimal(how), "\n", ""))
+    if gone { o[H_JAR] = o[H_JAR][0 : len(o[H_JAR]) - len(v) - len(d) - 4] }
+}
+fn is_named(a, w) { return len(a) == len(w) and where_is(a, w, 0, 1) == 0 }
+fn lower_(b) { b = copied(b) for i in 0 .. len(b) { b[i] = small_(b[i]) } return b }
+# Is d the name of one place, and not of many like com or co.uk? There is no list of all of those here, so short names
+# below two letters are left alone, and their cookies stay with the name they came from.
+fn wide_enough(d) {
+    i = find(d, '.', 0)
+    if i == len(d) { return 0 }
+    return find(d, '.', i + 1) < len(d) or len(d) - i > 3 or i > 3
+}
+# jar with v for d in place of the one with the same name
+fn in_jar(jar, v, d, how) {
+    n = v[0 : find(v, '=', 0) + 1]
+    o = bytes(len(jar) + len(v) + len(d) + 6)
+    k = 0
+    at = 0
+    # no more than 64 KiB: the oldest go
+    if len(jar) > 60000 { at = find(jar, '\n', len(jar) - 50000) + 1 }
+    while at < len(jar) {
+        e = find(jar, '\n', at) + 1
+        a = find(jar, '\t', at)
+        if not (starts(jar[at : a], n) and jar[a + 1 : find(jar, '\t', a + 1)] == d) { paste(o, k, jar[at : e]) k += e - at }
+        at = e
+    }
+    paste(o, k, v) k += len(v)
+    o[k] = '\t'
+    paste(o, k + 1, d) k += 1 + len(d)
+    o[k] = '\t'
+    paste(o, k + 1, how)
+    return o[0 : k + 1 + len(how)]
+}

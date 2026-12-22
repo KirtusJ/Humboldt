@@ -17,6 +17,8 @@ const DEVICES = 1 << 25
 const SERVES = 1 << 26
 const SEES = 1 << 27
 const SWITCHES = 1 << 28
+const MANAGES = 1 << 29   # the desk does what it says: settings, starting programs, switching off
+const ALLRIGHTS = 0x3fffffff
 const EVER = -1
 const SECOND = 1000000000
 

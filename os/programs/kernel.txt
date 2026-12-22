@@ -35,6 +35,7 @@ const DEVICES = 1 << 25
 const SERVES = 1 << 26
 const SEES = 1 << 27    # all processes, and end them
 const SWITCHES = 1 << 28
+# 1 << 29 means something to the desk only.
 
 # Orders for the gate
 const G_RUN = 0
@@ -167,7 +168,7 @@ fn first(k) {
     p = 1
     set8(k[T], STATE, READY)
     o = bytes(256)
-    set8(o, 0, 0x1fffffff)
+    set8(o, 0, 0x3fffffff)
     set8(o, 8, 1 << 28)
     set8(o, 16, 1 << 62)
     set8(o, 24, 1)
@@ -701,7 +702,9 @@ fn record(k, p, n) {
 }
 fn paper(k, p, n) {
     piece = integer(k, p, 2)
-    i = record(k, p, n)
+    if n < 1 { return answer(k, p, 0, 0) }
+    # Machine code copies 16 bytes at a time and reads up to 16 behind the end.
+    i = record(k, p, n + 16)
     if i < 0 { return answer(k, p, 0, 0) }
     s = k[S]
     if piece == 1 {
@@ -867,9 +870,9 @@ fn arguments(k, p, q) {
     v = bytes(128)
     r = q * SIZE
     set8(v, 0, HEAP)
-    set8(v, 8, HEAP + (get8(k[T], r + LIMIT) << 12))
+    set8(v, 8, HEAP + (get8(k[T], r + LIMIT) << 12) - 32)
     set8(v, 16, OUTPUT)
-    set8(v, 24, OUTPUT + 0x10000000)
+    set8(v, 24, OUTPUT + 0x0fffffe0)
     set8(v, 32, 0x10080 + 1000 * 216)
     if p > 0 {
         o = options(k, p)
@@ -883,8 +886,8 @@ fn arguments(k, p, q) {
             c = get8(o, 200 + i * 8)
             if c < 0 { continue }
             a = INPUT * (i + 1)
-            if not more(k, q, a, c) { return 0 }
             if c > 0x0fffffe0 or at + c > long { return 0 }
+            if not more(k, q, a, c + 16) { return 0 }
             if not carry(k, p | q << 8, from + at | a << 32, c) { return 0 }
             set8(v, 64 + i * 8, a | c << 32)
             v[104 + i] = 2

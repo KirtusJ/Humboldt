@@ -159,7 +159,13 @@ fn answer(s, m, w) {
         return 0
     }
     if w == OPEN { return reply(m, open(s, m)) }
-    if w == COPY { return reply(m, clip_in(s, a)) }
+    boss = get8(m, 56) & SEES != 0
+    if w == COPY or w == PASTE {
+        # Only the program the person is using
+        i = num(s, N_FOCUS)
+        if not boss { if i < 0 { return reply(m, "") } if get8(s[S_WIN], i * WIN + W_OWNER) != get8(m, 0) { return reply(m, "") } }
+        if w == COPY { return reply(m, clip_in(s, a)) }
+    }
     if w == PASTE {
         l = s[S_CLIP]
         if kind(l[0]) == 0 { return reply(m, "") }
@@ -167,17 +173,17 @@ fn answer(s, m, w) {
     }
     if w == FONT { return lend_font(s, m, a) }
     if w == LETTER { f = s[S_FONTS][a & 31] return reply(m, letter(f, b >> 2, b & 3)) }
-    if w == THEME { return theme(s, m, a) }
-    if w == WINDOWS { return reply(m, windows(s)) }
+    if w == THEME { if not boss { a = nil } return theme(s, m, a) }
+    if w == WINDOWS { if not boss { return reply(m, nil) } return reply(m, windows(s)) }
     if w == WIDTH { return reply(m, num(s, N_WIDE) | num(s, N_HIGH) << 16) }
-    if w == LAYOUT { layout(s, a) return reply(m, 1) }
-    if w == COPYOF { if get8(m, 56) & SEES { return lend(m, s[S_CANVAS][C_BUF]) } return reply(m, nil) }
+    if w == LAYOUT { if boss { layout(s, a) } return reply(m, 1) }
+    if w == COPYOF { if boss { return lend(m, s[S_CANVAS][C_BUF]) } return reply(m, nil) }
     # The rest is about a window of whoever asks, or of anybody for those who see all.
     if kind(a) != 1 { return reply(m, nil) }
     if a < 0 or a > 31 { return reply(m, nil) }
     r = a * WIN
     if get8(s[S_WIN], r + W_USED) == 0 { return reply(m, nil) }
-    if get8(s[S_WIN], r + W_OWNER) != get8(m, 0) and get8(m, 56) & SEES == 0 { return reply(m, nil) }
+    if get8(s[S_WIN], r + W_OWNER) != get8(m, 0) and not boss { return reply(m, nil) }
     if w == SHOW { return show(s, m, a) }
     if w == PICTURE { return lend(m, s[S_SHEETS][a]) }
     if w == CLOSE { close(s, a) return reply(m, 1) }
@@ -207,6 +213,8 @@ fn outer(s, i) {
 fn open(s, m) {
     v = arg(m, 0)
     if kind(v) != 1 { return nil }
+    # A window that hides the bar, or looks like it, is not for everybody.
+    if get8(m, 56) & SEES == 0 { v = v & -1 - ((ABOVE | BELOW) << 32) }
     t = s[S_WIN]
     i = 0
     while i < 32 { if get8(t, i * WIN) == 0 { break } i += 1 }

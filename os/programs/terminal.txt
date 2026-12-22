@@ -1,5 +1,5 @@
 # The terminal: commands, and programs from their text.
-use os, gui, desk, files, words, make
+use os, gui, desk, files, words, make, net, url
 const S_G = 0
 const S_OUT = 1         # what was written. A byte below 8 says which colour follows.
 const S_LONG = 2
@@ -262,7 +262,7 @@ fn words_of(t) {
     }
     return w
 }
-data HELP = "\x03ls\x01 [folder]           what is in it         \x03cd\x01 folder       go there\n\x03cat\x01 file              show it               \x03edit\x01 file       change it\n\x03cp\x01 from to           copy a file           \x03mv\x01 from to      give it another name or place\n\x03rm\x01 name              remove it             \x03mkdir\x01 folder    make one\n\x03find\x01 text [folder]   files that have it    \x03write\x01 file text \x02one line into a file\n\x03run\x01 file [input...]  run a program         \x03make\x01 file       only turn text into a program\n\x03ps\x01                   what runs             \x03stop\x01 number     end it\n\x03open\x01 program [file]  start one with windows\n\x03date  space  memory  log  clear  version\x01\n\nA program gets nothing but its inputs. Behind its name you can allow more:\n  --read FOLDER  --write FOLDER  --allow time random files windows net system\n  --steps N  --memory N  --output FILE\nAn input is a file, or =TEXT. Tab finishes names, Ctrl+C ends a program.\n"
+data HELP = "\x03ls\x01 [folder]           what is in it         \x03cd\x01 folder       go there\n\x03cat\x01 file              show it               \x03edit\x01 file       change it\n\x03cp\x01 from to           copy a file           \x03mv\x01 from to      give it another name or place\n\x03rm\x01 name              remove it             \x03mkdir\x01 folder    make one\n\x03find\x01 text [folder]   files that have it    \x03write\x01 file text \x02one line into a file\n\x03run\x01 file [input...]  run a program         \x03make\x01 file       only turn text into a program\n\x03ps\x01                   what runs             \x03stop\x01 number     end it\n\x03open\x01 program [file]  start one with windows\n\x03get\x01 address [file]     fetch from the web    \x03ping\x01 name       is it there?\n\x03net\x01                  our address           \x03off  restart\x01\n\x03date  space  memory  log  clear  version\x01\n\nA program gets nothing but its inputs. Behind its name you can allow more:\n  --read FOLDER  --write FOLDER  --allow time random files windows net system\n  --steps N  --memory N  --output FILE\nAn input is a file, or =TEXT. Tab finishes names, Ctrl+C ends a program.\n"
 fn obey(s, c, w, n) {
     a = w[1]
     if c == "help" { return say(s, HELP) }
@@ -275,8 +275,10 @@ fn obey(s, c, w, n) {
     if c == "log" { return line(s, host(5, 14)) }
     if c == "space" { return space(s) }
     if c == "memory" { return memory(s) }
+    if c == "net" { return net_state(s) }
+    if c == "off" or c == "restart" { ask(DESK | LEAVE << 8, (c == "off") * 2, nil, nil) return 0 }
     if n < 2 {
-        if c == "run" or c == "cat" or c == "rm" or c == "mkdir" or c == "cp" or c == "mv" or c == "edit" or c == "find" or c == "stop" or c == "open" or c == "make" or c == "write" { return wrong(s, "this needs a name: ", c) }
+        if c == "run" or c == "cat" or c == "rm" or c == "mkdir" or c == "cp" or c == "mv" or c == "edit" or c == "find" or c == "stop" or c == "open" or c == "make" or c == "write" or c == "get" or c == "ping" { return wrong(s, "this needs a name: ", c) }
         return wrong(s, "there is no command ", c)
     }
     if c == "run" or c == "make" { return run(s, w) }
@@ -286,6 +288,8 @@ fn obey(s, c, w, n) {
     if c == "edit" { return edit(s, full(s, a)) }
     if c == "open" { f = nil if n > 2 { f = full(s, w[2]) } if kind(ask(DESK | LAUNCH << 8, a, f, nil)) == 0 { wrong(s, "there is no program ", a) } return 0 }
     if c == "stop" { return stop(s, number(a)) }
+    if c == "get" { return get_url(s, w) }
+    if c == "ping" { return ping(s, a) }
     if c == "find" { f = here(s) if n > 2 { f = full(s, w[2]) } return find_in(s, a, f) }
     if n < 3 { return wrong(s, "this needs two names: ", c) }
     if c == "cp" { return cp(s, full(s, a), full(s, w[2])) }
@@ -443,6 +447,41 @@ fn find_one(s, w, n) {
     }
 }
 
+# ---- The network
+fn net_state(s) {
+    x = ask(NET | STATE << 8, nil, nil, nil)
+    if kind(x) == 0 { return line(s, "There is no network.") }
+    line(s, join4("card ", hex_text(get4(x, 0), 8), " ", join4("address ", dotted(x, 6), ", way out ", dotted(x, 10))))
+    line(s, join4("names from ", dotted(x, 14), ", received ", join4(size_text(get8(x, 18)), ", sent ", size_text(get8(x, 26)), "")))
+}
+fn dotted(b, at) { return join4(join3(decimal(b[at]), ".", decimal(b[at + 1])), ".", join3(decimal(b[at + 2]), ".", decimal(b[at + 3])), "") }
+fn ping(s, n) {
+    t = ask(NET | PING << 8, n, now() + 3 * SECOND, nil)
+    if kind(t) == 0 { return wrong(s, "no answer from ", n) }
+    line(s, join3(decimal(t / 1000), " microseconds", ""))
+}
+fn get_url(s, w) {
+    u = w[1]
+    if where_is(u, "://", 0, 0) < 0 { u = join3("https://", u, "") }
+    o = options("fetch", SYSTEM | TIMES | RANDOMS | LOGS | 1 << 8 + NET, 1 << 29, one(u))
+    set4(o, 28, 1)
+    p = begin("fetch", o)
+    if p < 0 { return wrong(s, "it cannot be started", "") }
+    s[S_WHAT] = kept_words(w)
+    s[S_CHILD] = p
+    s[S_STAGE] = 4
+}
+fn got(s, d) {
+    x = answer_of(d)
+    if kind(x) == 0 { return wrong(s, "nothing came", "") }
+    if x[F_STATUS] == 0 { return wrong(s, x[F_TYPE], "") }
+    if x[F_STATUS] != 200 { line(s, join3("\x02The other side says ", decimal(x[F_STATUS]), "")) }
+    f = s[S_WHAT][2]
+    if kind(f) == 0 { say(s, "\x01") return cat(s, x[F_BODY]) }
+    if kind(write(full(s, f), x[F_BODY])) == 0 { return wrong(s, "this could not be written: ", f) }
+    line(s, join4(f, ": ", decimal(len(x[F_BODY])), " bytes"))
+}
+
 # ---- Programs
 fn run(s, w) {
     f = full(s, w[1])
@@ -510,6 +549,7 @@ fn ended(s) {
         if why != 0 or get8(r, 16) == 1 { wrong(s, "this is no program, or a damaged one", "") return clean(s) }
         return start_it(s, out)
     }
+    if s[S_STAGE] == 4 { if why != 0 { wrong(s, reason_text(why), "") } else { got(s, out) } return clean(s) }
     finish(s, why, r)
     clean(s)
 }

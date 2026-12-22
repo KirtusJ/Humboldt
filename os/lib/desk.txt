@@ -8,6 +8,10 @@ const CHOOSE = 5        # the person picks a file. a: 0 one to open, 1 where to 
 const APPS = 6          # the list of programs, see assets/apps.txt
 const LEAVE = 7         # switch off (2) or start again (0)
 const OPENS = 8         # file a, with the program that knows its kind
+const RUN = 9           # the program in file a, in a terminal, without rights. b: 1 with windows
+const KEEP = 10         # the bytes a, for this program and nobody else. At most 64 KiB
+const KEPT_ = 11        # what it kept
+# SET, LAUNCH, LEAVE and OPENS are only for programs with the right MANAGES.
 fn setting(name, other_) { v = ask(DESK | GET << 8, name, nil, nil) if kind(v) != 2 { return other_ } return v }
 # Milliseconds since 1970, where the person is
 fn local_time() { return host(0) + number(setting("zone", "0")) * 60000 }

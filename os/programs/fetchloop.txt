@@ -1,0 +1,20 @@
+use os, net, words, url
+fn main() {
+    loop { s = ask(NET | STATE << 8, nil, nil, nil) if kind(s) == 2 { if get4(s, 6) != 0 { break } } sleep(100000000) }
+    bad = 0
+    jar = sheet(65536)
+    for i in 0 .. 60 {
+        x = list(4)
+        x[0] = "http://10.0.2.2:8098/test2.html"
+        x[1] = "GET"
+        x[2] = ""
+        x[3] = jar[0 : 0]
+        o = options("fetch", SYSTEM | TIMES | RANDOMS | LOGS | 1 << 8 + NET, 1 << 29, x)
+        set4(o, 28, 1)
+        p = begin("fetch", o)
+        loop { m = wait(-1) if what(m) == -2 { break } }
+        r = host(5, 9, p)
+        if get8(r, 0) != 0 { bad += 1 log("bad at ") log(decimal(i)) log("\n") }
+    }
+    log("end of test ") log(decimal(bad)) log("\n")
+}

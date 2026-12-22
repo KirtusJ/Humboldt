@@ -114,7 +114,5 @@ fn open_another(s) {
 }
 fn run_it(g, s) {
     if s[S_E][E_CHANGED] or len(path_(s)) == 0 { if not save(g, s, 0) { return 0 } }
-    n = join3("run ", path_(s), "")
-    if where_is(all_text(s[S_E]), "use gui", 0, 0) >= 0 { n = join3(n, " --allow windows", "") }
-    ask(DESK | LAUNCH << 8, "terminal", n, nil)
+    ask(DESK | RUN << 8, path_(s), where_is(all_text(s[S_E]), "use gui", 0, 0) >= 0, nil)
 }
