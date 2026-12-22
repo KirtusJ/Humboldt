@@ -12,7 +12,7 @@ import os, random, re, shutil, subprocess, sys, tempfile, time
 if not __debug__: sys.exit('Run Python without -O.')
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); RANDOM = sys.argv[1:2] == ['--random']; only = '' if RANDOM else sys.argv[1] if len(sys.argv) > 1 else ''
 GATE = ['tests/gate.py', './humboldt']; FUZZ = ['target/release/hh', 'fuzz', 'src/x64.hb', '30000', '5']; RECEIVERS = ['target/release/hh', 'receivers', 'src/x64.hb', 'src/eh02.hb', '60000', '5']
-WAYS = ['target/release/hh', 'ways', 'src/x64.hb', 'src/eh02.hb', '1500']; TEXT = ['tests/text.py', './humboldt', '400', '3']; COMMAND = ['tests/command.py', './humboldt']; MESSAGES = ['tests/messages.py', './humboldt', '6000']
+WALL = ['tests/wall.py', './humboldt']; WAYS = ['target/release/hh', 'ways', 'src/x64.hb', 'src/eh02.hb', '1500']; TEXT = ['tests/text.py', './humboldt', '400', '3']; COMMAND = ['tests/command.py', './humboldt']; MESSAGES = ['tests/messages.py', './humboldt', '6000']
 CORE = ['cargo', 'test', '--release', '-q', '-p', 'humboldt-core']; SECOND = ['tests/second.py', 'compare', 'target/release/hh', '6000', '5']
 faults = [
     # what, file, text, instead, the tests that should notice
@@ -31,6 +31,10 @@ faults = [
     ('files outside the folder', 'linux.s', '1:  push  10 ', '1:  push  2 ', COMMAND),
     ('code can be written', 'linux.s', '    mov   edx, 5\n', '    mov   edx, 7\n', GATE),
     ('no second wall', 'linux.s', '    mov   edi, 22                       # PR_SET_SECCOMP\n', '    mov   edi, 21\n', GATE),
+    ('the wall does not know which files are needed', 'gate.s', '    mov   edi, [rbp + 8]\n    call  os_lock\n', '    call  os_lock\n', WALL),
+    ('the wall has a gap for one way to open files', 'linux.s', '    mov   [rsp + BYNAME - FILTER + 12], ecx\n', '', WALL),
+    ('the kernel does not know the folders', 'linux.s', '    cmp   dword ptr [rsp], 1\n    jne   3f\n', '    jmp   3f\n', WALL),
+    ('files in the folder for reading can be emptied', 'linux.s', '    or    r12d, 0x4000\n', '', WALL),
     ('commands are not waited for', 'linux.s', '    mov   eax, 61                       # wait4\n', '    mov   eax, 39\n', GATE),
     ('any length without counting', 'eh02.hn', 'const LONGEST = 32000 ', 'const LONGEST = 3200000 ', WAYS),
     ('a jump over a count is measured from the count', 'eh02.hn', 'if get2(ways, w * 2) < way { set2(ways, w * 2, way) }', 'set2(ways, w * 2, 0)', WAYS),
@@ -61,7 +65,7 @@ HH = 'target/release/hh'
 def tests_of(f):
     """For a random change: every test that has to do with the file."""
     x64 = [[HH, 'edge', 'src/x64.hb'], FUZZ, [HH, 'matrix', 'src/x64.hb', 'dump.hb', '7', '40'], TEXT, [HH, 'blocks', 'src/x64.hb', '300']]
-    return {'gate.s': [GATE, COMMAND, MESSAGES], 'linux.s': [GATE, COMMAND, MESSAGES], 'eh02.hn': [RECEIVERS, WAYS, ['tests/forms.py', HH]], 'x64.hn': x64,
+    return {'gate.s': [GATE, WALL, COMMAND, MESSAGES], 'linux.s': [GATE, WALL, COMMAND, MESSAGES], 'eh02.hn': [RECEIVERS, WAYS, ['tests/forms.py', HH]], 'x64.hn': x64,
         'make.hn': [['build'], COMMAND, TEXT, MESSAGES], 'humboldt.hn': [COMMAND, MESSAGES, GATE], '../core/src/machine.rs': [CORE, FUZZ, SECOND, [HH, 'matrix', 'src/x64.hb', 'dump.hb', '7', '40']], '../core/src/check.rs': [CORE, FUZZ, SECOND, [HH, 'edge', 'src/x64.hb']]}[f]
 def change(R, f, s):
     """One small change to a random line of the text s of file f: what it is, and the new text."""
@@ -88,7 +92,7 @@ with tempfile.TemporaryDirectory() as d:
     def sh(*a): return subprocess.run([sys.executable, *a] if a[0].endswith('.py') else a, capture_output=True, text=True, errors='replace', env=env, timeout=600)
     def built(*a): r = sh(*a); assert r.returncode == 0, (a, r.stdout[-500:], r.stderr[-1500:]); return r
     built('cargo', 'build', '--release'); good = d + '/humboldt'; shutil.copy('humboldt', good)
-    open('dump.txt', 'w').write('fn main(v) {\n k = kind(v)\n put(k)\n if k == 1 { b = bytes(8) set8(b, 0, v) put(b) }\n if k == 2 { put(len(v), v) }\n if k == 3 { put(len(v)) }\n}\n'); built(good, 'make', 'dump.txt')
+    built(good, 'make', 'tests/host/dump.txt', 'dump.hb')
     def lenient():
         """The build compares the programs with their texts. That notices every fault of the compiler before a test can, so here it does not."""
         b = open('src/build.hn').read(); k = "if o[0 : least(len(o), len(q))] != q {"; assert b.count(k) == 1; open('lenient.txt', 'w').write(b.split('\n', 1)[1].replace(k, 'if 0 {')); built(good, 'make', 'lenient.txt')

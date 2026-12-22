@@ -1,4 +1,4 @@
-# 7a3931add89a180d545d77426360157fe2786f3d4e3955b637e0a6b5f1baf1e7
+# fc1034ae3943064c0ff5c887849f230ea5364289b5234ab4b3b90182736a409f
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -318,11 +318,15 @@ fn launch(o, p, x, y) {
 }
 
 # From now on the system ends this process if it does something it has no need for. That is a second wall around
-# programs. A process that starts others cannot have it.
+# programs. Files stay closed, except those in the folders it may use, or all if it still has to write one by its
+# name. A process that starts others cannot have this wall.
 fn lock(o) {
     if o[LOCKED] or o[POWERS] >> 7 != 0 { return 0 }
     o[LOCKED] = 1
-    host(6, LOCK, kind(o[READING]) + kind(o[WRITING]) + kind(o[KEEP]) + kind(o[INTO]) > 0)
+    m = 0
+    if kind(o[READING]) + kind(o[WRITING]) > 0 { m = 1 }
+    if kind(o[KEEP]) + kind(o[INTO]) > 0 { m = 2 }
+    host(6, LOCK, m)
 }
 
 # ---- What went wrong

@@ -156,9 +156,10 @@ argument:
     jmp   give
 
 # A second wall, in case the first has a hole: the kernel ends this process if it asks for anything the gate
-# does not need from here on. With edi 1 it can still open files by name.
+# does not need from here on. edi says which files it can still open: 0 none, 1 those in the two folders of the
+# cell at rbx, 2 any.
 os_lock:
-    mov   ebx, edi
+    push  rdi
     mov   edi, 38                       # PR_SET_NO_NEW_PRIVS
     mov   esi, 1
     xor   edx, edx
@@ -166,41 +167,96 @@ os_lock:
     xor   r8d, r8d
     mov   eax, 157                      # prctl
     syscall
-    lea   rax, [rip + FILTER]
-    mov   ecx, OFFSET (FILTEREND - FILTER) / 8
-    test  ebx, ebx
-    jnz   1f
-    add   rax, 16
-    sub   ecx, 2
-1:  push  rax
+    cmp   dword ptr [rsp], 1
+    jne   3f
+    # Landlock keeps every file outside the folders closed, whatever name is asked for. Its first version has 13
+    # rights, and the third adds the right to empty a file.
+    xor   edi, edi
+    xor   esi, esi
+    mov   edx, 1
+    mov   eax, 444                      # landlock_create_ruleset, here only for its version
+    syscall
+    mov   r12d, 0x1fff
+    cmp   eax, 3
+    jl    1f
+    or    r12d, 0x4000
+1:  push  r12
+    mov   rdi, rsp
+    mov   esi, 8
+    xor   edx, edx
+    mov   eax, 444
+    syscall
+    pop   rcx
+    test  eax, eax
+    js    3f                            # a kernel without it
+    mov   r13d, eax
+    mov   ecx, [rbx + DIRS]
+    mov   edx, 4                        # read a file
+    call  2f
+    mov   ecx, [rbx + DIRS + 8]
+    mov   edx, 0x4102                   # write, create and empty one
+    and   edx, r12d
+    call  2f
+    mov   edi, r13d
+    xor   esi, esi
+    mov   eax, 446                      # landlock_restrict_self
+    syscall
+    test  eax, eax
+    jnz   refuse
+    mov   edi, r13d
+    call  os_close
+    jmp   3f
+2:  test  ecx, ecx
+    jz    4f                            # no such folder
     push  rcx
+    push  rdx
+    mov   edi, r13d
+    mov   esi, 1                        # LANDLOCK_RULE_PATH_BENEATH
+    mov   rdx, rsp
+    xor   r10d, r10d
+    mov   eax, 445                      # landlock_add_rule
+    syscall
+    add   rsp, 16
+4:  ret
+3:  sub   rsp, FILTEREND - FILTER
+    mov   rdi, rsp
+    lea   rsi, [rip + FILTER]
+    mov   ecx, OFFSET (FILTEREND - FILTER) / 4
+    rep   movsd
+    cmp   [rsp + FILTEREND - FILTER], ecx
+    jne   1f
+    mov   [rsp + BYNAME - FILTER + 4], ecx       # neither of the two that open files. 0 is read
+    mov   [rsp + BYNAME - FILTER + 12], ecx
+1:  mov   rax, rsp
+    push  rax
+    push  OFFSET (FILTEREND - FILTER) / 8
     mov   edi, 22                       # PR_SET_SECCOMP
     mov   esi, 2                        # SECCOMP_MODE_FILTER
     mov   rdx, rsp
     mov   eax, 157
     syscall
-    add   rsp, 16
+    add   rsp, FILTEREND - FILTER + 24
     ret
-.balign 8
+.balign 4
 .macro op code yes no k
     .word \code
     .byte \yes, \no
     .long \k
 .endm
 FILTER:
-    op 0x20 0 0 0                       # the number of the call
-    op 0x15 13 0 257                    # openat. Without files by name the filter starts behind this
     op 0x20 0 0 4                       # the kind of processor
-    op 0x15 0 12 0xc000003e
-    op 0x20 0 0 0
-    op 0x15 9 0 0                       # read
-    op 0x15 8 0 1                       # write
-    op 0x15 7 0 3                       # close
-    op 0x15 6 0 9                       # mmap
-    op 0x15 5 0 10                      # mprotect
-    op 0x15 4 0 228                     # clock_gettime
-    op 0x15 3 0 231                     # exit_group
-    op 0x15 2 0 318                     # getrandom
+    op 0x15 0 13 0xc000003e
+    op 0x20 0 0 0                       # the number of the call
+    op 0x15 10 0 0                      # read
+    op 0x15 9 0 1                       # write
+    op 0x15 8 0 3                       # close
+    op 0x15 7 0 9                       # mmap
+    op 0x15 6 0 10                      # mprotect
+    op 0x15 5 0 228                     # clock_gettime
+    op 0x15 4 0 231                     # exit_group
+    op 0x15 3 0 318                     # getrandom
+BYNAME:
+    op 0x15 2 0 257                     # openat
     op 0x15 1 0 437                     # openat2
     op 0x15 0 1 15                      # rt_sigreturn
     op 0x06 0 0 0x7fff0000              # allowed

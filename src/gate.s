@@ -778,7 +778,8 @@ childpart:
     ja    refuse
     call  part
     jmp   give
-# 14: from now on this process opens no more files by name, except with 1, and starts no other. Only for the command.
+# 14: a second wall. From now on this process starts no other and opens no files, or with 1 only those in the folders of
+# the next cell, or with 2 any. Only for the command.
 childlock:
     call  own
     mov   edi, [rbp + 8]

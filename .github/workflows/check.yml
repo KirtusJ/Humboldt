@@ -16,6 +16,7 @@ jobs:
       - run: cargo build --release
       - run: python3 tests/bootstrap.py "target/release/hh run"
       - run: python3 tests/gate.py ./humboldt
+      - run: python3 tests/wall.py ./humboldt
       - run: python3 tests/command.py ./humboldt
       - run: python3 tests/messages.py ./humboldt 20000
       - run: python3 tests/text.py ./humboldt 600 1
