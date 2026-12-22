@@ -16,7 +16,7 @@ echo 'fn main(text) { put(decimal(count(text, 10)), " lines\n") }' > lines.txt
 
 The command is one file: [`humboldt`](humboldt) for Linux and [`humboldt.exe`](humboldt.exe) for Windows, both for x86-64 and below 400 KB. It needs nothing else: no Rust, C, Python or C library. It is itself written in Humboldt, apart from a gate of 4.2 KB, or 5.4 KB on Windows, and it builds itself.
 
-This is an alpha, version 0.3. Two reviews found serious mistakes in version 0.2. They are repaired, and [written down](acr/04_Reviews.md). Do not rely on it where a mistake would hurt.
+This is an alpha, version 0.3. It is tested on Linux and Windows after every change. Two reviews found serious mistakes in version 0.2. They are repaired, and [written down](acr/04_Reviews.md). Do not rely on it where a mistake would hurt.
 
 [One page](src/page.txt) · [Evidence](acr/03_Steelman.md) · [Reviews](acr/04_Reviews.md) · [Format](docs/HB03.md) · [Machine code](docs/EH02.md) · [Tests](tests/README.md) · [Artwork](design/README.md) · [License](LICENSE)
 
@@ -99,7 +99,7 @@ To change a part, edit its `.hn` file, run `humboldt make` on it, and build.
 
 ## Limits
 
-- Machine code exists for Linux and Windows on x86-64 only. Elsewhere the portable machine runs programs 10 to 40 times slower.
+- Machine code exists for Linux and Windows on x86-64 only. Elsewhere the portable machine runs programs, which took 11 to 23 times as long here.
 - A check says that a program is safe to run, not that it is right.
 - `--allow commands` gives a program everything you can do.
 - Folders for `--read` and `--write` need Linux 5.6 or later, or Windows 10 or later.

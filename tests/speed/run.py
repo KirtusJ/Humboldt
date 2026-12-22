@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as d:
     if shutil.which('luajit'): langs['LuaJIT'] = lambda t: ['luajit', D + 'all.lua', t]
     if shutil.which('lua5.4'): langs['Lua'] = lambda t: ['lua5.4', D + 'all.lua', t]
     langs['Python, loops'] = lambda t: ['python3', D + 'all.py', t]; langs['Python, library'] = lambda t: ['python3', D + 'all.py', t]
-    print(version('gcc', '--version'), '|', version(*H, 'version') and 'Humboldt ' + version(*H, 'version'), *[version(l, '-v') for l in ('luajit', 'lua5.4') if shutil.which(l)], version('python3', '--version'), sep=' | ')
+    print(version('gcc', '--version'), 'Humboldt ' + version(*H, 'version'), *[version(l, '-v') for l in ('luajit', 'lua5.4') if shutil.which(l)], version('python3', '--version'), sep=' | ')
     print(next((l.split(': ')[1].strip() for l in open('/proc/cpuinfo') if l.startswith('model name')), '?'), '|', os.cpu_count(), 'processors |', platform.release(), '|', N, 'rounds')
     want, took = {}, {(l, t): [] for l in langs for t in tasks}
     for t in tasks: p = subprocess.run([d + '/c', t, d + '/' + tasks[t]], capture_output=True, text=True, check=True); want[t] = p.stdout; assert int(want[t]) >= 0
