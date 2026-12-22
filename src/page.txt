@@ -3,7 +3,7 @@
 A program is text that `humboldt make` turns into checked bytes. It starts at `fn main`. It can
 only use its inputs and its own memory, unless whoever runs it allows more.
 
-    # Counts how often each byte occurs and writes the three most frequent.
+    # Writes the three most frequent bytes, or fewer if there are fewer. Of equal ones the smaller comes first.
     const TOP = 3
     data NAMES = "first" "\0" "second" "\0" "third" "\0"
 
@@ -15,6 +15,7 @@ only use its inputs and its own memory, unless whoever runs it allows more.
         }
         for k in 0 .. TOP {
             best = largest(n)
+            if get8(n, best * 8) < 1 { break }
             put(name(k), ": ", decimal(best), " occurs ", decimal(get8(n, best * 8)), " times\n")
             set8(n, best * 8, -1)
         }
@@ -34,7 +35,7 @@ only use its inputs and its own memory, unless whoever runs it allows more.
 RUN     humboldt run FILE [INPUT...]     an INPUT is a file, - for standard input, or =TEXT
         It may take 1000000000 steps (--steps N) and 268435456 bytes of memory (--memory N).
         humboldt make FILE checks a program and writes it as .hb. The text goes to .hn beside it,
-        with a first line that names the program it belongs to.
+        with a first line that names the program it belongs to. --output FILE writes the output to a file.
 
 VALUES  Integers have 64 bits, signed. Bytes are a sequence of numbers from 0 to 255; text is bytes.
         Lists hold any values. nil is no value. There are no fractions and no other types.
@@ -42,8 +43,9 @@ VALUES  Integers have 64 bits, signed. Bytes are a sequence of numbers from 0 to
 
 INPUT   The parameters of main are the inputs, as bytes. A missing input is nil.
 OUTPUT  put(x, y, ...) writes bytes as they are, and an integer as ONE byte. Use decimal(n) for digits.
-        Output appears only if the program finishes. If nothing was written and main returns an
-        integer, that is shown. Bytes returned from main are written.
+        Output appears only if the program finishes. A program without put shows the integer that main
+        returns. With put that integer is not shown: it is the exit status, so return 0 is fine.
+        Bytes returned from main are written.
 
 NAMES   A variable begins with its first assignment and belongs to its function. There are no globals:
         pass a list. const N = 10 and data D = "text" or data D = 00 ff 1a stand outside functions.
@@ -96,6 +98,6 @@ POWERS  Each needs its option, or the program is refused before it starts.
 STOPS   A program stops with a reason and its line if it reads outside an object, gets the wrong kind,
         divides by zero, exceeds 64 bits, or uses up its steps or memory. Nothing is written then.
         A step is one pass through a loop or branch, a call, or 16 bytes of find, count, ==, paste,
-        put, bytes and list. Comparing with == or find is much cheaper than a loop over bytes.
+        put, bytes, list and what a power gets or gives. Comparing with == or find is much cheaper than a loop over bytes.
         At most 16 variables and results on the way can be in use at once in one function. If the
         compiler says so, split it.

@@ -6,7 +6,8 @@ usage: tests/text.py HUMBOLDT [COUNT] [SEED]
 This checks what the compiler means by operators, conditions, loops, calls and the lifetime of variables,
 against Python, which knows nothing of Humboldt. Many small programs go into one text to keep it fast."""
 import os, random, subprocess, sys, tempfile
-H, N, SEED = os.path.abspath(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 200, sys.argv[3] if len(sys.argv) > 3 else '1'
+from common import *
+N, SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 200, sys.argv[3] if len(sys.argv) > 3 else '1'
 R = random.Random('text' + SEED)
 M = 2**63
 class Stop(Exception): pass
@@ -51,7 +52,9 @@ class Function:
             wrap = lambda t: f'({t})' if (o == 'and' and ' or ' in t) or R.random() < .2 else t
             return f'{wrap(a)} {o} {wrap(b)}', f'(({p}) {o} ({q}))'
         if d > 0 and k < .5: a, p = s.condition(d - 1); return f'not ({a})', f'(not ({p}))'
-        if k < .6: a = s.value(1); return (a[0] if a[1] == 9 else f'{a[0]}') + ' != 0', f'({a[2]} != 0)'
+        # Two constants, which the compiler compares itself.
+        if k < .55: a = s.number(); b = R.choice([a, a + 1, s.number()]); o = R.choice(['==', '!=', '<', '<=', '>', '>=']); return f'{a} {o} {b}', f'({a} {o} {b})'
+        if k < .63: a = s.value(1); return (a[0] if a[1] == 9 else f'{a[0]}') + ' != 0', f'({a[2]} != 0)'
         o = R.choice(['==', '!=', '<', '<=', '>', '>=']); a, b = s.value(min(d, 1)), s.value(min(d, 1)); return f'{a[0]} {o} {b[0]}', f'({a[2]} {o} {b[2]})'
     def line(s, h, p, i): s.h.append('    ' * i + h); s.p.append('    ' * i + p)
     def new(s): s.n += 1; return f'v{s.n}'
@@ -89,9 +92,11 @@ with tempfile.TemporaryDirectory() as d:
         h, p = program(k); out = []; e = dict(ENV, out=out); exec(p, e)
         try: e['main'](); want = ''.join(f'{v} ' for v in out) + 'end\n'
         except Stop: want = None
-        open(d + '/p.txt', 'w').write(h); r = subprocess.run([H, 'run', d + '/p.txt', '--steps', '20000000'], capture_output=True, text=True)
+        open(d + '/p.txt', 'w', newline='', encoding='utf-8').write(h); r = subprocess.run([*H, 'run', d + '/p.txt', '--steps', '20000000'], capture_output=True, text=True)
         if r.returncode == 2 and any(w in r.stderr for w in ('too many values', 'constant is too large', 'division by zero')): wide += 1; continue
         ok = r.stdout == want if want is not None else r.returncode == 1 and 'stopped' in r.stderr
-        if not ok: open('/tmp/different.txt', 'w').write(h); sys.exit(f'program {k} differs, see /tmp/different.txt\nPython   {want}\nHumboldt {r.stdout}{r.stderr}')
+        if not ok: open('different.txt', 'w').write(h); sys.exit(f'program {k} differs, see different.txt\nPython   {want}\nHumboldt {r.stdout}{r.stderr}')
         ran += 1; stopped += want is None
-print(f'{ran} random texts give what Python gives. {stopped} of them stop, because a number does not fit or is divided by zero. {wide} more were refused, because they need too many registers or a constant part fails')
+assert stopped < ran * 2 // 3
+print(f'{stopped} of them stop, because a number does not fit or is divided by zero. {wide} more were refused, because they need too many registers or a constant part fails')
+done(ran, N * 2 // 5, 'random texts give what Python gives')

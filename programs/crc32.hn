@@ -1,14 +1,13 @@
-# 85e7ac534ed8a75adaa878eab6d3933451bb253b78a098caeb1628b342b6acd5
-# CRC-32 of the input, as in zip and PNG files.
+# a00edb0822b6aeb80491ef0d92c4cbf03fd9513a1eb3b7697e2b93b9d5e4d133
+# CRC-32 of the input, as in zip and PNG files. The table is made on each run.
 fn main(d) {
-    c = 0xffffffff
-    for i in 0 .. len(d) {
-        c = c ^ d[i]
-        for k in 0 .. 8 {
-            low = c & 1
-            c = c >> 1
-            if low { c = c ^ 0xedb88320 }
-        }
+    t = bytes(1024)
+    for v in 0 .. 256 {
+        c = v
+        for k in 0 .. 8 { if c & 1 { c = c >> 1 ^ 0xedb88320 } else { c = c >> 1 } }
+        set4(t, v * 4, c)
     }
+    c = 0xffffffff
+    for i in 0 .. len(d) { c = c >> 8 ^ get4(t, ((c ^ d[i]) & 255) * 4) }
     return c ^ 0xffffffff
 }

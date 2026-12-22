@@ -1,4 +1,4 @@
-//! EH01, an Emperor profile for x86-64. The rules are in `docs/EH01.md`.
+//! EH02, an Emperor profile for x86-64. The rules are in `docs/EH02.md`.
 //!
 //! Every instruction is judged alone. Then every jump is judged by where it
 //! lands. There is no analysis of values and no policy.
@@ -17,6 +17,9 @@ const RBX: u8 = 3;
 const RSP: u8 = 4;
 const R14: u8 = 14;
 const R15: u8 = 15;
+
+/// The most bytes of code that can run without counting a step.
+pub const LONGEST: u16 = 32_000;
 
 /// Registers a program may read. RSP and R15 are addresses, and R14 counts the steps left.
 fn free(r: u8) -> bool {
@@ -127,36 +130,54 @@ pub fn length(c: &[u8]) -> Option<usize> {
 }
 
 /// Accept the code, or name the offset of the first thing that is not allowed.
-/// `marks` needs one byte for each byte of code.
-pub fn receive(code: &[u8], marks: &mut [u8]) -> Result<(), usize> {
+/// `marks` needs one element for each byte of code.
+pub fn receive(code: &[u8], marks: &mut [u16]) -> Result<(), usize> {
+    // For the start of an instruction START and, for the target of a jump forward, the longest way to it in bytes
+    // since steps were counted. COUNT where they are counted.
+    const START: u16 = 0x8000;
+    const COUNT: u16 = 0xffff;
     let marks = marks.get_mut(..code.len()).ok_or(0usize)?;
     marks.fill(0);
     let (mut at, mut last) = (0, Kind::Plain);
     while at < code.len() {
         let (n, kind, _) = decode(&code[at..]).ok_or(at)?;
-        marks[at] = if kind == Kind::Charge { 2 } else { 1 };
+        marks[at] = if kind == Kind::Charge { COUNT } else { START };
         last = kind;
         at += n;
     }
     if last != Kind::End {
         return Err(code.len());
     }
-    let mut at = 0;
+    let (mut at, mut way) = (0, 0u16);
     while at < code.len() {
         let (n, kind, target) = decode(&code[at..]).ok_or(at)?;
+        if marks[at] != COUNT {
+            way = way.max(marks[at] & !START);
+        }
+        way += n as u16;
+        if way > LONGEST {
+            return Err(at);
+        }
         if let Some((d, call)) = target {
             let to = (at + n) as i64 + d;
-            let mark = usize::try_from(to).ok().and_then(|t| marks.get(t)).copied().unwrap_or(0);
-            let ok = if kind == Kind::Charge {
-                to == STOP
-            } else if call {
-                to == POWER || mark == 2
-            } else {
-                to == STOP || mark == 2 || (mark == 1 && to > at as i64)
+            let forward = to > at as i64;
+            let mark = usize::try_from(to).ok().and_then(|t| marks.get_mut(t));
+            let ok = match mark {
+                None => to == STOP && !call || to == POWER && call,
+                _ if kind == Kind::Charge => false,
+                Some(&mut COUNT) => true,
+                Some(m) if *m != 0 && forward && !call => {
+                    *m = START | (*m & !START).max(way);
+                    true
+                }
+                _ => false,
             };
             if !ok {
                 return Err(at);
             }
+        }
+        if kind != Kind::Plain {
+            way = 0;
         }
         at += n;
     }

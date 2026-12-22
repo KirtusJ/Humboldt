@@ -1,0 +1,8 @@
+# For hh matrix: writes the kind of a value, and the value.
+fn main(v) {
+    k = kind(v)
+    put(k)
+    if k == 1 { b = bytes(8) set8(b, 0, v) put(b) }
+    if k == 2 { put(len(v), v) }
+    if k == 3 { put(len(v)) }
+}

@@ -3,24 +3,24 @@
 version = 4
 
 [[package]]
-name = "eh01"
-version = "0.2.0"
+name = "eh02"
+version = "0.3.0"
 
 [[package]]
 name = "humboldt-core"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "humboldt-device"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "humboldt-core",
 ]
 
 [[package]]
 name = "humboldt-host"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
- "eh01",
+ "eh02",
  "humboldt-core",
 ]

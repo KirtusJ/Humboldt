@@ -2,6 +2,8 @@
 
 Each program is a text file, for example `W1.hn`. The input is the first parameter of main.
 
+*Note.* The models had [PAGE.txt](PAGE.txt), the page of version 0.2. The hidden inputs in [tasks.py](tasks.py) are a second edition. Those of W2 and D2 no longer depend on Python's hash seed, and W3 has an empty input. [INPUTS.txt](INPUTS.txt) holds the SHA-256 of each task's inputs.
+
 ## W1
 
 Write a program that works out a sum. The input has whole numbers from 0 to 9999, the signs + - *, parentheses and spaces. * comes before + and -, and signs of equal rank go from left to right. A sign always stands between two values. The input is always valid and nests at most 10 deep. No value on the way needs more than 32 bits. Answer with the result as an integer.

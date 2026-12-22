@@ -11,10 +11,11 @@ use crate::{Fault, Stop, HEADER};
 /// Length of an instruction from its first byte. 0 means there is no such instruction.
 pub fn width(op: u8) -> usize {
     match op {
-        0x01 | 0xff | 0x10..=0x1f | 0x60..=0x6f => 1,
-        0x02 | 0x03 | 0x20..=0x5f | 0x80..=0x84 | 0xb0..=0xbf => 2,
-        0x90..=0xa7 | 0xc0..=0xc3 | 0xd0..=0xd4 | 0xe0..=0xf0 => 3,
-        0x70..=0x7f => 5,
+        0x01 | 0x02 | 0xff | 0x10..=0x1f => 1,
+        0x03 | 0x20..=0x2f | 0x50..=0x5f | 0x80..=0x86 => 2,
+        0x30..=0x4f | 0x90..=0xa8 | 0xb0..=0xc7 | 0xd0..=0xd4 | 0xe0..=0xef => 3,
+        0x60..=0x6f => 4,
+        0x70..=0x7f | 0xf0 => 5,
         _ => 0,
     }
 }
@@ -39,17 +40,19 @@ pub(crate) fn get16(m: &[u8], i: usize) -> u16 {
         _ => 0,
     }
 }
-const NONE: u16 = 0xffff;
+/// The longest program, and the most bytes from one function or block to the next.
+const LONGEST: usize = 0xfffe;
+const BLOCK: usize = 256;
 
 impl<'a> Program<'a> {
     /// Check `file`. `granted` has a bit for each power the host allows.
     /// The map is written to the start of `room`. The rest of it comes back.
     pub fn check(file: &'a [u8], granted: u8, room: &'a mut [u8]) -> Result<(Self, &'a mut [u8]), Fault> {
         let no = |why, at: usize| Err(Fault { why, at: at as u16 });
-        if file.len() >= NONE as usize {
+        if file.len() > LONGEST {
             return no(Stop::Length, 0);
         }
-        let [b'H', b'B', b'0', b'2', powers, _keep, items, ..] = *file else {
+        let [b'H', b'B', b'0', b'3', powers, _keep, items, ..] = *file else {
             return no(Stop::Header, 0);
         };
         if powers & !granted != 0 {
@@ -68,7 +71,7 @@ impl<'a> Program<'a> {
         }
 
         // Measure. Every byte after this loop is known to belong to a whole instruction.
-        let (mut functions, mut slots, mut most, mut at) = (0usize, 0usize, 0usize, code);
+        let (mut functions, mut blocks, mut since, mut at) = (0usize, 0usize, code, code);
         let mut closed = true; // the last instruction was ret or jmp
         loop {
             let Some(&op) = file.get(at) else { return no(Stop::End, at) };
@@ -81,18 +84,19 @@ impl<'a> Program<'a> {
                 0x01 | 0xff if !closed || (op == 0xff && functions == 0) => return no(Stop::End, at),
                 0x01 => {
                     functions += 1;
-                    slots += most;
-                    most = 0;
+                    since = at;
                 }
                 0xff => {
                     if at + 1 != file.len() {
                         return no(Stop::End, at);
                     }
-                    slots += most;
                     break;
                 }
                 _ if functions == 0 => return no(Stop::End, at),
-                0x02 => most = most.max(bytes.last().map_or(0, |n| *n as usize) + 1),
+                0x02 => {
+                    blocks += 1;
+                    since = at;
+                }
                 _ if closed && at != code => {
                     // The first instruction of a function follows `fn`, which leaves `closed` false.
                     return no(Stop::Unreachable, at);
@@ -100,16 +104,15 @@ impl<'a> Program<'a> {
                 _ => {}
             }
             let bad = match *bytes {
-                [0x90..=0xa3 | 0xa5, _, z] => z > 15,
-                [0xb0..=0xbf, _] => op & 15 > 12,
+                [0x90..=0xa3 | 0xa5, _, z] | [0x85, z] => z > 15,
+                [0xc4 | 0xc5, x, _] => x & 15 != 0,
                 // The number of bytes to read or write.
                 [0xa6 | 0xa7, _, w] => !matches!(w & 15, 2 | 4 | 8 | 10 | 12),
-                [0xf0, y, h] => {
+                [0xf0, x, h, ..] => {
                     // How many values it hands over, and the power.
-                    if h >> 4 > 4 || (y & 15) + (h >> 4) > 16 {
+                    if x & 15 > 4 {
                         return no(Stop::Operand, at);
                     }
-                    let h = h & 15;
                     if h > 7 || powers >> h & 1 == 0 {
                         return no(Stop::Power, at);
                     }
@@ -126,35 +129,31 @@ impl<'a> Program<'a> {
             if bad {
                 return no(Stop::Operand, at);
             }
-            closed = matches!(op, 0x03 | 0x10..=0x1f);
+            closed = matches!(op, 0x03 | 0x10..=0x1f | 0x86);
             at += n;
+            if at - since > BLOCK {
+                return no(Stop::Long, at - n);
+            }
         }
 
-        // Four bytes for each function: its code, and one more than its highest block. Then two for each block number.
+        // Four bytes for each function: where it starts, and the number of blocks before it. Then two for each block:
+        // where it starts. Both numbers fit, because every function and block takes a byte of the file.
         let base = functions * 4;
-        let size = base + slots * 2;
+        let size = base + blocks * 2;
         if size > room.len() {
             return no(Stop::Room, 0);
         }
         let (map, rest) = room.split_at_mut(size);
-        map.fill(0xff);
         // Place the functions and blocks.
-        let (mut f, mut first, mut most, mut at) = (0usize, 0usize, 0usize, code);
+        let (mut f, mut b, mut at) = (0usize, 0usize, code);
         while let Some(&op) = file.get(at) {
             if op == 0x01 {
                 put16(map, f * 4, at as u16 + 1);
-                first += most;
-                put16(map, f * 4 + 2, first as u16);
-                most = 0;
+                put16(map, f * 4 + 2, b as u16);
                 f += 1;
             } else if op == 0x02 {
-                let n = file.get(at + 1).copied().unwrap_or(0) as usize;
-                let i = base + (first + n) * 2;
-                if get16(map, i) != NONE {
-                    return no(Stop::Block, at);
-                }
-                put16(map, i, at as u16);
-                most = most.max(n + 1);
+                put16(map, base + b * 2, at as u16);
+                b += 1;
             }
             at += width(op).max(1);
         }
@@ -169,13 +168,8 @@ impl<'a> Program<'a> {
                     f += 1;
                     next = if f < functions { base + get16(map, f * 4 + 2) as usize * 2 } else { size };
                 }
-                0x03 | 0x30..=0x4f | 0xc0..=0xc3 | 0xe0..=0xef => {
-                    let i = here + last * 2;
-                    if i >= next || get16(map, i) == NONE {
-                        return no(Stop::Block, at);
-                    }
-                }
-                0xb0..=0xbf if last >= functions => return no(Stop::Function, at),
+                0x03 | 0x40..=0x4f | 0xc0..=0xc7 | 0xe0..=0xef if here + last * 2 >= next => return no(Stop::Block, at),
+                0x60..=0x6f | 0xb0..=0xbf if file.get(at + 1).copied().unwrap_or(0) as usize >= functions => return no(Stop::Function, at),
                 _ => {}
             }
             at += n;

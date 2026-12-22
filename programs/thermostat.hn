@@ -1,4 +1,4 @@
-# d06042a74d93a5afda22a29d04019607194054fc18f56de4f2523d42444afb4e
+# 065be32dd32d7c9f9ebcebcc81ef59453f7b9363fad5be22676835c5abbcad30
 # Decides whether a heater should be on. Answers 1 or 0.
 # Input: a temperature in tenths of a degree Celsius, two bytes, signed, low byte first.
 # Below 19.0 it switches on and above 21.0 off. It waits 5 runs between switches.

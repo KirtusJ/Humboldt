@@ -5,10 +5,12 @@
 | Stage | Document | State |
 |---|---|---|
 | Initial external grounding | [01_Grounding.md](01_Grounding.md), [02_Grounding_on_Emperor.md](02_Grounding_on_Emperor.md) | done |
-| Steelman | [03_Steelman.md](03_Steelman.md) | done |
+| Steelman | [03_Steelman.md](03_Steelman.md), [04_Reviews.md](04_Reviews.md) | under construction, second edition |
 | Strawman | | open |
 | Proposed demolition | | open |
 | Findings and limitations | | open |
 | Final checks and certification | | open |
 
-[trial](trial) holds the tasks two AI models were given, everything they wrote, and the scoring.
+[04_Reviews.md](04_Reviews.md) records what two reviews of version 0.2 found and what became of it. They fed into the Steelman and do not replace the adversarial stages.
+
+[trial](trial) holds the tasks two AI models were given, everything they wrote, and the scoring. The hidden inputs are a second edition, because those of the first depended on the process that made them.

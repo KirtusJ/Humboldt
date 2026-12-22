@@ -22,7 +22,7 @@ impl Guess {
 }
 pub fn program(r: &mut Random) -> Vec<u8> {
     let keep = r.pick(&[0, 0, 3, 200]);
-    let mut f = vec![b'H', b'B', b'0', b'2', 0b101, keep, 2, 4, 0, 9, 8, 7, 6, 17, 0];
+    let mut f = vec![b'H', b'B', b'0', b'3', 0b101, keep, 2, 4, 0, 9, 8, 7, 6, 17, 0];
     f.extend(b"seventeen 'bytes'");
     let functions = 1 + r.of(4);
     for g in 0..functions {
@@ -41,8 +41,6 @@ pub fn program(r: &mut Random) -> Vec<u8> {
         f.extend([0x5a, r.of(2) as u8]);
         k.0[10] = 5;
         let blocks = r.of(7);
-        let mut names: Vec<u8> = (0..blocks as u8).map(|b| if r.of(9) == 0 { b + 100 } else { b }).collect();
-        for i in 0..names.len() { let j = r.of(blocks) as usize; names.swap(i, j) }
         for b in 0..=blocks as usize {
             if r.of(3) > 0 {
                 // Back to known values, because a jump may have come from anywhere.
@@ -55,8 +53,8 @@ pub fn program(r: &mut Random) -> Vec<u8> {
                 let to = |r: &mut Random, k: &mut Guess, kind: u8| { let x = r.of(16) as u8; k.0[x as usize] = kind; x };
                 let (i, j, m) = (k.like(r, 1), k.like(r, 1), k.like(r, 4));
                 let (s, t, l, o) = (k.like(r, 2), k.like(r, 2), k.like(r, 3), k.like(r, 6));
-                let jump = |r: &mut Random| if blocks > 0 { r.pick(&names) } else { 0 };
-                match r.of(if blocks > 0 { 34 } else { 27 }) {
+                let jump = |r: &mut Random| r.of(blocks) as u8;
+                match r.of(if blocks > 0 { 37 } else { 29 }) {
                     0 | 1 => { let v = if r.of(5) == 0 { r.of(256) } else { r.of(9) } as u8; f.extend([0x20 | to(r, &mut k, 4), v]) }
                     2 => { let v = r.of(256) as u8; f.extend([0x70 | to(r, &mut k, 1), v, 0, v / 3, (r.of(2) * 128) as u8]) }
                     3 => { let y = any(r); let kind = k.0[y as usize]; f.extend([0x80, to(r, &mut k, kind) << 4 | y]) }
@@ -75,22 +73,37 @@ pub fn program(r: &mut Random) -> Vec<u8> {
                     21 => { let q = k.like(r, 4); let kind = k.0[s as usize]; f.extend([0xa4, to(r, &mut k, kind) << 4 | s, m << 4 | q]) }
                     22 => f.extend([0xa5, o << 4 | m, t]),
                     23 => { let w = r.pick(&[2, 4, 8, 10, 12]); if r.of(2) == 0 { f.extend([0xa6, to(r, &mut k, 1) << 4 | s, m << 4 | w]) } else { f.extend([0xa7, o << 4 | m, j << 4 | w]) } }
-                    24 => { let x = r.of(13) as u8; let g = r.of(functions) as u8; f.extend([0xb0 | x, g]); k.0[x as usize] = r.of(4) as u8 }
+                    24 => {
+                        // A call with two values or with four.
+                        let (x, g, few) = (any(r), r.of(functions) as u8, r.of(2) == 0);
+                        let mut v = [0; 4].map(|_| if r.of(3) == 0 { k.like(r, 4) } else { any(r) });
+                        if r.of(4) == 0 { v[1] = v[0] }
+                        f.extend([if few { 0xb0 } else { 0x60 } | x, g, v[0] << 4 | v[1]]);
+                        if !few { f.push(v[2] << 4 | v[3]) }
+                        k.0[x as usize] = r.of(4) as u8;
+                    }
                     25 => { let o = 0xd0 | r.of(5) as u8; let v = r.of(9) as u8; f.extend([o, to(r, &mut k, 1) << 4 | i, v]) }
-                    26 => if r.of(3) == 0 { f.push(0x60 | if r.of(2) == 0 { m } else { s }) } else { let y = r.of(13) as u8; let h = r.of(2) as u8 * 2 | (r.of(60) as u8 % 5) << 4; f.extend([0xf0, to(r, &mut k, 1) << 4 | y, h]) },
-                    27 | 28 => { let n = jump(r); f.extend([r.pick(&[0x30, 0x40]) | i, n]) }
-                    29..=31 => { let n = jump(r); f.extend([0xc0 | r.of(2) as u8, i << 4 | j, n]) }
+                    26 => if r.of(3) == 0 { f.extend([0x85, if r.of(2) == 0 { m } else { s }]) } else {
+                        let y = if r.of(2) == 0 { s } else { any(r) };
+                        let v = any(r) << 4 | any(r);
+                        let kind = if y == s { 2 } else { 1 };
+                        f.extend([0xf0, to(r, &mut k, kind) << 4 | r.of(60) as u8 % 5, r.of(2) as u8 * 2, y << 4 | any(r), v])
+                    },
+                    27 => { let v = r.of(1 << 16) as u16; f.push(0x30 | to(r, &mut k, 1)); f.extend(if r.of(2) == 0 { v } else { v & 0x801f }.to_le_bytes()) }
+                    28 => { let o = if r.of(3) == 0 { l } else { s }; let v = r.of(9) as u8; f.extend([0xa8, to(r, &mut k, 4) << 4 | o, v]) }
+                    29 => { let n = jump(r); f.extend(if r.of(2) == 0 { [0xc4 | r.of(2) as u8, i << 4, n] } else { [0xc6 | r.of(2) as u8, i << 4 | r.of(16) as u8, n] }) }
+                    30 | 31 => { let n = jump(r); f.extend([0xc0 | r.of(2) as u8, i << 4 | j, n]) }
                     32 => { let n = jump(r); let (x, y) = if r.of(3) == 0 { (s, t) } else { (i, any(r)) }; f.extend([0xc2 | r.of(2) as u8, x << 4 | y, n]) }
-                    _ => { let n = jump(r); let x = any(r); f.extend([0xe0 | x, r.of(9) as u8, n]) }
+                    _ => { let n = jump(r); let x = if r.of(2) == 0 { m } else { any(r) }; f.extend([r.pick(&[0x40, 0xe0]) | x, r.of(9) as u8, n]) }
                 }
             }
             if b < blocks as usize {
-                if r.of(4) == 0 { f.extend([3, r.pick(&names)]) }
-                f.extend([2, names[b]]);
+                if r.of(4) == 0 { f.extend([3, r.of(blocks) as u8]) }
+                f.push(2);
             }
         }
         let y = r.of(4) as u8;
-        f.push(0x10 | k.like(r, y));
+        if r.of(5) == 0 { f.extend([0x86, r.of(256) as u8]) } else { f.push(0x10 | k.like(r, y)) }
     }
     f.push(0xff);
     if r.of(12) == 0 {
@@ -103,7 +116,7 @@ pub fn program(r: &mut Random) -> Vec<u8> {
 }
 /// Programs with few instructions and longer objects, for the instructions that work on many bytes at once.
 pub fn bulk(r: &mut Random) -> Vec<u8> {
-    let mut f = vec![b'H', b'B', b'0', b'2', 0, 0, 1, 90, 0];
+    let mut f = vec![b'H', b'B', b'0', b'3', 0b100, 0, 1, 90, 0];
     let (few, same) = (r.of(2), r.of(256) as u8);
     f.extend((0..90).map(|_| if few == 0 { same } else { r.of(3) as u8 }));
     for g in 0..2 {
@@ -121,18 +134,19 @@ pub fn bulk(r: &mut Random) -> Vec<u8> {
         for _ in 0..1 + r.of(6) {
             let any = |r: &mut Random| 1 + r.of(4) as u8;
             let (x, mut y) = (any(r), any(r));
-            let act = r.of(9);
+            let act = r.of(10);
             let (sx, sy) = (size[x as usize], size[y as usize]);
             if act == 3 && sy > sx { y = x }
             let most = match act { 3 | 4 => (sx + 1).saturating_sub(size[y as usize]).max(1), 0..=2 => sx + 1, _ => sx.max(1) } + (r.of(30) == 0) as u64;
             f.extend([0x7c, r.of(most) as u8, 0, 0, 0, 0x7d, if few == 0 { same } else { r.of(3) as u8 }, 0, 0, 0]);
             match act {
-                0 => f.extend([0x9f, 0xb0 | x, y, 0x6b]),
-                1 => f.extend([0xa2, 0xb0 | x, 13, 0x6b]),
-                2 => f.extend([0xa3, 0xc0 | x, 13, 0x6c]),
+                0 => f.extend([0x9f, 0xb0 | x, y, 0x85, 11]),
+                1 => f.extend([0xa2, 0xb0 | x, 13, 0x85, 11]),
+                2 => f.extend([0xa3, 0xc0 | x, 13, 0x85, 12]),
                 3 | 4 => f.extend([0xa5, x << 4 | 12, y]),
-                5 | 6 => f.push(0x60 | x),
-                7 if g == 0 => { f.extend([0x80, 0x60 | y, 0xb6, 1, 0x80, x << 4 | 6]); size[x as usize] = 0 }
+                5 | 6 => f.extend([0x85, x]),
+                7 if g == 0 => { f.extend([0xb0 | x, 1, y << 4 | y]); size[x as usize] = 0 }
+                8 => f.extend([0xf0, 0x61 + r.of(3) as u8, 2, x << 4 | y, y << 4, 0x85, 6]),
                 _ if sx > 0 && x < 4 => f.extend([0xa1, x << 4 | 12, 13]),
                 _ => {}
             }

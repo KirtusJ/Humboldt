@@ -1,573 +1,234 @@
-# 818f411f1b3dcbd7d3369ebf7c1f6f7d7cf984fd4b257121222bd9d160440a69
+# 31384fa50053bebce674b1bbbfb02a8ac4bbc295cf50380354372003c88d7874
 # Emperor's ER01 receiver. Checks that a piece of x86-64 machine code does exactly what a policy says.
 # Inputs: the machine code, its FT01 policy and its SF01 state map. Nothing is ever executed.
 # The answer is 1 for System V code that agrees, 2 for Windows code that agrees, and 0 for a refusal.
-data d0 = 49 89 f9 44 0f b6 d2 89 f2 31 c0 85 d2 0f 84
-data d1 = 49 89 c9 45 0f b6 d0 31 c0 85 d2 0f 84
-data d2 = 00 00 00 45 0f b6 01
-data d3 = 49 ff c1 ff ca 0f 85
-data d4 = ff ff ff 49 c1 e2 20 4c 09 d0 c3
-data d5 = "FT01"
-data d6 = "SF01"
-data d7 = 41 bb 00 00 00 00
-data d8 = 41 80 f8
-data d9 = 48 b9
-data d10 = 4c 0f 43 d9
-data d11 = 44 89 c1 c1 e1 02 49 d3 eb 41 83 e3 0f
-data d12 = 44 89 c1 81 e9
-data d13 = 00 00 00 81 f9
-data d14 = 00 00 45 19 c0 41 81 e0
-data d15 = c1 e9
-data d16 = c1 e1 03 41 d3 e8 44 89 d1 83 e1 07 41 0f a3 c8 41 0f
-data d17 = c0 45 0f b6 c0
-data d18 = 44 89 d1 c1 e1 02 41 ba
-data d19 = 41 d3 ea 41 83 e2 0f
-code f0 {  # main: r0 code, r1 policy, r2 map
-    mov r8 r0
-    call r8 1
-    mov r3 r8    # the loop body
-    kind r9 r3
-    jz r9 4
-    ldi r4 2
-    get r4 r0 r4    # the calling convention, from the entry
-    shri r4 r4 4
-    addi r4 r4 -11
-    jeqi r4 4 0
-    ldi r4 2
-    jmp 1
-  bl 0
-    ldi r4 1
-  bl 1
-    mov r8 r1
-    ldi r9 0
-    dat r10 5
-    call r8 4
-    jz r8 4
-    mov r8 r2
-    ldi r9 0
-    dat r10 6
-    call r8 4
-    jz r8 4
-    ldi r9 4
-    len r8 r1
-    jle r8 r9 4
-    get r5 r1 r9    # the largest state
-    len r8 r2
-    addi r9 r5 7
-    jne r8 r9 4
-    ldi r9 4
-    get r8 r2 r9
-    jne r8 r4 4
-    ldi r9 5
-    get r8 r2 r9
-    jne r8 r5 4
-    ldi r9 6
-    get r8 r2 r9
-    jnz r8 4
-    ldi r6 7    # every state has a byte of its own
-  bl 2
-    len r8 r2
-    jle r8 r6 3
-    get r8 r2 r6
-    ldi r9 6
-    cut r9 r2 r9 r6
-    count r8 r9 r8
-    jnz r8 4
-    addi r6 r6 1
-    jmp 2
-  bl 3
-    ldi r6 5    # place in the policy
-    ldi r7 0    # state
-  bl 5
-    mov r8 r3
-    mov r9 r1
-    mov r10 r2
-    shli r11 r7 16
-    or r11 r11 r6
-    call r8 2
-    jz r8 4
-    mov r6 r8
-    addi r7 r7 1
-    jle r7 r5 5
-    len r8 r1
-    jne r8 r6 4
-    ret r4
-  bl 4
-    ldi r4 0
-    ret r4
+
+# The fixed bytes before, around and after the loop.
+data SYSTEMV = 49 89 f9 44 0f b6 d2 89 f2 31 c0 85 d2 0f 84
+data WINDOWS = 49 89 c9 45 0f b6 d0 31 c0 85 d2 0f 84
+data LOAD = 00 00 00 45 0f b6 01
+data STEP = 49 ff c1 ff ca 0f 85
+data LEAVE = ff ff ff 49 c1 e2 20 4c 09 d0 c3
+
+fn main(code, policy, map) {
+    body = loopbody(code)
+    if kind(body) == 0 { return 0 }
+    way = 2
+    if code[2] == 0xf9 { way = 1 }
+    if has(policy, 0, "FT01") == 0 or has(map, 0, "SF01") == 0 or len(policy) < 5 { return 0 }
+    # the largest state
+    top = policy[4]
+    if len(map) != top + 7 { return 0 }
+    if map[4] != way or map[5] != top or map[6] != 0 { return 0 }
+    # Every state has a byte of its own.
+    for i in 7 .. len(map) { if count(map[6 : i], map[i]) != 0 { return 0 } }
+    at = 5
+    for state in 0 .. top + 1 {
+        at = agrees(body, policy, map, state << 16 | at)
+        if at == 0 { return 0 }
+    }
+    if at != len(policy) { return 0 }
+    return way
+}
+# 1 if b has exactly these bytes at this place.
+fn has(b, at, these) {
+    if at + len(these) > len(b) { return 0 }
+    return b[at : at + len(these)] == these
+}
+# The part of the code that works on one byte, or nil if the rest is not as it has to be.
+fn loopbody(code) {
+    first = 15
+    if has(code, 0, SYSTEMV) == 0 { first = 13; if has(code, 0, WINDOWS) == 0 { return nil } }
+    size = len(code) - 27 - first
+    if size < 6 or size > 192 { return nil }
+    # The jump out is 15 longer than the body, and the jump back has the same length.
+    if code[first] != size + 15 or has(code, first + 1, LOAD) == 0 { return nil }
+    first += 8
+    end = first + size
+    if has(code, end, STEP) == 0 or has(code, end + 8, LEAVE) == 0 { return nil }
+    if code[end + 7] + size + 15 != 256 { return nil }
+    return code[first : end]
 }
 
-code f1 {  # 1: the loop body inside code r0, or nil
-    len r1 r0
-    ldi r2 15    # bytes before the first displacement
-    mov r4 r0
-    ldi r5 0
-    dat r6 0
-    call r4 4
-    jnz r4 0
-    ldi r2 13
-    mov r4 r0
-    ldi r5 0
-    dat r6 1
-    call r4 4
-    jz r4 1
-  bl 0
-    addi r3 r1 -27
-    sub r3 r3 r2    # length of the body
-    ldi r4 6
-    jlt r3 r4 1
-    ldi r4 24
-    shli r4 r4 3
-    jlt r4 r3 1
-    get r4 r0 r2    # forward: 15 more than the body
-    addi r5 r3 15
-    jne r4 r5 1
-    mov r4 r0
-    addi r5 r2 1
-    dat r6 2
-    call r4 4
-    jz r4 1
-    addi r7 r2 8    # the body starts here
-    add r8 r7 r3
-    mov r4 r0
-    mov r5 r8
-    dat r6 3
-    call r4 4
-    jz r4 1
-    addi r5 r8 7
-    get r4 r0 r5    # backward: the same distance, negative
-    add r4 r4 r3
-    addi r4 r4 15
-    addi r4 r4 -128
-    addi r4 r4 -128
-    jnz r4 1
-    mov r4 r0
-    addi r5 r8 8
-    dat r6 4
-    call r4 4
-    jz r4 1
-    cut r0 r0 r7 r8
-    ret r0
-  bl 1
-    ret r15
+# Compares the body with the policy for one state, on all 256 bytes. w is state << 16 | place in the policy.
+# Returns the next place, or 0 if they differ.
+fn agrees(body, policy, map, w) {
+    state = map[(w >> 16) + 6]
+    at = w & 0xffff
+    x = 0
+    said = -1
+    loop {
+        # A run: up to this byte, the next state, an event or not.
+        if at + 3 > len(policy) { return 0 }
+        to = policy[at]
+        next = policy[at + 1]
+        event = policy[at + 2]
+        if to < x or next > policy[4] or event > 1 { return 0 }
+        want = map[next + 6] | event << 8
+        if want == said { return 0 }
+        said = want
+        while x <= to {
+            if work(body, x, state) != want { return 0 }
+            x += 1
+        }
+        at += 3
+        if x == 256 { return at }
+    }
 }
 
-code f2 {  # 2: one state of the policy. r0 body, r1 policy, r2 map, r3 state and place. Returns the next place, or 0
-    shri r4 r3 16
-    addi r4 r4 6
-    get r4 r2 r4    # the byte that stands for this state
-    shli r5 r3 48
-    shri r5 r5 48    # place in the policy
-    ldi r6 0    # input byte
-    ldi r7 -1    # the last run's result
-  bl 0
-    addi r8 r5 3
-    len r9 r1
-    jlt r9 r8 2
-    get r12 r1 r5    # the run goes up to this byte
-    jlt r12 r6 2
-    addi r8 r5 1
-    get r8 r1 r8    # next state
-    ldi r9 4
-    get r9 r1 r9
-    jlt r9 r8 2
-    addi r8 r8 6
-    get r8 r2 r8
-    addi r9 r5 2
-    get r9 r1 r9    # event
-    shri r10 r9 1
-    jnz r10 2
-    shli r9 r9 8
-    or r8 r8 r9
-    jeq r8 r7 2
-    mov r7 r8
-  bl 1
-    mov r8 r0
-    mov r9 r6
-    mov r10 r4
-    call r8 3
-    jne r8 r7 2
-    addi r6 r6 1
-    jle r6 r12 1
-    addi r5 r5 3
-    shri r8 r6 8
-    jz r8 0
-    ret r5
-  bl 2
-    ldi r5 0
-    ret r5
+# What the body does with byte x in this state: the next state, plus 256 for an event, or -1.
+fn work(b, x, state) {
+    # Values of R8, R10 and R11 at 0, 2 and 3, and their types 4 later: 0 unset, 1 bit, 2 byte.
+    v = bytes(12)
+    v[0] = x
+    v[2] = state
+    v[4] = 2
+    v[6] = 2
+    event = -1
+    at = 0
+    while at < len(b) {
+        if at + 3 > len(b) { return -1 }
+        # value | type << 8 | register << 12 | length << 16
+        r = -1
+        if b[at] == 0x45 { r = registers(b, at, v) }
+        else if b[at] == 0x41 { r = numbers(b, at, v) }
+        else if b[at] == 0x44 { r = others(b, at, v) }
+        if r < 0 { return -1 }
+        k = r >> 12 & 15
+        if k == 15 {
+            # only one event
+            if event >= 0 { return -1 }
+            event = r & 255
+        } else {
+            v[k] = r & 255
+            v[k + 4] = r >> 8 & 15
+        }
+        at += r >> 16
+    }
+    if event < 0 { return -1 }
+    return v[2] | event << 8
+}
+fn made(value, type, k, n) { return value | type << 8 | k << 12 | n << 16 }
+
+# 45: two registers. Copy, or, and, xor, compare.
+fn registers(b, at, v) {
+    op = b[at + 1]
+    k = b[at + 2] & 7
+    from = (b[at + 2] >> 3) - 24
+    if from < 0 { return -1 }
+    type = v[from + 4]
+    if type == 0 { return -1 }
+    if op == 0x89 {
+        if k == 1 or k > 3 { return -1 }
+        return made(v[from], type, k, 3)
+    }
+    if op & 7 != 1 { return -1 }
+    # with itself gives 0, and that is a bit
+    if op == 0x31 and k == from { return made(0, 1, k, 3) }
+    return operate(b, at + 3, v, made(v[from], type, k, 3) << 8 | op >> 3)
+}
+# 41: a register and a number, or a negation, or a bank.
+fn numbers(b, at, v) {
+    op = b[at + 1]
+    if op == 0xbb { return bank(b, at, v[0]) }
+    k = b[at + 2] & 7
+    which = (b[at + 2] >> 3) - 24
+    if op == 0xf6 and which == 3 and v[k + 4] != 0 { return made(0 - v[k] & 255, 2, k, 3) }
+    if op != 0x80 or which < 0 or at + 4 > len(b) { return -1 }
+    type = 2
+    if b[at + 3] < 2 { type = 1 }
+    return operate(b, at + 4, v, made(b[at + 3], type, k, 4) << 8 | which)
+}
+# w holds the right side as `made` gives it, and in its lowest byte the operation.
+fn operate(b, at, v, w) {
+    y = w >> 8 & 255
+    type = w >> 16 & 15
+    k = w >> 20 & 15
+    n = w >> 24
+    w = w & 255
+    x = v[k]
+    left = v[k + 4]
+    if left == 0 { return -1 }
+    # a bit if either is
+    if w == 4 { if left == 1 { type = 1 } return made(x & y, type, k, n) }
+    # a bit only if both are
+    if type == 1 { type = left }
+    if w == 1 { return made(x | y, type, k, n) }
+    if w == 6 { return made(x ^ y, type, k, n) }
+    if w != 7 { return -1 }
+    # A comparison and its SET belong together: below, equal, or either. The lowest bit turns it round.
+    if has(b, at, "\x41\x0f") == 0 or at + 4 > len(b) { return -1 }
+    w = b[at + 2] - 0x92
+    k = b[at + 3] - 192
+    if w < 0 or w > 5 or k < 0 or k > 7 { return -1 }
+    if v[k + 4] == 0 { return -1 }
+    r = w > 1 and x == y or w >> 1 != 1 and x < y
+    return made(r ^ w & 1, 1, k, n + 4)
 }
 
-code f3 {  # 3: work body r0 on byte r1 in state r2. Returns the next state, plus 256 for an event, or -1
-    ldi r3 12
-    newb r3 r3    # values of R8, R10 and R11 at 0, 2 and 3. Their types at 4, 6 and 7: 0 unset, 1 bit, 2 byte
-    ldi r4 0
-    set r3 r4 r1
-    ldi r4 2
-    set r3 r4 r2
-    ldi r5 4
-    set r3 r5 r4
-    ldi r5 6
-    set r3 r5 r4
-    mov r1 r3
-    ldi r2 0    # position
-    len r3 r0
-    ldi r4 -1    # the event, once there is one
-  bl 0
-    jle r3 r2 1
-    addi r5 r2 3
-    jlt r3 r5 2
-    get r5 r0 r2
-    addi r6 r2 1
-    get r6 r0 r6
-    addi r7 r2 2
-    get r7 r0 r7
-    jeqi r5 0x45 3
-    jeqi r5 0x44 4
-    jeqi r5 0x41 5
-  bl 2
-    ldi r5 -1
-    ret r5
-  bl 1
-    ldi r5 0
-    jlt r4 r5 2
-    ldi r5 2
-    get r5 r1 r5
-    shli r4 r4 8
-    or r5 r5 r4
-    ret r5
-  bl 3    # 45: two registers
-    andi r12 r7 7
-    shri r13 r7 3
-    addi r13 r13 -24
-    ldi r8 0
-    jlt r13 r8 2
-    addi r14 r13 4
-    get r14 r1 r14    # type of the second
-    jz r14 2
-    get r15 r1 r13    # its value
-    jeqi r6 0x89 7
-    shri r13 r6 3
-    andi r6 r6 7
-    jeqi r6 1 8
-    jmp 2
-  bl 7    # copy
-    jeqi r12 1 2
-    shri r8 r12 2
-    jnz r8 2
-    set r1 r12 r15
-    addi r12 r12 4
-    set r1 r12 r14
-    addi r2 r2 3
-    jmp 0
-  bl 8    # and, or, xor, compare. r12 left, r13 which, r15 right value, r14 right type
-    addi r2 r2 3
-  bl 9
-    addi r8 r12 4
-    get r9 r1 r8    # left type
-    jz r9 2
-    get r10 r1 r12    # left value
-    jeqi r13 4 10
-    jeqi r13 1 11
-    jeqi r13 6 12
-    jeqi r13 7 13
-    jmp 2
-  bl 10
-    and r10 r10 r15
-    jeqi r9 1 14    # and: a bit if either is
-    mov r9 r14
-    jmp 14
-  bl 11
-    or r10 r10 r15
-    jmp 15
-  bl 12
-    jeqi r5 0x41 16
-    andi r11 r7 7    # xor with itself is a bit
-    shri r6 r7 3
-    addi r6 r6 -24
-    jne r11 r6 16
-    ldi r9 1
-    ldi r14 1
-  bl 16
-    xor r10 r10 r15
-  bl 15
-    jeqi r14 1 14    # or, xor: a bit only if both are
-    mov r9 r14
-  bl 14
-    set r1 r12 r10
-    set r1 r8 r9
-    jmp 0
-  bl 13    # a comparison and its SET belong together
-    addi r8 r2 4
-    jlt r3 r8 2
-    get r8 r0 r2
-    jeqi r8 0x41 17
-    jmp 2
-  bl 17
-    addi r8 r2 1
-    get r8 r0 r8
-    jeqi r8 0x0f 18
-    jmp 2
-  bl 18
-    addi r8 r2 3
-    get r12 r0 r8
-    addi r12 r12 -96
-    addi r12 r12 -96
-    shri r8 r12 3
-    jnz r8 2
-    addi r8 r12 4
-    get r9 r1 r8
-    jz r9 2
-    addi r9 r2 2
-    get r9 r0 r9
-    addi r2 r2 4
-    lt r11 r10 r15    # below
-    eq r14 r10 r15    # equal
-    addi r9 r9 -110
-    addi r9 r9 -36
-    shri r5 r9 1    # 0 below, 1 equal, 2 either
-    andi r9 r9 1    # 1 turns it round
-    jeqi r5 0 19
-    jeqi r5 1 20
-    jeqi r5 2 21
-    jmp 2
-  bl 20
-    mov r11 r14
-    jmp 19
-  bl 21
-    or r11 r11 r14
-  bl 19
-    xor r10 r11 r9
-    ldi r9 1
-    jmp 14
-  bl 5    # 41: a register and a number, or a negation, or a bank
-    andi r12 r7 7
-    shri r13 r7 3
-    jeqi r6 0xbb 22
-    addi r13 r13 -24
-    ldi r8 0
-    jlt r13 r8 2
-    jeqi r6 0xf6 23
-    jeqi r6 0x80 24
-    jmp 2
-  bl 24
-    addi r8 r2 3
-    jle r3 r8 2
-    get r15 r0 r8
-    addi r2 r2 4
-    ldi r14 2
-    shri r8 r15 1
-    jnz r8 9
-    ldi r14 1
-    jmp 9
-  bl 23
-    jeqi r13 3 25
-    jmp 2
-  bl 25
-    addi r8 r12 4
-    get r9 r1 r8
-    jz r9 2
-    ldi r9 0
-    get r10 r1 r12
-    sub r10 r9 r10
-    andi r10 r10 255
-    ldi r9 2
-    addi r2 r2 3
-    jmp 14
-  bl 4    # 44: an event, a window or a new state
-    jeqi r6 1 26
-    jeqi r6 0x89 27
-    jmp 2
-  bl 26
-    shri r13 r7 3
-    addi r13 r13 -24
-    ldi r8 0
-    jlt r13 r8 2
-    andi r12 r7 7
-    jnz r12 2
-    jle r8 r4 2    # only one event
-    addi r8 r13 4
-    get r8 r1 r8
-    jeqi r8 1 28
-    jmp 2
-  bl 28
-    get r4 r1 r13
-    addi r2 r2 3
-    jmp 0
-  bl 27
-    jeqi r7 0xc1 29
-    jeqi r7 0xd1 30
-    jmp 2
-  bl 30    # new state from a packed word
-    mov r8 r0
-    mov r9 r2
-    dat r10 18
-    call r8 4
-    jz r8 2
-    mov r8 r0
-    addi r9 r2 12
-    dat r10 19
-    call r8 4
-    jz r8 2
-    ldi r12 2
-    get r9 r1 r12
-    andi r9 r9 7
-    addi r5 r2 8
-    addi r2 r2 19
-    jmp 31
-  bl 31    # nibble r9 of the word at r5 becomes byte lane r12
-    shri r10 r9 1
-    add r10 r10 r5
-    get r10 r0 r10
-    andi r9 r9 1
-    shli r9 r9 2
-    shr r10 r10 r9
-    andi r10 r10 15
-  bl 32
-    addi r8 r12 4
-    ldi r9 2
-    jmp 14
-  bl 29    # a window: a small table of bits for part of the byte range
-    mov r8 r0
-    mov r9 r2
-    dat r10 12
-    call r8 4
-    jz r8 2
-    mov r8 r0
-    addi r9 r2 6
-    dat r10 13
-    call r8 4
-    jz r8 2
-    mov r8 r0
-    addi r9 r2 13
-    dat r10 14
-    call r8 4
-    jz r8 2
-    mov r8 r0
-    addi r9 r2 25
-    dat r10 15
-    call r8 4
-    jz r8 2
-    mov r8 r0
-    addi r9 r2 28
-    dat r10 16
-    call r8 4
-    jz r8 2
-    mov r8 r0
-    addi r9 r2 47
-    dat r10 17
-    call r8 4
-    jz r8 2
-    addi r5 r2 5
-    get r5 r0 r5    # first byte of the window
-    addi r6 r2 27
-    get r6 r0 r6    # each column covers 1 << r6 bytes
-    jeqi r6 7 2
-    shri r7 r6 3
-    jnz r7 2
-    ldi r7 4
-    shl r7 r7 r6
-    addi r8 r2 12
-    get r8 r0 r8
-    shli r8 r8 8
-    addi r9 r2 11
-    get r9 r0 r9
-    or r8 r8 r9
-    jne r8 r7 2
-    add r8 r5 r7
-    addi r8 r8 -1
-    shri r8 r8 8
-    jnz r8 2
-    addi r8 r2 46
-    get r15 r0 r8
-    addi r15 r15 -110
-    addi r15 r15 -36
-    shri r8 r15 1
-    jnz r8 2
-    ldi r12 0
-    get r8 r1 r12
-    sub r8 r8 r5
-    ldi r10 0
-    jlt r8 r10 33
-    jle r7 r8 33
-    shr r8 r8 r6
-    addi r9 r2 21
-    add r9 r9 r8
-    get r10 r0 r9
-    ldi r9 2
-    get r9 r1 r9
-    andi r9 r9 7
-    shr r10 r10 r9
-    andi r10 r10 1
-  bl 33
-    xor r10 r10 r15
-    addi r2 r2 52
-    addi r8 r12 4
-    ldi r9 1
-    jmp 14
-  bl 22    # a bank: up to eight packed words, chosen by the byte
-    mov r8 r0
-    mov r9 r2
-    dat r10 7
-    call r8 4
-    jz r8 2
-    addi r2 r2 6
-    ldi r5 -1    # place of the chosen word
-    ldi r6 -1    # the last cut
-    ldi r7 0    # how many
-    ldi r12 0
-    get r15 r1 r12
-  bl 34
-    mov r8 r0
-    mov r9 r2
-    dat r10 8
-    call r8 4
-    jz r8 35
-    jeqi r7 8 2
-    mov r8 r0
-    addi r9 r2 4
-    dat r10 9
-    call r8 4
-    jz r8 2
-    mov r8 r0
-    addi r9 r2 14
-    dat r10 10
-    call r8 4
-    jz r8 2
-    addi r8 r2 3
-    get r8 r0 r8
-    jle r8 r6 2
-    mov r6 r8
-    addi r7 r7 1
-    jlt r15 r8 6
-    addi r5 r2 6
-  bl 6
-    addi r2 r2 18
-    jmp 34
-  bl 35
-    jz r7 2
-    mov r8 r0
-    mov r9 r2
-    dat r10 11
-    call r8 4
-    jz r8 2
-    addi r2 r2 13
-    ldi r12 3
-    ldi r10 0
-    jlt r5 r10 32
-    andi r9 r15 15
-    jmp 31
+data NEXT = 44 89 d1 c1 e1 02 41 ba
+data NIBBLE = 41 d3 ea 41 83 e2 0f
+# 44: an event, a new state from a packed word, or a window.
+fn others(b, at, v) {
+    op = b[at + 1]
+    m = b[at + 2]
+    k = (m >> 3) - 24
+    if op == 1 and k >= 0 and m & 7 == 0 {
+        if v[k + 4] != 1 { return -1 }
+        return made(v[k], 0, 15, 3)
+    }
+    if op != 0x89 { return -1 }
+    if m == 0xc1 { return window(b, at, v[0], v[2]) }
+    if has(b, at, NEXT) == 0 or has(b, at + 12, NIBBLE) == 0 { return -1 }
+    return made(nibble(b, at + 8, v[2] & 7), 2, 2, 19)
+}
+fn nibble(b, at, i) { return b[at + (i >> 1)] >> (i & 1) * 4 & 15 }
+
+data W0 = 44 89 c1 81 e9
+data W6 = 00 00 00 81 f9
+data W13 = 00 00 45 19 c0 41 81 e0
+data W25 = c1 e9
+data W28 = c1 e1 03 41 d3 e8 44 89 d1 83 e1 07 41 0f a3 c8 41 0f
+data W47 = c0 45 0f b6 c0
+# A window: a small table of bits for part of the byte range. Four columns, each of 1 << wide bytes.
+fn window(b, at, x, state) {
+    if has(b, at, W0) == 0 or has(b, at + 6, W6) == 0 or has(b, at + 13, W13) == 0 { return -1 }
+    if has(b, at + 25, W25) == 0 or has(b, at + 28, W28) == 0 or has(b, at + 47, W47) == 0 { return -1 }
+    first = b[at + 5]
+    wide = b[at + 27]
+    turned = b[at + 46] - 0x92
+    if wide > 6 or turned < 0 or turned > 1 { return -1 }
+    size = 4 << wide
+    if get2(b, at + 11) != size or first + size > 256 { return -1 }
+    r = 0
+    x -= first
+    if x >= 0 and x < size { r = b[at + 21 + (x >> wide)] >> (state & 7) & 1 }
+    return made(r ^ turned, 1, 0, 52)
 }
 
-code f4 {  # 4: 1 if r0 has exactly the bytes r2 at r1, otherwise 0
-    len r3 r2
-    add r3 r3 r1
-    len r4 r0
-    jlt r4 r3 0
-    cut r0 r0 r1 r3
-    eq r0 r0 r2
-    ret r0
-  bl 0
-    ldi r0 0
-    ret r0
+data B0 = 41 bb 00 00 00 00
+data B1 = 41 80 f8
+data B2 = 48 b9
+data B3 = 4c 0f 43 d9
+data B4 = 44 89 c1 c1 e1 02 49 d3 eb 41 83 e3 0f
+# A bank: up to eight packed words, each for the bytes from a place on.
+fn bank(b, at, x) {
+    if has(b, at, B0) == 0 { return -1 }
+    p = at + 6
+    word = -1
+    last = -1
+    n = 0
+    while has(b, p, B1) != 0 {
+        if n == 8 or has(b, p + 4, B2) == 0 or has(b, p + 14, B3) == 0 { return -1 }
+        from = b[p + 3]
+        if from <= last { return -1 }
+        last = from
+        if x >= from { word = p + 6 }
+        n += 1
+        p += 18
+    }
+    if n == 0 or has(b, p, B4) == 0 { return -1 }
+    r = 0
+    if word >= 0 { r = nibble(b, word, x & 15) }
+    return made(r, 2, 3, p + 13 - at)
 }

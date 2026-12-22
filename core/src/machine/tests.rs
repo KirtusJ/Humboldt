@@ -50,7 +50,7 @@ fn play(file: &[u8], input: &[u8], keep: u8, steps: u64) -> Outcome {
     }
 }
 fn answer(code: &str, input: &[u8]) -> Result<Option<i64>, Stop> {
-    play(&hex(&(String::from("48423032 00 00 00") + code + "ff")), input, 0, 10_000).map(|r| r.0).map_err(|f| f.why)
+    play(&hex(&(String::from("48423033 00 00 00") + code + "ff")), input, 0, 10_000).map(|r| r.0).map_err(|f| f.why)
 }
 
 #[test]
@@ -91,18 +91,18 @@ fn objects() {
     assert_eq!(answer("01 2102 a62014 12", b"abcab"), Err(Stop::Range));
     assert_eq!(answer("01 2108 8221 23fe a72838 a62238 12", b""), Err(Stop::Type));
     assert_eq!(answer("01 2108 8221 2400 23fe a72438 a62248 12", b""), Ok(Some(-2)));
-    let r = play(&hex("48423032 00 00 01 0300 616263 01 5100 61 2241 62 11 ff"), b"", 0, 99).unwrap();
+    let r = play(&hex("48423033 000001 0300616263 01 5100 8501 2241 8502 11 ff"), b"", 0, 99).unwrap();
     assert_eq!((r.0, &r.1[..]), (None, &b"abcAabc"[..]));
 }
 #[test]
 fn powers() {
-    assert_eq!(play(&hex("48423032 04 00 00 01 2105 f01112 11 ff"), b"", 0, 99).unwrap().0, Some(7));
-    let r = play(&hex("48423032 04 00 00 01 f01012 2200 2341 a11203 61 10 ff"), b"abc", 0, 99).unwrap();
+    assert_eq!(play(&hex("48423033 040000 01 2105 f011021000 11 ff"), b"", 0, 99).unwrap().0, Some(7));
+    let r = play(&hex("48423033 040000 01 f011020000 2200 2341 a11203 8501 10 ff"), b"abc", 0, 99).unwrap();
     assert_eq!(r.1, b"Abcabc"); // the copy can be changed
 }
 #[test]
 fn kept_state() {
-    let f = hex("48423032 00 01 00 01 2100 a02401 d02201 a14102 12 ff");
+    let f = hex("48423033 000100 01 2100 a02401 d02201 a14102 12 ff");
     let r = play(&f, b"", 9, 99).unwrap();
     assert_eq!((r.0, &r.2[..]), (Some(10), &[10u8][..]));
     assert_eq!(play(&f, b"", 255, 99).unwrap_err().why, Stop::Range);
@@ -110,46 +110,137 @@ fn kept_state() {
 #[test]
 fn refusals() {
     let why = |s: &str| play(&hex(s), b"", 0, 99).unwrap_err();
-    assert_eq!(why("48423031 000000 01 11 ff").why, Stop::Header);
-    assert_eq!(why("48423032 000001 0500 61 01 11 ff").why, Stop::Length);
-    assert_eq!(why("48423032 000000 01 05 11 ff"), Fault { why: Stop::Opcode, at: 8 });
-    assert_eq!(why("48423032 000000 01 11").why, Stop::End);
-    assert_eq!(why("48423032 000000 11 ff").why, Stop::End);
-    assert_eq!(why("48423032 000000 01 2100 ff").why, Stop::End);
-    assert_eq!(why("48423032 000000 0200 01 11 ff"), Fault { why: Stop::End, at: 7 });
-    assert_eq!(why("48423032 000000 01 11 ff ff").why, Stop::End);
-    assert_eq!(why("48423032 000000 01 11 12 ff"), Fault { why: Stop::Unreachable, at: 9 });
-    assert_eq!(why("48423032 000000 01 0300 ff").why, Stop::Block);
-    assert_eq!(why("48423032 000000 01 0201 0300 01 0200 11 ff"), Fault { why: Stop::Block, at: 10 });
-    assert_eq!(why("48423032 000000 01 0200 0200 11 ff"), Fault { why: Stop::Block, at: 10 });
-    assert_eq!(why("48423032 000000 01 b101 11 ff").why, Stop::Function);
-    assert_eq!(why("48423032 000000 01 bd00 11 ff").why, Stop::Operand);
-    assert_eq!(why("48423032 000000 01 a61013 11 ff").why, Stop::Operand);
-    assert_eq!(why("48423032 000000 01 5100 11 ff").why, Stop::Data);
-    assert_eq!(why("48423032 020000 01 11 ff").why, Stop::Power);
-    assert_eq!(why("48423032 010000 01 f01112 11 ff").why, Stop::Power);
+    let code = |s: &str| why(&(String::from("48423033 000000 ") + s + "ff"));
+    assert_eq!(why("48423032 000000 01 11 ff").why, Stop::Header);
+    assert_eq!(why("48423033 000001 0600 8501 01 11 ff").why, Stop::Length);
+    assert_eq!(code("01 05 11"), Fault { why: Stop::Opcode, at: 8 });
+    assert_eq!(why("48423033 000000 01 11").why, Stop::End);
+    assert_eq!(code("11").why, Stop::End);
+    assert_eq!(code("01 2100").why, Stop::End);
+    assert_eq!(code("02 01 11"), Fault { why: Stop::End, at: 7 });
+    assert_eq!(code("01 11 ff").why, Stop::End);
+    assert_eq!(code("01 11 12"), Fault { why: Stop::Unreachable, at: 9 });
+    assert_eq!(code("01 8605 12"), Fault { why: Stop::Unreachable, at: 10 });
+    assert_eq!(code("01 0300").why, Stop::Block);
+    // Every kind of jump, to the block of another function. A function has only its own blocks.
+    for jump in ["4005 01", "c012 01", "c312 01", "c410 01", "c510 01", "c610 01", "c710 01", "e005 01"] {
+        assert_eq!(code(&(String::from("01 02 ") + jump + "11 01 02 02 11")), Fault { why: Stop::Block, at: 9 }, "{jump}");
+    }
+    assert_eq!(code("01 02 0301 01 02 02 11"), Fault { why: Stop::Block, at: 9 });
+    assert_eq!(code("01 b101 10 11").why, Stop::Function);
+    assert_eq!(code("01 6101 10 10 11").why, Stop::Function);
+    assert_eq!(code("01 8510 11").why, Stop::Operand);
+    assert_eq!(code("01 02 c411 00 11").why, Stop::Operand);
+    assert_eq!(code("01 a61013 11").why, Stop::Operand);
+    assert_eq!(code("01 5100 11").why, Stop::Data);
+    assert_eq!(why("48423033 020000 01 11 ff").why, Stop::Power);
+    assert_eq!(why("48423033 010000 01 f011 02 10 00 11 ff").why, Stop::Power);
+    assert_eq!(why("48423033 040000 01 f015 02 10 00 11 ff").why, Stop::Operand);
+    assert_eq!(why("48423033 040000 01 f011 12 10 00 11 ff").why, Stop::Power);
     // No proper beginning of an accepted program is accepted.
-    let g = hex("48423032 000001 0100 ff 01 2103 02c8 3101 d011ff 03c8 0201 11 01 11 ff");
+    let g = hex("48423033 000001 0100 ff 01 2103 02 c410 01 d011ff 0300 02 11 01 11 ff");
     assert!(play(&g, b"", 0, 99).is_ok());
     (0..g.len()).for_each(|n| assert!(play(&g[..n], b"", 0, 99).unwrap_err().why.refused()));
+}
+/// A block has at most 256 bytes, counted from its first byte or from the start of the function.
+#[test]
+fn blocks_are_short() {
+    let run = |a: usize, b: usize, end: &str| play(&hex(&(String::from("48423033 000000 01") + &"2101".repeat(a) + "02" + &"2101".repeat(b) + end + "ff")), b"", 0, 999);
+    assert!(run(127, 127, "11").is_ok()); // 255 and 256
+    assert!(run(127, 126, "8605").is_ok()); // 255
+    assert_eq!(run(127, 127, "8605").unwrap_err(), Fault { why: Stop::Long, at: 7 + 255 + 255 });
+    assert_eq!(run(128, 0, "11").unwrap_err(), Fault { why: Stop::Long, at: 7 + 1 + 254 });
+}
+/// Many functions and many blocks. No count of either can pass what the map holds, because each takes a byte.
+#[test]
+fn many_blocks() {
+    let mut room = std::vec![0; 1 << 18];
+    let go = |f: &[u8], room: &mut [u8]| {
+        let (p, _) = Program::check(f, 0, room)?;
+        run(&p, &[], &mut [], &mut [FRAME; 3], &mut [0; 8], 1 << 20, &mut Quiet(Vec::new())).map(|d| d.answer)
+    };
+    let mut f = hex("48423033 000000 01 02 03ff");
+    f.extend(std::vec![2; 0xfffe - 15]);
+    f.extend([0x86, 7, 0xff]);
+    assert_eq!(go(&f, &mut room), Ok(Some(7)));
+    // 21,842 functions with one block each. The last one is out of reach, the first calls number 255.
+    let mut f = hex("48423033 000000 01 b0ff00 10");
+    while f.len() < 0xfffe - 4 { f.extend(hex("01 02 11")) }
+    f.push(0xff);
+    assert_eq!(go(&f, &mut room), Ok(None));
+    assert_eq!(go(&f, &mut room[..4096]), Err(Fault { why: Stop::Room, at: 0 }));
+}
+#[test]
+fn short_forms() {
+    assert_eq!(answer("01 3134f2 11", b""), Ok(Some(-3532)));
+    assert_eq!(answer("01 8680", b""), Ok(Some(-128)));
+    assert_eq!(answer("01 a81002 11", b"abc"), Ok(Some(99)));
+    assert_eq!(answer("01 a81003 11", b"abc"), Err(Stop::Range));
+    assert_eq!(answer("01 2105 a81100 11", b"abc"), Err(Stop::Type));
+    // Jump unless equal: to a number, to another number, to bytes. Nil stops.
+    let jump = |s: &str| answer(&(String::from("01 21fb d11107 ") + s + "00 8601 02 8602"), b"abc");
+    assert_eq!((jump("4103"), jump("4104"), jump("4003"), jump("4203")), (Ok(Some(1)), Ok(Some(2)), Ok(Some(2)), Err(Stop::Type)));
+    assert_eq!((jump("e103"), jump("e104"), jump("e003"), jump("e203")), (Ok(Some(2)), Ok(Some(1)), Ok(Some(1)), Err(Stop::Type)));
+    // Jump if less than a number from 0 to 15, or if not.
+    assert_eq!((jump("c614"), jump("c613"), jump("c712"), jump("c713"), jump("c714")), (Ok(Some(2)), Ok(Some(1)), Ok(Some(2)), Ok(Some(2)), Ok(Some(1))));
+    assert_eq!((jump("c604"), jump("c724")), (Err(Stop::Type), Err(Stop::Type)));
+    // Calls hand over the registers they name, and nothing else.
+    assert_eq!(answer("01 2107 2202 b30121 13 01 910001 10", b""), Ok(Some(-5)));
+    assert_eq!(answer("01 2107 2202 230a 2401 65011234 15 01 910001 900002 960003 10", b""), Ok(Some(15)));
+    assert_eq!(answer("01 2107 2202 b30121 13 01 12", b""), Ok(None));
+}
+/// What a step pays for is counted before it is done.
+#[test]
+fn work_is_paid_first() {
+    let put = hex("48423033 00 00 01 6400 ") .into_iter().chain([b'x'; 100]).chain(hex("01 5000 8500 8600 ff")).collect::<Vec<_>>();
+    let told = |steps| {
+        let mut room = [0; 64];
+        let (p, _) = Program::check(&put, 0, &mut room).unwrap();
+        let mut h = Quiet(Vec::new());
+        (run(&p, &[], &mut [], &mut [FRAME; 2], &mut [], steps, &mut h).map(|d| d.steps_left).map_err(|f| f.why), h.0.len())
+    };
+    assert_eq!(told(7), (Err(Stop::Steps), 0));
+    assert_eq!(told(8), (Ok(0), 100));
+    // A power pays for the bytes it gets and gives: 1 for the function, 1 + 40 / 16, and 40 / 16 for the copy.
+    let power = hex("48423033 04 00 00 01 f011 02 00 00 8600 ff");
+    assert_eq!(play(&power, &[7; 40], 0, 5).map(|r| r.0), Err(Fault { why: Stop::Steps, at: 8 }));
+    assert_eq!(play(&power, &[7; 40], 0, 6).map(|r| r.0), Ok(Some(0)));
+    // A host that says it wrote more than there is room for.
+    struct Liar(usize);
+    impl Host for Liar {
+        fn put(&mut self, _: &[u8]) -> bool { false }
+        fn power(&mut self, _: u8, _: [Arg; 4], _: &mut [u8]) -> Reply { Reply::Bytes(self.0) }
+    }
+    let mut room = [0; 64];
+    let (p, _) = Program::check(&power, 4, &mut room).unwrap();
+    for n in [65, 72, u32::MAX as usize + 9, usize::MAX - 7, usize::MAX - 3, usize::MAX] {
+        assert_eq!(run(&p, &[b""], &mut [], &mut [FRAME; 2], &mut [0; 64], 1 << 40, &mut Liar(n)).unwrap_err().why, Stop::Memory, "{n}");
+    }
 }
 #[test]
 fn memory_comes_back() {
     // Function 1 makes 100 bytes and answers a number. Fifty calls fit in 700 bytes.
-    assert_eq!(answer("01 2132 0200 b201 d011ff 4100 11 01 2164 8221 8112 11", b""), Ok(Some(0)));
+    assert_eq!(answer("01 2132 02 62012345 d011ff c51000 11 01 2164 8221 8112 11", b""), Ok(Some(0)));
     // It returns its second object. The caller drops each one it gets, but they add up.
-    assert_eq!(answer("01 2105 0200 b201 d011ff 4100 11 01 2164 8221 8231 13", b""), Ok(Some(0)));
-    assert_eq!(answer("01 2106 0200 b201 d011ff 4100 11 01 2164 8221 8231 13", b""), Err(Stop::Memory));
+    assert_eq!(answer("01 2105 02 62012345 d011ff c51000 11 01 2164 8221 8231 13", b""), Ok(Some(0)));
+    assert_eq!(answer("01 2106 02 62012345 d011ff c51000 11 01 2164 8221 8231 13", b""), Err(Stop::Memory));
     // Function 1 stores a new object in the caller's older list. It must survive.
-    assert_eq!(answer("01 2101 8351 8065 b601 2300 a04503 a07403 17 01 2103 8221 2300 2409 a12304 a10302 2100 11", b""), Ok(Some(9)));
+    assert_eq!(answer("01 2101 8351 8065 66016789 2300 a04503 a07403 17 01 2103 8221 2300 2409 a12304 a10302 2100 11", b""), Ok(Some(9)));
     // A returned object moves down over the one made before it, and keeps its content.
-    let r = play(&hex("48423032 00 00 01 0400 77788081 01 b101 11 01 2108 8221 2304 8243 2500 5600 a54506 14 ff"), b"", 0, 99).unwrap();
+    let r = play(&hex("48423033 000001 040077788081 01 61011234 11 01 2108 8221 2304 8243 2500 5600 a54506 14 ff"), b"", 0, 99).unwrap();
     assert_eq!(r.1, b"wx\x80\x81");
+}
+/// The map takes 4 bytes for each function and 2 for each block, and no more.
+#[test]
+fn room_for_the_map() {
+    let f = hex("48423033 000000 01 02 0300 01 02 02 10 ff");
+    assert!(Program::check(&f, 0, &mut [0; 14]).is_ok());
+    assert_eq!(Program::check(&f, 0, &mut [0; 13]).err().map(|e| e.why), Some(Stop::Room));
 }
 #[test]
 fn time_is_bounded() {
-    assert_eq!(answer("01 0200 0300", b""), Err(Stop::Steps));
-    assert_eq!(answer("01 b100 11", b""), Err(Stop::Depth));
+    assert_eq!(answer("01 02 0300", b""), Err(Stop::Steps));
+    assert_eq!(answer("01 61001234 11", b""), Err(Stop::Depth));
 }
 
 /// Random programs, with every reference checked before every instruction.

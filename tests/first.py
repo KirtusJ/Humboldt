@@ -69,7 +69,7 @@ class Compiler:
         if self.pending:
             at = len(self.code)
             self.notes[at] = (self.notes[at] + ' ' if at in self.notes else '') + ' '.join(self.pending); self.pending = []
-        self.code += bytes(b); self.closed = b[0] == 3 or b[0] >> 4 == 1
+        self.code += bytes(b); self.closed = ends(b[0])
     def block(self):
         self.blocks += 1
         if self.blocks > 256: self.bad('too many blocks')
@@ -84,6 +84,7 @@ class Compiler:
         return self.top - 1
     def number(self, r, v):
         if -128 <= v < 128: self.emit(0x20 | r, v & 255)
+        elif -2**15 <= v < 2**15: self.emit(0x30 | r, *struct.pack('<h', v))
         elif -2**31 <= v < 2**31: self.emit(0x70 | r, *struct.pack('<i', v))
         elif 0 < v < 2**63: # in pieces
             k = 1 if v < 2**32 else 7
@@ -165,7 +166,8 @@ class Compiler:
         a = self.atom(want)
         while self.kind() == 'o' and self.peek() == '[':
             self.next(); x = a[1]; m = self.top
-            i = self.value()
+            i = self.expr()
+            if i[0] == 'r' or self.peek() == ':' or not 0 <= i[1] < 256: i = self.reg(i)
             if self.is_(':'):
                 j = self.value(); self.need(']'); self.top = m if x < self.locals or x >= m else m
                 r = x if want is None and x >= self.locals else self.dest(want)
@@ -173,7 +175,8 @@ class Compiler:
             else:
                 self.need(']'); self.top = m
                 r = x if want is None and x >= self.locals else self.dest(want)
-                self.emit(0xa0, r << 4 | x, i)
+                if type(i) is tuple: self.emit(0xa8, r << 4 | x, i[1])
+                else: self.emit(0xa0, r << 4 | x, i)
             a = ('r', r)
         return a
     def args(self, n):
@@ -216,24 +219,20 @@ class Compiler:
             if q != r: self.emit(0x80, q << 4 | r)
             r = q
         elif v in self.fns or v == 'host':
-            self.need('('); t = self.top; n = 0
+            self.need('('); o = []
             if v == 'host':
                 h = self.expr()
                 if h[0] != 'n': self.bad('the power must be a constant')
                 self.is_(',')
             while not self.is_(')'):
-                if n: self.need(',')
-                if n == 4: self.bad('at most 4 arguments')
-                self.into(self.temp()); n += 1
-            if v == 'host': base = t
-            else: base = t
-            if v != 'host' and n != self.arity.get(v, n): self.bad(f'{v} takes {self.arity[v]} arguments')
-            if base > 12: self.bad('no 4 registers in a row left for the call')
-            self.most = max(self.most, base + 4)
-            if v == 'host': self.emit(0xf0, base << 4 | base, h[1] | n << 4)
-            else: self.emit(0xb0 | base, self.fns[v])
-            self.top = t; r = self.dest(want)
-            if r != base: self.emit(0x80, r << 4 | base)
+                if o: self.need(',')
+                if len(o) == 4: self.bad('at most 4 arguments')
+                o.append(self.value())
+            n = len(o); r = done(); a, b, c, d = o + [o[0] if o else 0] * (4 - n)
+            if v == 'host': self.emit(0xf0, r << 4 | n, h[1], a << 4 | b, c << 4 | d)
+            elif n != self.arity[v]: self.bad(f'{v} takes {self.arity[v]} arguments')
+            elif n < 3: self.emit(0xb0 | r, self.fns[v], a << 4 | b)
+            else: self.emit(0x60 | r, self.fns[v], a << 4 | b, c << 4 | d)
         else: self.p -= 1; self.bad(f'unknown function {v}')
         return ('r', r)
     def none(self):
@@ -279,18 +278,17 @@ class Compiler:
         m = self.top; a = self.level(0); o = self.peek() if self.kind() == 'o' else ''
         if o not in ('==', '!=', '<', '<=', '>', '>='):
             x = self.reg(a); self.top = m
-            if then == yes: self.emit(0x30 | x, no)
-            else: self.emit(0x40 | x, yes); 
+            if then == yes: self.emit(0xc4, x << 4, no)
+            else: self.emit(0xc5, x << 4, yes)
             if then not in (yes, no): self.emit(3, no)
             return
         self.next(); b = self.level(0)
-        if o == '==' and a[0] == 'r' and b[0] == 'n' and 0 <= b[1] < 256:
+        if o in ('==', '!=') and a[0] == 'r' and b[0] == 'n' and 0 <= b[1] < 256:
+            # Jump if equal to a number, or unless.
             self.top = m
-            if then == no: self.emit(0xe0 | a[1], b[1], yes); return
-            self.emit(0xe0 | a[1], b[1], yes); self.emit(3, no); return
-        if o == '!=' and a[0] == 'r' and b[0] == 'n' and 0 <= b[1] < 256:
-            self.top = m; self.emit(0xe0 | a[1], b[1], no)
-            if then != yes: self.emit(3, yes)
+            if then == yes: self.emit((0x40 if o == '==' else 0xe0) | a[1], b[1], no); return
+            self.emit((0xe0 if o == '==' else 0x40) | a[1], b[1], yes)
+            if then != no: self.emit(3, no)
             return
         x = self.reg(a); y = self.reg(b); self.top = m
         inv = then == yes
@@ -345,9 +343,12 @@ class Compiler:
         if v == 'break': self.emit(3, brk); return
         if v == 'continue': self.emit(3, cont); return
         if v == 'return':
-            if self.kind() == 'o' and self.peek() == '}': self.emit(0x20, 0); self.emit(0x10); return
-            self.emit(0x10 | self.value()); return
-        if v == 'put': r, = self.args(1); self.emit(0x60 | r); return
+            if self.kind() == 'o' and self.peek() == '}': self.emit(0x86, 0); return
+            e = self.expr()
+            if e[0] == 'n' and -128 <= e[1] < 128: self.emit(0x86, e[1] & 255)
+            else: self.emit(0x10 | self.reg(e))
+            return
+        if v == 'put': r, = self.args(1); self.emit(0x85, r); return
         if v == 'paste': a, b, c = self.args(3); self.emit(0xa5, a << 4 | b, c); return
         if v in WRITE: a, b, c = self.args(3); self.emit(0xa7, a << 4 | b, c << 4 | WRITE[v]); return
         if k != 'w': self.p -= 1; self.bad(f'unexpected {v!r}')
@@ -375,7 +376,7 @@ class Compiler:
         o, i = set(), self.start
         while i < len(self.code):
             b = self.code[i]; w = width(b)
-            if b == 3 or 0x30 <= b < 0x50 or 0xc0 <= b < 0xc4 or 0xe0 <= b < 0xf0: o.add(self.code[i + w - 1])
+            if jumps(b): o.add(self.code[i + w - 1])
             i += w
         return o
     def function(self):
@@ -388,7 +389,7 @@ class Compiler:
         params = list(self.vars)
         self.body()
         if not self.closed:
-            self.emit(0x20, 0); self.emit(0x10)
+            self.emit(0x86, 0)
         if self.nil and self.most > 15: raise Bad(f'{name}: a function that uses nil can use 15 registers')
         self.tidy()
         regs = ' '.join(f'r{r} {v}' for v, r in self.vars.items())
@@ -400,7 +401,7 @@ class Compiler:
             while i < len(self.code): w = width(self.code[i]); ins.append([i, bytes(self.code[i:i + w])]); i += w
             used = set()
             for _, b in ins:
-                if b[0] == 3 or 0x30 <= b[0] < 0x50 or 0xc0 <= b[0] < 0xc4 or 0xe0 <= b[0] < 0xf0: used.add(b[-1])
+                if jumps(b[0]): used.add(b[-1])
             keep, k = [], 0
             closed = False
             alias = {}
@@ -414,9 +415,9 @@ class Compiler:
                     n, hit = j + 1, False
                     while n < len(ins) and ins[n][1][0] == 2: hit |= ins[n][1][1] == b[1]; n += 1
                     if hit: continue
-                closed = b[0] == 3 or b[0] >> 4 == 1
+                closed = ends(b[0])
                 keep.append([i, b])
-            if not keep or not (keep[-1][1][0] == 3 or keep[-1][1][0] >> 4 == 1): raise Bad('a block at the end leads nowhere')
+            if not keep or not ends(keep[-1][1][0]): raise Bad('a block at the end leads nowhere')
             new = bytearray(); notes = {}
             order = {}
             for i, b in keep:
@@ -424,12 +425,23 @@ class Compiler:
             res = lambda n: order[alias.get(n, n)]
             for i, b in keep:
                 if i in self.notes: notes[self.start + len(new)] = self.notes[i]
-                if b[0] in (2, 3) or 0x30 <= b[0] < 0x50 or 0xc0 <= b[0] < 0xc4 or 0xe0 <= b[0] < 0xf0: b = b[:-1] + bytes([res(b[-1])])
+                if b[0] == 2 or jumps(b[0]): b = b[:-1] + bytes([res(b[-1])])
                 new += b
             old = bytes(self.code[self.start:])
             self.notes = {i: v for i, v in self.notes.items() if i < self.start} | notes
             self.code = self.code[:self.start] + new
-            if old == bytes(new): return
+            if old == bytes(new): return self.number_blocks()
+    def number_blocks(self):
+        """Until here a block carries its number. In the program its place gives it. A long piece without one gets one."""
+        ins, i, size, named, n = [], self.start, 1, {}, 0
+        while i < len(self.code):
+            b = self.code[i]; w = width(b)
+            size = 1 if b == 2 else size + w
+            if size > 256: ins.append(b'\2'); n += 1; size = 1 + w
+            if b == 2: named[self.code[i + 1]] = n; n += 1
+            ins.append(bytes(self.code[i:i + w])); i += w
+        if n > 256: raise Bad('too many blocks')
+        self.code = self.code[:self.start] + b''.join(b[:1] if b[0] == 2 else b[:-1] + bytes([named[b[-1]]]) if jumps(b[0]) else b for b in ins)
 
     def compile(self):
         self.arity = {}
@@ -462,7 +474,7 @@ class Compiler:
                 while self.kind() == 'n': self.powers |= 1 << int(self.next())
             elif v == 'fn': self.function()
             else: self.p -= 1; self.bad(f'unexpected {v!r}')
-        head = b'HB02' + bytes([self.powers, self.keep, len(self.items)]) + b''.join(struct.pack('<H', len(d)) + d for d in self.items)
+        head = b'HB03' + bytes([self.powers, self.keep, len(self.items)]) + b''.join(struct.pack('<H', len(d)) + d for d in self.items)
         file = head + bytes(self.code) + b'\xff'
         notes = {0: '\n'.join(self.about)} | {i + len(head): v for i, v in self.notes.items()}
         hn = b'HN01' + hashlib.sha256(file).digest() + b''.join(struct.pack('<HH', i, len(v.encode())) + v.encode() for i, v in sorted(notes.items()) if v)
@@ -470,15 +482,19 @@ class Compiler:
 
 
 def width(b):
-    if b in (1, 255) or 0x10 <= b < 0x20 or 0x60 <= b < 0x70: return 1
-    if b in (2, 3) or 0x20 <= b < 0x60 or 0x80 <= b < 0x85 or 0xb0 <= b < 0xc0: return 2
-    if 0x70 <= b < 0x80: return 5
+    """The length of an instruction. A block has its number here."""
+    if b in (1, 255) or 0x10 <= b < 0x20: return 1
+    if b in (2, 3) or 0x20 <= b < 0x30 or 0x50 <= b < 0x60 or 0x80 <= b < 0x87: return 2
+    if 0x60 <= b < 0x70: return 4
+    if 0x70 <= b < 0x80 or b == 0xf0: return 5
     return 3
+def jumps(b): return b == 3 or b >> 4 in (4, 14) or 0xc0 <= b < 0xc8
+def ends(b): return b == 3 or b >> 4 == 1 or b == 0x86
 
 
 if __name__ == '__main__':
     sys.setrecursionlimit(10000)
-    try: file, notes = Compiler(open(sys.argv[1]).read()).compile()
+    try: file, notes = Compiler(open(sys.argv[1], encoding='utf-8').read()).compile()
     except Bad as e: sys.exit(f'{sys.argv[1]}: {e}')
     open(sys.argv[2], 'wb').write(file)
     print(f'{sys.argv[2]}: {len(file)} bytes')

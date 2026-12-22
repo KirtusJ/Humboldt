@@ -2,7 +2,7 @@
 
     hh forms X64.hb FORMS.hb ACCEPTED ; python3 tests/decode.py ACCEPTED
 
-The receiver reasons about bytes. This checks what those bytes are to a disassembler that knows nothing of EH01:
+The receiver reasons about bytes. This checks what those bytes are to a disassembler that knows nothing of EH02:
 the same length, memory only from r15 plus the low half of rcx or rbx, no use of rsp, r14 and r15 otherwise,
 and only 32-bit results in rcx and rbx.
 """
