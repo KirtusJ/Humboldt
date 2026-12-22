@@ -1,0 +1,153 @@
+# What drivers need: ports, memory of devices, interrupts, PCI.
+fn port_in(p) { return host(5, 15, p, 1) }
+fn port_in4(p) { return host(5, 15, p, 4) }
+fn port_out(p, v) { return host(5, 16, p, 1, v) }
+fn port_out4(p, v) { return host(5, 16, p, 4, v) }
+# n bytes of physical memory from a, which does not have to be the start of a page. how: 1 to write, 2 as devices need it
+fn mapped(a, n, how) {
+    d = a & 4095
+    b = host(5, 17, a - d, n + d, how)
+    if kind(b) != 2 { return nil }
+    return b[d : d + n]
+}
+fn physical(b) { return host(5, 18, b) }
+
+# ---- ACPI: the table with a name of 4 letters, or nil. The machine says where the first one is.
+fn acpi(name) {
+    a = host(5, 20, 4)
+    if a == 0 { return nil }
+    r = mapped(a, 36, 0)
+    size = 4
+    a = get4(r, 16)
+    if r[15] >= 2 { size = 8 a = get8(r, 24) }
+    drop(r)
+    t = acpi_at(a)
+    for i in 0 .. (len(t) - 36) / size {
+        if size == 8 { a = get8(t, 36 + i * 8) } else { a = get4(t, 36 + i * 4) }
+        h = mapped(a, 8, 0)
+        found = h[0 : 4] == name
+        drop(h)
+        if found { return acpi_at(a) }
+    }
+    return nil
+}
+fn acpi_at(a) {
+    h = mapped(a, 8, 0)
+    n = get4(h, 4)
+    drop(h)
+    return mapped(a, n, 0)
+}
+# Old interrupt number i arrives as vector v from now on.
+fn route(i, v) {
+    m = acpi("APIC")
+    a = 0xfec00000
+    first = 0
+    g = i
+    how = 0
+    if kind(m) == 2 {
+        at = 44
+        while at + 2 <= len(m) {
+            if m[at] == 1 and get4(m, at + 8) == 0 { a = get4(m, at + 4) }
+            if m[at] == 2 and m[at + 3] == i {
+                # this one has another number here, and perhaps another form
+                g = get4(m, at + 4)
+                f = get2(m, at + 8)
+                if f & 3 == 3 { how = 1 << 13 }
+                if f & 12 == 12 { how = how | 1 << 15 }
+            }
+            if m[at + 1] == 0 { break }
+            at += m[at + 1]
+        }
+        drop(m)
+    }
+    r = mapped(a, 32, 3)
+    set4(r, 0, 0x11 + g * 2)
+    set4(r, 16, host(5, 20, 10) << 24)
+    set4(r, 0, 0x10 + g * 2)
+    set4(r, 16, v | how)
+    drop(r)
+}
+
+# ---- PCI. A device is a number: bus << 8 | place << 3 | function
+fn pci(d, at) {
+    port_out4(0xcf8, 0x80000000 | d << 8 | at & 0xfc)
+    return port_in4(0xcfc)
+}
+fn pci_set(d, at, v) {
+    port_out4(0xcf8, 0x80000000 | d << 8 | at & 0xfc)
+    port_out4(0xcfc, v)
+}
+# The first device from d on that is there, or -1
+fn pci_next(d) {
+    while d < 0x10000 {
+        if pci(d, 0) & 0xffff != 0xffff { return d }
+        # functions 1 to 7 only if there is more than one
+        if d & 7 == 0 { d += 8 } else {
+            d += 1
+        }
+    }
+    return -1
+}
+fn pci_after(d) {
+    if d & 7 == 0 { if pci(d, 12) >> 23 & 1 == 0 { return pci_next(d + 8) } }
+    d += 1
+    while d & 7 != 0 { if pci(d, 0) & 0xffff != 0xffff { return d } d += 1 }
+    return pci_next(d)
+}
+# Class of a device: class << 8 | subclass, and with 8 bits more its interface
+fn pci_class(d) { return pci(d, 8) >> 8 }
+# Its memory number i: the bytes, or nil. n: at most so many
+fn pci_memory(d, i, n) {
+    at = 16 + i * 4
+    a = pci(d, at)
+    if a & 1 { return nil }
+    b = a & 0xfffffff0
+    if a & 6 == 4 { b = b | pci(d, at + 4) << 32 }
+    if b == 0 { return nil }
+    pci_set(d, 4, pci(d, 4) | 6)
+    pci_set(d, at, 0xffffffff)
+    size = (pci(d, at) & 0xfffffff0 ^ 0xffffffff) + 1
+    pci_set(d, at, a)
+    return mapped(b, least_(size, n), 3)
+}
+fn least_(a, b) { if a < b { return a } return b }
+# Where in its settings a device describes ability n (5 and 17: interrupts by message), from place `at` on. 0: nowhere
+fn pci_ability(d, n, at) {
+    if at == 0 {
+        if pci(d, 4) >> 20 & 1 == 0 { return 0 }
+        at = pci(d, 52) & 0xfc
+    } else { at = pci(d, at) >> 8 & 0xfc }
+    while at != 0 {
+        v = pci(d, at)
+        if v & 255 == n { return at }
+        at = v >> 8 & 0xfc
+    }
+    return 0
+}
+# The device sends a message when it has something to say: entry i of its list. Returns 0 if it cannot. Then it has to be asked.
+fn pci_interrupt(d, i) {
+    v = host(5, 19)
+    if kind(v) == 0 { return 0 }
+    where = 0xfee00000 | host(5, 20, 10) << 12
+    at = pci_ability(d, 17, 0)
+    if at != 0 {
+        t = pci(d, at + 4)
+        m = pci_memory(d, t & 7, 0x100000)
+        o = (t & 0xfffffff8) + i * 16
+        set4(m, o, where)
+        set4(m, o + 4, 0)
+        set4(m, o + 8, v)
+        set4(m, o + 12, 0)
+        pci_set(d, at, pci(d, at) & 0xbfffffff | 1 << 31)
+        pci_set(d, 4, pci(d, 4) | 1 << 10)
+        return v
+    }
+    at = pci_ability(d, 5, 0)
+    if at == 0 { return 0 }
+    c = pci(d, at)
+    pci_set(d, at + 4, where)
+    if c >> 23 & 1 { pci_set(d, at + 8, 0) pci_set(d, at + 12, v) } else { pci_set(d, at + 8, v) }
+    pci_set(d, at, c & 0xff8fffff | 1 << 16)
+    pci_set(d, 4, pci(d, 4) | 1 << 10)
+    return v
+}

@@ -1,0 +1,119 @@
+# Thin Ice, a game: every piece of ice breaks when you leave it. Reach the shore after you have been everywhere.
+use os, gui, icon, words
+const S_LEVEL = 0
+const S_MAP = 1         # what is where: . water, o ice, O thick ice (holds twice), # rock, E shore
+const S_X = 2
+const S_Y = 3
+const S_LEFT = 4        # pieces that still have to be crossed
+const S_STATE = 5       # 0 playing, 1 done, 2 stuck, 3 all levels done
+const S_BIRD = 6
+const S_BACK = 7        # moves: for taking them back
+const S_MOVES = 8
+const W = 12
+const H = 8
+const LEVELS = 8
+# Each level has 8 rows of 12. S is where you start.
+data MAPS = "...........................S.........ooo.........o...........o..........Eo......................" "..........................................#..Eo..........Soo.........ooo.........ooo....#....ooo" "...oooo........oooo........oooo.....#..oooo.#......o.Eo........S.......#........................" "............Sooo....#...oooo#.......o.oo........o#ooE.......ooooo........o..o........oooo......." "oOo.oooo....oOo.oS.o...#ooo..ooo#...o.oooo......o...........ooE..............#........#........." "ooooOoooooooo...ooo....Eoooooooo#........ooo.........o.....#.....o.........SoOOo.......#.......#" ".SOOoooooooo.#....#oo..o.....ooooooO.....ooooo.O.......ooo#o....#.#o..oo.......o..oo.......ooooE" ".oOooooo.o....oooOoooOS.oooooo.oooo.o..ooo.oooo.E..ooOoooOO....oooooooo..#.###.#.......#........"
+fn main() {
+    g = ui("Thin Ice", W * 48 + 24, H * 48 + 76, FIXED)
+    s = list(10)
+    s[S_LEVEL] = 0
+    s[S_MAP] = bytes(W * H)
+    s[S_BACK] = bytes(1000)
+    s[S_BIRD] = host(5, 12, "humboldt.icon", 0)
+    begin_level(s)
+    while step(g, EVER) { picture(g, s) }
+}
+fn begin_level(s) {
+    m = s[S_MAP]
+    paste(m, 0, MAPS[s[S_LEVEL] * W * H : (s[S_LEVEL] + 1) * W * H])
+    i = find(m, 'S', 0)
+    s[S_X] = i % W
+    s[S_Y] = i / W
+    m[i] = 'o'
+    s[S_LEFT] = count(m, 'o') + 2 * count(m, 'O') + 1
+    s[S_STATE] = 0
+    s[S_MOVES] = 0
+}
+fn at_(s, x, y) { if x < 0 or y < 0 or x >= W or y >= H { return '.' } return s[S_MAP][y * W + x] }
+fn go(s, dx, dy) {
+    if s[S_STATE] != 0 { return 0 }
+    x = s[S_X]
+    y = s[S_Y]
+    t = at_(s, x + dx, y + dy)
+    if t == '.' or t == '#' { return 0 }
+    # the shore can only be reached last
+    if t == 'E' and s[S_LEFT] > 2 { return 0 }
+    m = s[S_MAP]
+    if s[S_MOVES] < 1000 { s[S_BACK][s[S_MOVES]] = dx + 1 | dy + 1 << 2 s[S_MOVES] = s[S_MOVES] + 1 }
+    if m[y * W + x] == 'O' { m[y * W + x] = 'o' } else { m[y * W + x] = '.' }
+    s[S_LEFT] = s[S_LEFT] - 1
+    s[S_X] = x + dx
+    s[S_Y] = y + dy
+    if t == 'E' { s[S_STATE] = 1 if s[S_LEVEL] == LEVELS - 1 { s[S_STATE] = 3 } return 0 }
+    # is there a way on?
+    a = 0
+    for i in 0 .. 4 {
+        t = at_(s, s[S_X] + "\x02\0\x01\x01"[i] - 1, s[S_Y] + "\x01\x01\x02\0"[i] - 1)
+        if t == 'o' or t == 'O' or t == 'E' and s[S_LEFT] == 2 { a = 1 }
+    }
+    if not a { s[S_STATE] = 2 }
+}
+fn back(s) {
+    n = s[S_MOVES]
+    if n == 0 { return 0 }
+    b = s[S_BACK][n - 1]
+    s[S_MOVES] = n - 1
+    s[S_X] = s[S_X] - (b & 3) + 1
+    s[S_Y] = s[S_Y] - (b >> 2) + 1
+    m = s[S_MAP]
+    i = s[S_Y] * W + s[S_X]
+    if m[i] == 'o' { m[i] = 'O' } else { m[i] = 'o' }
+    s[S_LEFT] = s[S_LEFT] + 1
+    s[S_STATE] = 0
+}
+fn picture(g, s) {
+    if g[G_EVENT] == E_KEY {
+        k = g[G_KEY]
+        if k == K_LEFT { go(s, -1, 0) } if k == K_RIGHT { go(s, 1, 0) } if k == K_UP { go(s, 0, -1) } if k == K_DOWN { go(s, 0, 1) }
+        if k == K_BACK or command(g, 'z') { back(s) }
+        if g[G_CHAR] == 'r' { begin_level(s) }
+        if k == K_ENTER and s[S_STATE] == 1 { next_level(s) }
+    }
+    blank(g, 0x1d4a63)
+    c = g[G_C]
+    # waves
+    for i in 0 .. 60 { fill(c, box((i * 97 + 13) % (W * 48), 60 + (i * 61) % (H * 48), 18, 1), 0x2b5f7a) }
+    for i in 0 .. W * H { piece_(g, 12 + i % W * 48, 62 + i / W * 48, s[S_MAP][i]) }
+    icon(c, s[S_BIRD], box(14 + s[S_X] * 48, 58 + s[S_Y] * 48, 44, 44))
+    fill(c, box(0, 0, g[G_WIDE], 50), tint(g, T_NIGHT))
+    face(g, SERIF | 20 << 8)
+    snow = tint(g, T_SNOW)
+    left(c, box(16, 0, 10, 50), join3("Level ", decimal(s[S_LEVEL] + 1), ""), snow)
+    face(g, SANS | 14 << 8)
+    t = join3("Ice left: ", decimal(s[S_LEFT] - 1), "")
+    if s[S_STATE] == 1 { t = "Everything crossed! Press Enter." }
+    if s[S_STATE] == 2 { t = "No way on. Backspace takes a step back." }
+    if s[S_STATE] == 3 { t = "That was the last level. Well done!" }
+    left(c, box(130, 0, 10, 50), t, snow)
+    x = g[G_WIDE]
+    if s[S_STATE] == 1 { if main_button(g, box(x - 210, 9, 90, 32), "Next") { next_level(s) again(g) } }
+    if button(g, box(x - 112, 9, 100, 32), "Start again") { begin_level(s) again(g) }
+    # a click beside the penguin works too
+    if g[G_EVENT] == E_DOWN and g[G_Y] > 60 {
+        dx = (g[G_X] - 12) / 48 - s[S_X]
+        dy = (g[G_Y] - 62) / 48 - s[S_Y]
+        if dx * dx + dy * dy == 1 { go(s, dx, dy) again(g) }
+    }
+    show(g)
+}
+fn next_level(s) { s[S_LEVEL] = smaller(s[S_LEVEL] + 1, LEVELS - 1) begin_level(s) }
+fn piece_(g, x, y, t) {
+    c = g[G_C]
+    if t == '.' { return 0 }
+    b = box(x + 2, y + 2, 44, 44)
+    if t == 'E' { pill(c, b, 0xd9b36a, 8) pill(c, inner(b, 6), 0xe8cb8c, 6) return 0 }
+    if t == '#' { pill(c, box(x + 6, y + 8, 36, 34), 0x4b555c, 12) pill(c, box(x + 10, y + 10, 22, 14), 0x6a757c, 7) return 0 }
+    pill(c, moved(b, 0, 2), 0x7fb9cf, 8)
+    if t == 'O' { pill(c, box(x + 2, y, 44, 44), 0xfbfcf8, 8) } else { pill(c, box(x + 2, y + 2, 44, 42), 0xcdeaf0, 8) stroke(c, (x + 12) * 16 | (y + 14) * 16 << 32, (x + 20) * 16 | (y + 11) * 16 << 32, 0xeaf7fa | 24 << 32) }
+}

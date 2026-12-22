@@ -1,0 +1,146 @@
+# A list of what is in a folder, to look through and to choose from
+use gui, files, words, desk
+const B_FOLDER = 0      # its name, with "\0" behind it
+const B_LIST = 1        # what the files server says
+const B_ORDER = 2       # places in that, sorted
+const B_COUNT = 3
+const B_AT = 4          # points scrolled
+const B_CHOSEN = 5      # or -1
+const B_ROOM = 6
+const B_ZONE = 7        # minutes from universal time
+const ROW = 30
+
+fn browser(folder) {
+    b = list(8)
+    b[B_ZONE] = number(setting("zone", "0"))
+    b[B_FOLDER] = bytes(512)
+    b[B_ORDER] = bytes(4 * 4096)
+    b[B_ROOM] = nil
+    b[B_COUNT] = 0
+    browse(b, folder)
+    return b
+}
+fn browsed(b) { f = b[B_FOLDER] return f[0 : find(f, 0, 0)] }
+# Shows this folder. 0 if it is none.
+fn browse(b, folder) {
+    l = ask(FILES | LIST << 8, folder, nil, nil)
+    if kind(l) != 2 { return 0 }
+    f = copied(folder)
+    paste(b[B_FOLDER], 0, bytes(512))
+    paste(b[B_FOLDER], 0, f)
+    if kind(b[B_ROOM]) == 2 { drop(b[B_ROOM]) }
+    r = sheet(len(l) + 1)
+    paste(r, 0, l)
+    b[B_ROOM] = r
+    b[B_LIST] = r[0 : len(l)]
+    b[B_AT] = 0
+    b[B_CHOSEN] = -1
+    n = 0
+    at = 0
+    o = b[B_ORDER]
+    while at < len(l) and n < 4096 {
+        k = n
+        while k > 0 { if not sooner(l, at, get4(o, k * 4 - 4)) { break } set4(o, k * 4, get4(o, k * 4 - 4)) k -= 1 }
+        set4(o, k * 4, at)
+        n += 1
+        at = after(l, at)
+    }
+    b[B_COUNT] = n
+    return 1
+}
+fn sooner(l, a, b) {
+    if l[a + 2] != l[b + 2] { return l[a + 2] == A_FOLDER }
+    return before_(name_in(l, a), name_in(l, b))
+}
+fn again_(b) { k = b[B_CHOSEN] f = copied(browsed(b)) y = b[B_AT] browse(b, f) b[B_CHOSEN] = smaller(k, b[B_COUNT] - 1) b[B_AT] = y }
+fn up_from(b) { f = copied(browsed(b)) if len(f) > 1 { browse(b, folder_of(f)) } }
+fn chosen_name(b) { if b[B_CHOSEN] < 0 { return nil } return name_in(b[B_LIST], get4(b[B_ORDER], b[B_CHOSEN] * 4)) }
+fn chosen_path(b) { n = chosen_name(b) if kind(n) == 0 { return nil } return inside_of(browsed(b), n) }
+fn chosen_folder(b) { if b[B_CHOSEN] < 0 { return 0 } return b[B_LIST][get4(b[B_ORDER], b[B_CHOSEN] * 4) + 2] == A_FOLDER }
+# Chooses the one with this name.
+fn choose(b, n) { for i in 0 .. b[B_COUNT] { if name_in(b[B_LIST], get4(b[B_ORDER], i * 4)) == n { b[B_CHOSEN] = i } } }
+
+# Draws it in box r. 1 if a file was opened, by two clicks or Enter. Folders are entered here.
+fn browsing(g, b, r) {
+    c = g[G_C]
+    b[B_AT] = scroll(g, r, b[B_AT] + wheel(g, r) * ROW, b[B_COUNT] * ROW | bh(r) << 32)
+    k = c[C_CLIP]
+    c[C_CLIP] = common(k, r)
+    opened = 0
+    i = b[B_AT] / ROW
+    while i < b[B_COUNT] and i * ROW < b[B_AT] + bh(r) {
+        p = box(bx(r), by(r) + i * ROW - b[B_AT], bw(r) - 14, ROW)
+        if pressed(g, common(p, r)) { b[B_CHOSEN] = i if g[G_BUTTON] == 17 { opened = 1 } }
+        row_(g, b, p, i)
+        i += 1
+    }
+    if b[B_COUNT] == 0 { centred(c, box(bx(r), by(r) + 20, bw(r), 40), "There is nothing in this folder", tint(g, T_FAINT)) }
+    c[C_CLIP] = k
+    if g[G_EVENT] == E_KEY and g[G_FIELD] == 0 { opened = browse_keys(g, b, r) }
+    if opened and chosen_folder(b) { browse(b, chosen_path(b)) again(g) return 0 }
+    return opened
+}
+fn browse_keys(g, b, r) {
+    k = g[G_KEY]
+    i = b[B_CHOSEN]
+    if k == K_DOWN { i += 1 } if k == K_UP { i -= 1 }
+    if k == K_PAGEDOWN { i += 10 } if k == K_PAGEUP { i -= 10 }
+    if k == K_HOME { i = 0 } if k == K_END { i = b[B_COUNT] }
+    i = smaller(i, b[B_COUNT] - 1)
+    if i != b[B_CHOSEN] {
+        i = larger(i, 0)
+        b[B_CHOSEN] = i
+        if i * ROW < b[B_AT] { b[B_AT] = i * ROW }
+        if i * ROW + ROW > b[B_AT] + bh(r) { b[B_AT] = i * ROW + ROW - bh(r) }
+        again(g)
+    }
+    if k == K_BACK { up_from(b) again(g) }
+    # a letter goes to the next name that begins with it
+    v = g[G_CHAR]
+    if v > 32 and v < 127 and g[G_KEYS] & (CTRL | SUPER | ALT) == 0 {
+        for n in 1 .. b[B_COUNT] + 1 {
+            j = (larger(b[B_CHOSEN], 0) + n) % b[B_COUNT]
+            x = name_in(b[B_LIST], get4(b[B_ORDER], j * 4))
+            if len(x) > 0 { if small_(x[0]) == small_(v) { b[B_CHOSEN] = j if j * ROW < b[B_AT] or j * ROW + ROW > b[B_AT] + bh(r) { b[B_AT] = larger(0, j * ROW - bh(r) / 2) } again(g) break } }
+        }
+    }
+    return k == K_ENTER and b[B_CHOSEN] >= 0
+}
+fn row_(g, b, p, i) {
+    c = g[G_C]
+    l = b[B_LIST]
+    at = get4(b[B_ORDER], i * 4)
+    if i == b[B_CHOSEN] { pill(c, p, tint(g, T_CHOSEN), 6) } else if hot(g, common(p, c[C_CLIP])) { pill(c, p, mix(tint(g, T_PAPER), tint(g, T_CHOSEN), 90), 6) }
+    n = name_in(l, at)
+    sign(g, bx(p) + 10, by(p) + 6, sort_of(n, l[at + 2]))
+    w = bw(p) - 250
+    left(c, box(bx(p) + 38, by(p), 10, ROW), fitting(c, n, w), tint(g, T_INK))
+    if l[at + 2] == A_FILE {
+        s = size_text(get8(l, at + 3))
+        text(c, xy(bx(p) + bw(p) - 130 - width(c, s), base(c, p)), s, tint(g, T_FAINT))
+    }
+    t = get8(l, at + 11)
+    if t > 0 { left(c, box(bx(p) + bw(p) - 108, by(p), 10, ROW), date_text(t + b[B_ZONE] * 60000), tint(g, T_FAINT)) }
+}
+fn date_text(t) {
+    d = date(t)
+    return join4(decimal(d >> 16 & 255), " ", month_name(d >> 24 & 255), join3(" ", decimal(d >> 32), ""))
+}
+# 1 folder, 2 text, 3 picture, 4 program, 5 something else
+fn sort_of(n, k) {
+    if k == A_FOLDER { return 1 }
+    if ends(n, ".txt") or ends(n, ".md") or ends(n, ".hn") or ends(n, ".csv") or ends(n, ".s") or ends(n, ".html") or ends(n, ".json") { return 2 }
+    if ends(n, ".png") or ends(n, ".bmp") or ends(n, ".ppm") or ends(n, ".icon") or ends(n, ".jpg") or ends(n, ".gif") { return 3 }
+    if ends(n, ".hb") { return 4 }
+    return 5
+}
+# A small sign, 18 points wide
+fn sign(g, x, y, k) {
+    c = g[G_C]
+    if k == 1 { pill(c, box(x, y + 2, 9, 6), 0xb97f24, 2) pill(c, box(x, y + 4, 18, 13), 0xd99a3a, 3) return 0 }
+    l = tint(g, T_FAINT)
+    plate(c, box(x + 2, y, 14, 18), l | tint(g, T_FIELD) << 32, 2)
+    if k == 2 { for i in 0 .. 4 { fill(c, box(x + 5, y + 4 + i * 3, 8 - (i == 3) * 3, 1), l) } }
+    if k == 3 { fill(c, box(x + 4, y + 4, 10, 10), 0x5b8a52) disc(c, (x + 7) * 2, (y + 8) * 2, 0xf2c14e | 4 << 32) }
+    if k == 4 { fill(c, box(x + 5, y + 5, 8, 8), tint(g, T_SEA)) }
+}

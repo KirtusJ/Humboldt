@@ -1,0 +1,11 @@
+use picture
+fn missing(c, i, v) { return 0 }
+fn main(d, w, h) {
+    c = picture_of(d, 0xffffff)
+    if kind(c) == 0 { put("no") return 1 }
+    if kind(w) == 2 { n = new_canvas(number(w), number(h)) scaled(n, c, n[C_SIZE]) c = n }
+    p = c[C_BUF]
+    o = bytes(len(p) / 4 * 3)
+    for i in 0 .. len(p) / 4 { v = get4(p, i * 4) o[i * 3] = v >> 16 & 255 o[i * 3 + 1] = v >> 8 & 255 o[i * 3 + 2] = v & 255 }
+    put("P6 ", decimal(bw(c[C_SIZE])), " ", decimal(bh(c[C_SIZE])), " 255\n", o)
+}

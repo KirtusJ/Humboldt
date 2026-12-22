@@ -1,0 +1,282 @@
+# Photographs: JPEG of the plain kind (baseline). Each part of a picture is 8 x 8 points, packed as waves.
+const J_IN = 0
+const J_AT = 1
+const J_BITS = 2
+const J_LEFT = 3
+const J_WEIGHTS = 4     # 4 tables of 64 weights, u16
+const J_CODES = 5       # 8 tables, see `jpeg_codes`: 4 for the mean, 4 for the rest
+const J_PARTS = 6       # for each colour part: 0 number, 1 across, 2 down, 3 weights, 4 codes, 8 the last mean, 16 place
+const J_N = 7           # how many parts
+const J_WAVES = 8       # 64 numbers of one block, s32
+const J_WIDE = 9
+const J_HIGH = 10
+const J_PLANES = 11     # brightness and colour of all points, one byte each
+const J_EVERY = 12      # blocks until a mark comes
+const J_BAD = 13
+data ZIGZAG = 00 01 08 10 09 02 03 0a 11 18 20 19 12 0b 04 05 0c 13 1a 21 28 30 29 22 1b 14 0d 06 07 0e 15 1c 23 2a 31 38 39 32 2b 24 1d 16 0f 17 1e 25 2c 33 3a 3b 34 2d 26 1f 27 2e 35 3c 3d 36 2f 37 3e 3f
+
+fn jpeg(d) {
+    j = list(14)
+    j[J_IN] = d
+    j[J_WEIGHTS] = bytes(512)
+    j[J_CODES] = bytes(8 * 131072)
+    j[J_PARTS] = bytes(96)
+    j[J_WAVES] = bytes(256)
+    j[J_PLANES] = list(3)
+    j[J_N] = 0
+    j[J_EVERY] = 0
+    j[J_BAD] = 0
+    at = 2
+    while at + 4 < len(d) {
+        if d[at] != 0xff { return nil }
+        k = d[at + 1]
+        if k == 0xff { at += 1 continue }
+        n = get2b(d, at + 2)
+        if at + 2 + n > len(d) or n < 2 { return nil }
+        p = d[at + 4 : at + 2 + n]
+        at += 2 + n
+        if k == 0xdb { jpeg_weights(j, p) }
+        if k == 0xc4 { jpeg_codes(j, p) }
+        if k == 0xdd and len(p) > 1 { j[J_EVERY] = get2b(p, 0) }
+        if k == 0xc0 or k == 0xc1 { if not jpeg_frame(j, p) { return nil } }
+        if k == 0xc2 { return nil }
+        if k == 0xda { if j[J_N] == 0 { return nil } return jpeg_scan(j, p, at) }
+    }
+    return nil
+}
+fn jpeg_weights(j, p) {
+    i = 0
+    while i + 65 <= len(p) {
+        t = p[i] & 3
+        wide = p[i] >> 4
+        i += 1
+        if wide and i + 128 > len(p) { return 0 }
+        for k in 0 .. 64 { if wide { v = get2b(p, i + k * 2) } else { v = p[i + k] } set2(j[J_WEIGHTS], t * 128 + ZIGZAG[k] * 2, v) }
+        i += 64 + wide * 64
+    }
+}
+# A table says for each 16 bits which code begins there: its bits, and << 8 what it means.
+fn jpeg_codes(j, p) {
+    i = 0
+    while i + 17 <= len(p) {
+        t = ((p[i] >> 4 & 1) * 4 + (p[i] & 3)) * 131072
+        n = i + 17
+        v = 0
+        for l in 1 .. 17 {
+            for k in 0 .. p[i + l] {
+                if n >= len(p) or v >= 65536 { return 0 }
+                m = 1 << 16 - l
+                e = l | p[n] << 8
+                for x in v .. smaller_code(v + m, 65536) { set2(j[J_CODES], t + x * 2, e) }
+                v += m
+                n += 1
+            }
+        }
+        i = n
+    }
+}
+fn smaller_code(a, b) { if a < b { return a } return b }
+fn jpeg_frame(j, p) {
+    if len(p) < 9 or p[0] != 8 { return 0 }
+    j[J_HIGH] = get2b(p, 1)
+    j[J_WIDE] = get2b(p, 3)
+    n = p[5]
+    if n != 1 and n != 3 or len(p) < 6 + n * 3 or j[J_WIDE] * j[J_HIGH] > 60000000 or j[J_WIDE] * j[J_HIGH] == 0 { return 0 }
+    q = j[J_PARTS]
+    for i in 0 .. n {
+        q[i * 32] = p[6 + i * 3]
+        q[i * 32 + 1] = p[7 + i * 3] >> 4
+        q[i * 32 + 2] = p[7 + i * 3] & 15
+        q[i * 32 + 3] = p[8 + i * 3] & 3
+        if q[i * 32 + 1] < 1 or q[i * 32 + 1] > 2 or q[i * 32 + 2] < 1 or q[i * 32 + 2] > 2 { return 0 }
+    }
+    if n == 1 { q[1] = 1 q[2] = 1 }
+    if n == 3 { if q[33] != 1 or q[34] != 1 or q[65] != 1 or q[66] != 1 { return 0 } }
+    j[J_N] = n
+    # whole blocks
+    w = (j[J_WIDE] + 15) / 16 * 16
+    h = (j[J_HIGH] + 15) / 16 * 16
+    for i in 0 .. n { j[J_PLANES][i] = bytes(w * h) }
+    return 1
+}
+fn jpeg_scan(j, p, at) {
+    n = p[0]
+    q = j[J_PARTS]
+    if n != j[J_N] or len(p) < 1 + n * 2 { return nil }
+    for i in 0 .. n { q[i * 32 + 4] = p[2 + i * 2] >> 4 & 3 | (p[2 + i * 2] & 3) << 4 }
+    j[J_AT] = at
+    j[J_BITS] = 0
+    j[J_LEFT] = 0
+    across = q[1] * 8
+    down = q[2] * 8
+    wide = (j[J_WIDE] + across - 1) / across
+    high = (j[J_HIGH] + down - 1) / down
+    left_ = j[J_EVERY]
+    for y in 0 .. high { for x in 0 .. wide {
+        if j[J_EVERY] > 0 {
+            if left_ == 0 { jpeg_mark(j) left_ = j[J_EVERY] }
+            left_ -= 1
+        }
+        jpeg_unit(j, x, y)
+        if j[J_BAD] { return jpeg_points(j) }
+    } }
+    return jpeg_points(j)
+}
+fn jpeg_mark(j) {
+    # to the mark, and everything begins anew
+    d = j[J_IN]
+    at = j[J_AT]
+    while at + 1 < len(d) { if d[at] == 0xff and d[at + 1] >= 0xd0 and d[at + 1] < 0xd8 { break } at += 1 }
+    j[J_AT] = at + 2
+    j[J_BITS] = 0
+    j[J_LEFT] = 0
+    for i in 0 .. 3 { set8(j[J_PARTS], i * 32 + 8, 0) }
+}
+fn jpeg_unit(j, x, y) {
+    q = j[J_PARTS]
+    for i in 0 .. j[J_N] {
+        a = q[i * 32 + 1]
+        n = a * q[i * 32 + 2]
+        for k in 0 .. n {
+            jpeg_block(j, i)
+            if j[J_BAD] { return 0 }
+            jpeg_put(j, i, y * q[i * 32 + 2] + k / a, x * a + k % a)
+        }
+    }
+}
+# The block becomes points in row y and column x of blocks.
+fn jpeg_put(j, i, y, x) {
+    w = (j[J_WIDE] + 15) / 16 * 16
+    jpeg_wave(j[J_WAVES], j[J_PLANES][i], (y * w + x) * 8, w)
+}
+fn jpeg_fill(j) {
+    d = j[J_IN]
+    at = j[J_AT]
+    v = j[J_BITS]
+    n = j[J_LEFT]
+    while n < 32 {
+        b = 0
+        if at < len(d) {
+            b = d[at]
+            if b == 0xff { if at + 1 < len(d) { if d[at + 1] == 0 { at += 1 } else { b = 0 at -= 1 } } }
+            at += 1
+        }
+        v = (v << 8 | b) & 0xffffffffffff
+        n += 8
+    }
+    j[J_AT] = at
+    j[J_BITS] = v
+    j[J_LEFT] = n
+}
+fn jpeg_one(j, t) {
+    if j[J_LEFT] < 16 { jpeg_fill(j) }
+    n = j[J_LEFT]
+    e = get2(j[J_CODES], t * 131072 + (j[J_BITS] >> n - 16 & 0xffff) * 2)
+    if e == 0 { j[J_BAD] = 1 return 0 }
+    j[J_LEFT] = n - (e & 255)
+    return e >> 8
+}
+# The next n bits as a number that can be below 0
+fn jpeg_number(j, n) {
+    if n == 0 { return 0 }
+    if j[J_LEFT] < n { jpeg_fill(j) }
+    k = j[J_LEFT] - n
+    v = j[J_BITS] >> k & (1 << n) - 1
+    j[J_LEFT] = k
+    if v < 1 << n - 1 { v -= (1 << n) - 1 }
+    return v
+}
+fn jpeg_block(j, i) {
+    q = j[J_PARTS]
+    o = j[J_WAVES]
+    paste(o, 0, bytes(256))
+    w = j[J_WEIGHTS]
+    t = q[i * 32 + 3] * 128
+    n = jpeg_one(j, q[i * 32 + 4] & 15)
+    if n > 15 { j[J_BAD] = 1 return 0 }
+    m = get8(q, i * 32 + 8) + jpeg_number(j, n)
+    set8(q, i * 32 + 8, m)
+    set4(o, 0, m * get2(w, t) & 0xffffffff)
+    k = 1
+    while k < 64 {
+        e = jpeg_one(j, 4 + (q[i * 32 + 4] >> 4))
+        if j[J_BAD] { return 0 }
+        n = e & 15
+        if n == 0 { if e >> 4 < 15 { break } k += 16 continue }
+        k += e >> 4
+        if k > 63 { j[J_BAD] = 1 return 0 }
+        z = ZIGZAG[k]
+        set4(o, z * 4, jpeg_number(j, n) * get2(w, t + z * 2) & 0xffffffff)
+        k += 1
+    }
+}
+# Waves become points: first along the columns, then along the rows.
+fn jpeg_wave(o, p, at, w) {
+    if at + 7 * w + 8 > len(p) { return 0 }
+    for i in 0 .. 8 { eight(o, i * 4, 32, 0) }
+    for y in 0 .. 8 {
+        eight(o, y * 32, 4, 1)
+        for x in 0 .. 8 {
+            v = get4(o, y * 32 + x * 4)
+            v = (v - (v >> 31 << 32) + (128 << 14) + 8192) / 16384
+            if v < 0 { v = 0 } if v > 255 { v = 255 }
+            p[at + y * w + x] = v
+        }
+    }
+}
+fn wave(o, i) { v = get4(o, i) return v - (v >> 31 << 32) }
+# Eight numbers in place. The factors are cosines and sines of multiples of 1/16 of a half turn, times 2048.
+fn eight(o, at, s, last) {
+    a = wave(o, at)
+    b = wave(o, at + 4 * s)
+    e = (a + b) * 1448
+    f = (a - b) * 1448
+    a = wave(o, at + 2 * s)
+    b = wave(o, at + 6 * s)
+    g = a * 1892 + b * 784
+    h = a * 784 - b * 1892
+    c = wave(o, at + s)
+    d = wave(o, at + 3 * s)
+    m = wave(o, at + 5 * s)
+    n = wave(o, at + 7 * s)
+    k = last * 0 + 4
+    pair_(o, at | s << 32, e + g, c * 2009 + d * 1703 + m * 1138 + n * 400)
+    pair_(o, at + s | s << 32 | 1 << 48, f + h, c * 1703 - d * 400 - m * 2009 - n * 1138)
+    pair_(o, at + 2 * s | s << 32 | 2 << 48, f - h, c * 1138 - d * 2009 + m * 400 + n * 1703)
+    pair_(o, at + 3 * s | s << 32 | 3 << 48, e - g, c * 400 - d * 1138 + m * 1703 - n * 2009)
+}
+# The sum goes to place i, the difference to the one opposite. Rounded to 1/128 in each pass
+fn pair_(o, w, a, b) {
+    at = w & 0xffffffff
+    s = w >> 32 & 0xffff
+    i = w >> 48
+    set4(o, at, sar(a + b + 16, 5) & 0xffffffff)
+    set4(o, at + (7 - 2 * i) * s, sar(a - b + 16, 5) & 0xffffffff)
+}
+fn jpeg_points(j) {
+    w = j[J_WIDE]
+    h = j[J_HIGH]
+    c = new_canvas(w, h)
+    row = (w + 15) / 16 * 16
+    q = j[J_PARTS]
+    for y in 0 .. h {
+        o = c[C_BUF][y * w * 4 : (y + 1) * w * 4]
+        l = j[J_PLANES][0][y * row : (y + 1) * row]
+        if j[J_N] == 1 { for x in 0 .. w { set4(o, x * 4, l[x] * 0x10101) } continue }
+        k = y / q[2] * row
+        jpeg_row(o, l, two_(j[J_PLANES][1][k : k + row], j[J_PLANES][2][k : k + row]), q[1])
+    }
+    return c
+}
+fn two_(a, b) { l = list(2) l[0] = a l[1] = b return l }
+fn jpeg_row(o, l, uv, s) {
+    u = uv[0]
+    v = uv[1]
+    for x in 0 .. len(o) / 4 {
+        a = l[x] << 16
+        b = u[x / s] - 128
+        c = v[x / s] - 128
+        set4(o, x * 4, in_byte(a + c * 91881) << 16 | in_byte(a - b * 22554 - c * 46802) << 8 | in_byte(a + b * 116130))
+    }
+}
+fn in_byte(v) { v = sar(v + 32768, 16) if v < 0 { return 0 } if v > 255 { return 255 } return v }

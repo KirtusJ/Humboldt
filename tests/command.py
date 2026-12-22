@@ -104,6 +104,9 @@ with tempfile.TemporaryDirectory() as d:
     text('# first\nuse two, three\nfn one(n) { return two(n) + 1 }\n', 'one.txt'); text('use one\nfn two(n) { return three(n) * 2 }\nfn back(n) { return one(n) }', 'two.txt'); text('\nfn three(n) { return n + 7 }\nfn wrong(n) {\n return m }\n', 'three.txt')
     assert go('run', text('use one\nfn main() { return back(1) }', 'v.txt')) == b'17\n' and 'in library three, line 4' in go('run', text('use one\nfn main() { return wrong(1) }', 'v.txt'), status=2)
     text('use gone\nfn three(n) { return n }\n', 'three.txt'); assert 'cannot be read: gone' in go('run', text('use one\nfn main() { return back(1) }', 'v.txt'), status=2)
+    # A name of the text counts and not that of a library. Two libraries with one name are a mistake.
+    text('const K = 1\nfn f() { return K }\n', 'three.txt'); text('use three\nconst M = 7\n', 'two.txt'); assert go('run', text('use two, three\nfn f() { return M }\nfn main() { return f() }', 'v.txt')) == b'7\n'
+    for t in ('fn f() { return 2 }', 'const K = 2', 'data K = "a"'): text(t + '\n', 'two.txt'); assert 'two libraries have this name, in library two, line 1' in go('run', text('use three, two\nfn main() { return 1 }', 'v.txt'), status=2)
     # A constant product may reach exactly the lowest number, and no number further.
     for i in range(1, 63):
         for a in (1, -1):

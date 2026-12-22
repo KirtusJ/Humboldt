@@ -1,0 +1,26 @@
+# Files, beside read(name) and write(name, bytes): ask(FILES | LIST << 8, ...). Names begin with / or lie in the folder the
+# program was given. Every write is whole: after a power cut there is the old file or the new one.
+const LIST = 3          # what is in folder a: for each 2 bytes length of its name, 1 kind, 8 size, 8 time, name
+const REMOVE = 4        # file a, or folder a if it is empty. b: 1 with everything in it
+const RENAME = 5        # a is called b
+const FOLDER = 6        # a new folder a
+const FACTS = 7         # of a: 1 kind, 8 size, 8 time
+const SPACE = 8         # 8 bytes in all, 8 bytes free, 1: 1 if it lasts, 0 if everything is only in memory
+const SOME = 9          # of file a the c bytes from b on
+const A_FILE = 1
+const A_FOLDER = 2
+fn list_of(name) { l = ask(FILES | LIST << 8, name, nil, nil) if kind(l) != 2 { return "" } return l }
+# Where the next one begins
+fn after(l, at) { return at + 19 + get2(l, at) }
+fn name_in(l, at) { return l[at + 19 : at + 19 + get2(l, at)] }
+fn last_of(name) { i = len(name) while i > 0 { if name[i - 1] == '/' { break } i -= 1 } return name[i : len(name)] }
+fn folder_of(name) { i = len(name) - 1 while i > 0 { if name[i] == '/' { break } i -= 1 } if i < 1 { return "/" } return name[0 : i] }
+fn inside_of(folder, name) {
+    n = len(folder)
+    if n > 0 { if folder[n - 1] == '/' { n -= 1 } }
+    o = bytes(n + 1 + len(name))
+    paste(o, 0, folder[0 : n])
+    o[n] = '/'
+    paste(o, n + 1, name)
+    return o
+}

@@ -1,4 +1,4 @@
-# 15775041070875d19cf38c422088b9bbbfb3b588e3fab6d570ed9cf7d502c074
+# f7723c2e12b357e76a2126f398fb83fe5860a401ad65b701b7404af3be24265b
 # Turns text into a Humboldt program. A second input can hold more text, a library: the program gets of it what it uses.
 # The answer is the length of the program, and the output is the program and then its notes: for each line of
 # the text the offset it led to or 0, u16, its length, u16, and the line. If the text has a mistake, the answer
@@ -114,6 +114,7 @@ const SIZE = 4      # u16
 const WHAT = 6      # 0 nothing, 2 constant, 3 data, 4 function
 const REG = 7       # register of the variable and 1 more
 const INDEX = 8     # u16
+const TWICE = 10    # 1 if it comes from a library beside the text
 const LAST = 12     # token of its last use in this function, u32
 const VALUE = 16    # u64
 # Kinds of tokens.
@@ -486,7 +487,7 @@ fn declare(s) {
     if k == USE { while peek(s) > 255 + USE or is(s, ',') != 0 { if peek(s) > 255 + USE { s[P] = s[P] + 1 } } return 0 }
     if k != CONST and k != DATA { s[P] = p; fail(s, "expected fn, const, data or keep"); return 0 }
     y = peek(s) - 256
-    if y >= 0 and get4(s[TOK], p * 16) >= s[LIB] { if part(s, y, WHAT) != 0 { past(s); return 0 } }
+    if y >= 0 and get4(s[TOK], p * 16) >= s[LIB] { if part(s, y, WHAT) != 0 { other(s, y); past(s); return 0 } }
     y = fresh(s, k - CONST + 2)
     need(s, '=')
     if s[ERR] != 0 { return 0 }
@@ -526,17 +527,20 @@ fn fresh(s, what) {
     y = peek(s) - 256
     if y < 0 { fail(s, "expected a name"); return 0 }
     if y < CODE or part(s, y, WHAT) != 0 { fail(s, "this name already has a meaning"); return 0 }
-    s[P] = s[P] + 1
     s[SYM][y * 24 + WHAT] = what
+    s[SYM][y * 24 + TWICE] = get4(s[TOK], s[P] * 16) >= s[OWN]
+    s[P] = s[P] + 1
     return y * 24
 }
+# A name of the text counts and not the same one in a library. But which of two libraries is meant nobody can know.
+fn other(s, y) { if part(s, y, TWICE) != 0 { fail(s, "two libraries have this name") } }
 fn header(s, p) {
     t = s[TOK]
     own = get4(t, p * 16) < s[LIB]
     y = peek(s) - 256
     if y >= 0 {
         # main, which was first, or a name of the library that the text uses too
-        if part(s, y, WHAT) != 0 and (y == MAIN and get4(s[FNS], 0) == p or not own) { over(s); return 0 }
+        if part(s, y, WHAT) != 0 and (y == MAIN and get4(s[FNS], 0) == p or not own) { if y != MAIN { other(s, y) } over(s); return 0 }
     }
     y = fresh(s, 4)
     f = s[NFN]

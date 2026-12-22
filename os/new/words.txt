@@ -1,0 +1,13 @@
+# Counts lines, words and bytes: run words.txt /notes/Welcome.txt
+fn main(text) {
+    lines = count(text, '\n')
+    words = 0
+    inside = 0
+    for i in 0 .. len(text) {
+        w = text[i] > ' '
+        words += w and not inside
+        inside = w
+    }
+    put(decimal(lines), " lines, ", decimal(words), " words, ", decimal(len(text)), " bytes\n")
+    return 0
+}

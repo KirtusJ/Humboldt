@@ -1,0 +1,18 @@
+Welcome to Humboldt OS
+======================
+
+Everything you see is made of small programs in one language, Humboldt. Each
+runs in memory of its own, and before it runs the first time after a start, a
+receiver has looked at its machine code and found that it stays there.
+
+Some places to begin:
+
+  Guide       how things work, and all keys
+  Terminal    type help
+  Text        write a program, and press Run
+
+The programs in /programs are examples. The sources of the whole system are in
+/system. You can read them, copy them, and change the copies.
+
+Files last if the disk has a part for them. The command space in the terminal
+says whether that is so.

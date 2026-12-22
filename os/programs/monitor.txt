@@ -1,0 +1,151 @@
+# System: what runs, what it uses, and what was logged.
+use os, gui, desk, words, files
+const S_VIEW = 0
+const S_LAST = 1        # time each process had used before, 64 numbers
+const S_SHARE = 2       # its share of the last second, in tenths of a percent
+const S_WHEN = 3
+const S_PAST = 4        # share of all of them, one byte for each second
+const S_CHOSEN = 5      # number and serial, or 0
+const S_AT = 6
+const S_ALL = 7
+fn main() {
+    g = ui("System", 640, 480, 0)
+    s = list(8)
+    s[S_VIEW] = 0
+    s[S_LAST] = bytes(512)
+    s[S_SHARE] = bytes(512)
+    s[S_WHEN] = 0
+    s[S_PAST] = bytes(120)
+    s[S_CHOSEN] = 0
+    s[S_AT] = 0
+    s[S_ALL] = 0
+    while step(g, s[S_WHEN] + SECOND) { picture(g, s) }
+}
+fn measure(s, t) {
+    n = now()
+    d = n - s[S_WHEN]
+    if d < SECOND * 9 / 10 { return 0 }
+    all = 0
+    for p in 1 .. 64 {
+        u = get8(t, p * 512 + 88)
+        v = u - get8(s[S_LAST], p * 8)
+        set8(s[S_LAST], p * 8, u)
+        if v < 0 or s[S_WHEN] == 0 or get8(t, p * 512) == 0 { v = 0 }
+        v = v * 1000 / d
+        set8(s[S_SHARE], p * 8, v)
+        all += v
+    }
+    s[S_ALL] = all
+    s[S_WHEN] = n
+    b = s[S_PAST]
+    paste(b, 0, b[1 : 120])
+    b[119] = smaller(all / 10, 100)
+}
+fn picture(g, s) {
+    t = host(5, 11)
+    measure(s, t)
+    clear(g)
+    face(g, SANS | 14 << 8)
+    v = choice(g, box(12, 12, 330, 32), "Processes\0Memory\0Log\0", s[S_VIEW])
+    if v >= 0 { s[S_VIEW] = v s[S_AT] = 0 again(g) }
+    if s[S_VIEW] == 0 { processes(g, s, t) }
+    if s[S_VIEW] == 1 { memory(g, s, t) }
+    if s[S_VIEW] == 2 { the_log(g, s) }
+    show(g)
+}
+fn tenths(v) { return join3(decimal(v / 10), ".", decimal(v % 10)) }
+fn processes(g, s, t) {
+    c = g[G_C]
+    w = g[G_WIDE]
+    face(g, SANS | 13 << 8)
+    k = tint(g, T_FAINT)
+    text(c, xy(20, 72), "Program", k)
+    text(c, xy(w - 330, 72), "Processor", k)
+    text(c, xy(w - 220, 72), "Seconds", k)
+    text(c, xy(w - 110, 72), "Memory", k)
+    fill(c, box(12, 80, w - 24, 1), tint(g, T_LINE))
+    face(g, SANS | 15 << 8)
+    y = 84
+    for p in 1 .. 63 { if get8(t, p * 512) != 0 and y <= g[G_HIGH] - 80 { process(g, s, t[p * 512 : p * 512 + 512], p | y << 8) y += 28 } }
+    y = g[G_HIGH] - 52
+    fill(c, box(0, y, w, 1), tint(g, T_LINE))
+    left(c, box(20, y, 10, 52), join3("Processor ", tenths(s[S_ALL]), " %"), tint(g, T_INK))
+    p = s[S_CHOSEN]
+    if p == 0 { return 0 }
+    # what the system itself needs should not end by a click
+    r = (p & 255) * 512
+    if get8(t, r) != 0 and get8(t, r + 48) == p >> 8 and get8(t, r + 8) > 1 { if button(g, box(w - 132, y + 10, 120, 32), "End program") { host(5, 8, p) s[S_CHOSEN] = 0 again(g) } }
+}
+# One line. t: what the kernel knows of it, w: its number | y << 8
+fn process(g, s, t, w) {
+    c = g[G_C]
+    y = w >> 8
+    w = w & 255
+    id = w | get8(t, 48) << 8
+    v = get8(s[S_SHARE], w * 8)
+    w = g[G_WIDE]
+    b = box(12, y, w - 24, 28)
+    if pressed(g, b) { s[S_CHOSEN] = id }
+    if s[S_CHOSEN] == id { pill(c, b, tint(g, T_CHOSEN), 6) } else if hot(g, b) { pill(c, b, mix(tint(g, T_PAPER), tint(g, T_CHOSEN), 90), 6) }
+    fill(c, box(w - 270, y + 12, 40, 5), tint(g, T_LINE))
+    fill(c, box(w - 270, y + 12, smaller(40, v * 40 / 1000 + (v > 0)), 5), tint(g, T_SEA))
+    k = tint(g, T_INK)
+    left(c, box(20, y, 10, 28), t[192 : find(t, 0, 192)], k)
+    left(c, box(w - 330, y, 10, 28), join3(tenths(v), " %", ""), k)
+    left(c, box(w - 220, y, 10, 28), decimal(get8(t, 88) / SECOND), k)
+    left(c, box(w - 110, y, 10, 28), size_text(get8(t, 96) << 12), k)
+}
+fn memory(g, s, t) {
+    c = g[G_C]
+    w = g[G_WIDE]
+    free = host(5, 20, 5) << 12
+    all = host(5, 20, 6) << 12
+    face(g, SERIF | 24 << 8)
+    text(c, xy(20, 90), join3(size_text(all - free), " in use", ""), tint(g, T_SEA))
+    face(g, SANS | 15 << 8)
+    text(c, xy(20, 114), join3("of ", size_text(all), ""), tint(g, T_FAINT))
+    b = box(20, 132, w - 40, 22)
+    pill(c, b, tint(g, T_LINE), 6)
+    pill(c, box(20, 132, larger(12, (w - 40) * ((all - free) >> 12) / (all >> 12)), 22), tint(g, T_SEA), 6)
+    text(c, xy(20, 196), "Processor, the last two minutes", tint(g, T_FAINT))
+    h = larger(60, g[G_HIGH] - 300)
+    curve(g, s, h)
+    n = now() / SECOND
+    text(c, xy(20, 206 + h + 34), join4("Running for ", decimal(n / 3600), " h ", join3(decimal(n / 60 % 60), " min", "")), tint(g, T_INK))
+}
+fn curve(g, s, h) {
+    c = g[G_C]
+    w = g[G_WIDE]
+    b = box(20, 206, w - 40, h)
+    plate(c, b, tint(g, T_LINE) | tint(g, T_FIELD) << 32, 6)
+    a = curve_at(s, 0, w, h)
+    for i in 1 .. 120 {
+        e = curve_at(s, i, w, h)
+        stroke(c, a, e, tint(g, T_MOSS) | 26 << 32)
+        a = e
+    }
+}
+fn curve_at(s, i, w, h) { return (21 + i * (w - 42) / 119) * 16 | (206 + h - 4 - s[S_PAST][i] * (h - 8) / 100) * 16 << 32 }
+fn the_log(g, s) {
+    c = g[G_C]
+    l = host(5, 14)
+    n = count(l, '\n')
+    face(g, MONO | 13 << 8)
+    r = box(12, 56, g[G_WIDE] - 24, g[G_HIGH] - 68)
+    plate(c, r, tint(g, T_LINE) | tint(g, T_FIELD) << 32, 6)
+    r = inner(r, 6)
+    rows = bh(r) / 18
+    at = s[S_AT]
+    s[S_AT] = scroll(g, r, at + wheel(g, r) * 3, n | rows << 32)
+    i = 0
+    at = 0
+    k = c[C_CLIP]
+    c[C_CLIP] = common(k, r)
+    while at < len(l) and i < s[S_AT] + rows {
+        e = find(l, '\n', at)
+        if i >= s[S_AT] { text(c, xy(bx(r) + 6, by(r) + 14 + (i - s[S_AT]) * 18), l[at : e], tint(g, T_INK)) }
+        at = e + 1
+        i += 1
+    }
+    c[C_CLIP] = k
+}

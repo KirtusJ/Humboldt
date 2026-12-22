@@ -1,0 +1,51 @@
+# Bytes that are text
+fn starts(a, b) { if len(a) < len(b) { return 0 } return a[0 : len(b)] == b }
+fn ends(a, b) { if len(a) < len(b) { return 0 } return a[len(a) - len(b) : len(a)] == b }
+fn join3(a, b, c) {
+    o = bytes(len(a) + len(b) + len(c))
+    paste(o, 0, a)
+    paste(o, len(a), b)
+    paste(o, len(a) + len(b), c)
+    return o
+}
+fn join4(a, b, c, d) { return join3(join3(a, b, ""), c, d) }
+fn smaller_(a, b) { if a < b { return a } return b }
+fn larger_(a, b) { if a > b { return a } return b }
+fn trim(b) {
+    i = 0
+    n = len(b)
+    while i < n { if b[i] > ' ' { break } i += 1 }
+    while n > i { if b[n - 1] > ' ' { break } n -= 1 }
+    return b[i : n]
+}
+# Where w is in b, from i on, or -1. Capitals are the same as small letters if `loose`.
+fn where_is(b, w, i, loose) {
+    if len(w) == 0 { return -1 }
+    end = len(b) - len(w)
+    if not loose { while i <= end { i = find(b, w[0], i) if i > end { return -1 } if b[i : i + len(w)] == w { return i } i += 1 } return -1 }
+    while i <= end {
+        k = 0
+        while k < len(w) { if small_(b[i + k]) != small_(w[k]) { break } k += 1 }
+        if k == len(w) { return i }
+        i += 1
+    }
+    return -1
+}
+fn small_(c) { if c >= 'A' and c <= 'Z' { return c + 32 } return c }
+# a before b? In the order of their bytes, without regard to capitals
+fn before_(a, b) {
+    n = smaller_(len(a), len(b))
+    for i in 0 .. n { x = small_(a[i]) y = small_(b[i]) if x != y { return x < y } }
+    return len(a) < len(b)
+}
+fn copied(b) { o = bytes(len(b)) paste(o, 0, b) return o }
+# 1234567 as 1.2 MB
+fn size_text(n) {
+    if n < 1000 { return join3(decimal(n), " B", "") }
+    if n < 1000000 { return tenth(n / 100, " KB") }
+    if n < 1000000000 { return tenth(n / 100000, " MB") }
+    return tenth(n / 100000000, " GB")
+}
+fn tenth(n, s) { if n >= 100 { return join3(decimal(n / 10), s, "") } return join4(decimal(n / 10), ".", decimal(n % 10), s) }
+fn padded(s, n) { o = bytes(larger_(n, len(s))) for i in 0 .. len(o) { o[i] = ' ' } paste(o, 0, s) return o }
+fn hex_text(v, n) { o = bytes(n) for i in 0 .. n { d = v >> (n - 1 - i) * 4 & 15 o[i] = d + 48 + (d > 9) * 39 } return o }

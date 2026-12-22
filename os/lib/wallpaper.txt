@@ -1,0 +1,109 @@
+# A map that does not exist: mountains with lines of equal height, as Alexander von Humboldt drew lines of equal warmth.
+use draw
+const EDGE = 8          # points between two known heights
+
+data DAY = 38 26 10 44 32 16 52 40 1e 58 5a 32 5c 68 3e 62 74 50 6a 7e 66 74 88 7e 86 96 96 9c a8 ae b6 bc c4 d4 d8 dc f0 f2 f2 fa fb fb
+data NIGHT = 1e 14 0c 24 1a 10 2c 20 14 30 30 1c 32 38 22 34 3e 2a 38 44 34 3e 48 42 46 50 50 54 5c 60 64 6a 70 7a 80 84 98 9c 9e b0 b4 b6
+
+fn wallpaper(c, night) {
+    w = bw(c[C_SIZE]) / EDGE + 3
+    h = bh(c[C_SIZE]) / EDGE + 3
+    m = bytes(w * h * 8)
+    for y in 0 .. h { for x in 0 .. w { set4(m, (y * w + x) * 8, height(x * EDGE, y * EDGE, c[C_SIZE]) + 0x100000) } }
+    # how much light falls on it, from above left
+    for y in 1 .. h { for x in 1 .. w {
+        i = (y * w + x) * 8
+        d = (get4(m, i) * 2 - get4(m, i - 8) - get4(m, i - w * 8)) / 5
+        set4(m, i + 4, larger(20, smaller(236, 128 + d)))
+        if x == 1 { set4(m, i - 4, get4(m, i + 4)) }
+        if y == 1 { set4(m, i + 4 - w * 8, get4(m, i + 4)) }
+    } }
+    colours_ = DAY
+    if night { colours_ = NIGHT }
+    t = bytes(4096 * 4)
+    for i in 0 .. 4096 { set4(t, i * 4, shade_of(colours_, i)) }
+    for y in 0 .. bh(c[C_SIZE]) { map_row(c, m, y | w << 32, t) }
+}
+# Colour of height band i >> 8, in light i & 255
+fn shade_of(p, i) {
+    b = smaller(i >> 8, len(p) / 3 - 1) * 3
+    v = p[b] | p[b + 1] << 8 | p[b + 2] << 16
+    l = i & 255
+    if l < 128 { return mix(v, 0, (128 - l) * 3 / 2) }
+    return mix(v, 0xffffff, (l - 128) * 3 / 4)
+}
+fn map_row(c, m, w, t) {
+    y = w & 0xffffffff
+    w = w >> 32
+    i = y / EDGE * w * 8
+    k = y % EDGE
+    at = y * c[C_WIDE] * 4
+    n = 0
+    while n < bw(c[C_SIZE]) {
+        a = (get4(m, i) * (EDGE - k) + get4(m, i + w * 8) * k) / EDGE
+        b = (get4(m, i + 8) * (EDGE - k) + get4(m, i + 8 + w * 8) * k) / EDGE
+        d = get4(m, i + w * 8) - get4(m, i)
+        l = (get4(m, i + 4) * (EDGE - k) + get4(m, i + 4 + w * 8) * k)
+        r = (get4(m, i + 12) * (EDGE - k) + get4(m, i + 12 + w * 8) * k)
+        map_cell(c[C_BUF], at, list4_(a, b - a, l | r << 32, d), t)
+        i += 8
+        at += EDGE * 4
+        n += EDGE
+    }
+}
+fn list4_(a, b, c, d) { l = list(4) l[0] = a l[1] = b l[2] = c l[3] = d return l }
+const STEP = 160        # height between two lines
+fn map_cell(p, at, q, t) {
+    h = q[0] * EDGE
+    dx = q[1]
+    l = (q[2] & 0xffffffff) * EDGE
+    dl = (q[2] >> 32) - (q[2] & 0xffffffff)
+    g = larger(dx, 0 - dx) + larger(q[3], 0 - q[3]) + 1
+    end = smaller(at + EDGE * 4, len(p))
+    while at < end {
+        v = h - 0x100000 * EDGE
+        b = 0
+        if v > 0 { b = v / (STEP * EDGE) + 3 } else { b = larger(0, 2 - (0 - v) / (STEP * 2 * EDGE)) }
+        x = get4(t, (smaller(b, 15) << 8 | l / (EDGE * EDGE)) * 4)
+        # how far is the next line?
+        d = v % (STEP * EDGE)
+        if d < 0 { d += STEP * EDGE }
+        d = smaller(d, STEP * EDGE - d)
+        if d < g and v > 0 - STEP * EDGE { a = (g - d) * 110 / g if v < g and v > 0 - g { a = a * 2 } x = mix(x, 0xf5f2ea, a) }
+        set4(p, at, x)
+        h += dx
+        l += dl
+        at += 4
+    }
+}
+# Height at a place, below 0 under water
+fn height(x, y, size) {
+    w = bw(size)
+    h = bh(size)
+    a = hill(x - w * 70 / 100, y - h * 44 / 100, h * 26 / 100, 1750)
+    a += hill(x - w * 88 / 100, y - h * 80 / 100, h * 20 / 100, 900)
+    a += hill(x - w * 47 / 100, y - h * 16 / 100, h * 16 / 100, 700)
+    a += hill(x - w * 14 / 100, y - h * 86 / 100, h * 15 / 100, 760)
+    return a - 620 + noise(x, y, 190) * 700 / 4096 + noise(x + 999, y + 333, 83) * 330 / 4096 + noise(x, y + 777, 37) * 120 / 4096
+}
+fn hill(x, y, r, top) {
+    d = x * x + y * y
+    r = r * r
+    return top * r / (r + d)
+}
+# Between -2048 and 2048, smooth over s points
+fn noise(x, y, s) {
+    i = x / s
+    j = y / s
+    u = soft((x % s) * 4096 / s)
+    v = soft((y % s) * 4096 / s)
+    a = chance(i, j) * (4096 - u) + chance(i + 1, j) * u
+    b = chance(i, j + 1) * (4096 - u) + chance(i + 1, j + 1) * u
+    return ((a >> 12) * (4096 - v) + (b >> 12) * v >> 12) - 2048
+}
+fn soft(t) { return t * t / 4096 * (12288 - 2 * t) / 4096 }
+fn chance(i, j) {
+    v = wadd(wmul(i + 7, 374761393), wmul(j + 13, 668265263))
+    v = wmul(v ^ v >> 13, 1274126177)
+    return (v ^ v >> 16) & 4095
+}

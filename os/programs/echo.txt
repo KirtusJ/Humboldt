@@ -1,0 +1,21 @@
+use os
+# Test server: twice as long, or a sheet
+fn main() {
+    serve(4)
+    s = list(1)
+    s[0] = sheet(100000)
+    loop { turn(s) }
+}
+fn turn(s) {
+    m = wait(-1)
+    if what(m) < 0 { log("somebody ended\n") return 0 }
+    if what(m) == 1 {
+        a = arg(m, 0)
+        b = bytes(len(a) * 2)
+        paste(b, 0, a) paste(b, len(a), a)
+        reply(m, b)
+        return 0
+    }
+    if what(m) == 2 { lend(m, s[0]) return 0 }
+    reply(m, arg(m, 0) + 1)
+}

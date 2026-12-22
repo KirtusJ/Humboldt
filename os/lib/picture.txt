@@ -1,0 +1,182 @@
+# Pictures from files: PNG, BMP, PPM and icons. Each becomes a canvas.
+use draw, inflate, icon, words, jpeg
+# back: the colour behind what is transparent. nil if it is not understood
+fn picture_of(d, back) {
+    if len(d) < 16 { return nil }
+    if d[0 : 8] == "\x89PNG\r\n\x1a\n" { return png(d, back) }
+    if d[0 : 2] == "BM" { return bmp(d) }
+    if d[0 : 2] == "P6" { return ppm(d) }
+    if starts(d, "\xff\xd8\xff") { return jpeg(d) }
+    if d[0] == '#' { c = new_canvas(256, 256) fill(c, c[C_SIZE], back) icon(c, d, c[C_SIZE]) return c }
+    return nil
+}
+fn new_canvas(w, h) {
+    if w < 1 or h < 1 or w > 32000 or h > 32000 or w * h > 60000000 { return nil }
+    return canvas(bytes(w * h * 4), w, w, h)
+}
+fn png(d, back) {
+    w = get4b(d, 16)
+    h = get4b(d, 20)
+    if d[28] != 0 { return nil }
+    c = new_canvas(w, h)
+    if kind(c) == 0 { return nil }
+    q = list(4)
+    q[2] = back
+    q[3] = d[25] | d[24] << 8
+    all = png_parts(d, q)
+    if len(all) < 6 { return nil }
+    b = d[24]
+    if d[25] == 2 { b = b * 3 } if d[25] == 4 { b = b * 2 } if d[25] == 6 { b = b * 4 }
+    row = (w * b + 7) / 8
+    u = inflate(all[2 : len(all)], (row + 1) * h)
+    if kind(u) == 0 { return nil }
+    if len(u) < (row + 1) * h { return nil }
+    b = larger(b / 8, 1)
+    last = bytes(row)
+    for y in 0 .. h {
+        r = u[y * (row + 1) + 1 : (y + 1) * (row + 1)]
+        unfilter(r, last, u[y * (row + 1)], b)
+        last = r
+        points_of(c[C_BUF][y * w * 4 : (y + 1) * w * 4], r, q)
+    }
+    return c
+}
+# All parts with data, one behind the other. q gets the colours and which of them are clear.
+fn png_parts(d, q) {
+    all = bytes(len(d))
+    n = 0
+    at = 8
+    while at + 12 <= len(d) {
+        l = get4b(d, at)
+        if at + 12 + l > len(d) { break }
+        t = d[at + 4 : at + 8]
+        p = d[at + 8 : at + 8 + l]
+        if t == "IDAT" { paste(all, n, p) n += l }
+        if t == "PLTE" { q[0] = p }
+        if t == "tRNS" { q[1] = p }
+        if t == "IEND" { break }
+        at += 12 + l
+    }
+    return all[0 : n]
+}
+# Takes back what makes a row easier to pack. p: the row before it, b: bytes in a point
+fn unfilter(r, p, k, b) {
+    n = len(r)
+    if k == 1 { for i in b .. n { r[i] = r[i] + r[i - b] & 255 } return 0 }
+    if k == 2 { for i in 0 .. n { r[i] = r[i] + p[i] & 255 } return 0 }
+    if k == 3 { for i in 0 .. n { a = 0 if i >= b { a = r[i - b] } r[i] = r[i] + (a + p[i]) / 2 & 255 } return 0 }
+    if k == 4 { for i in 0 .. n {
+        a = 0
+        c = 0
+        if i >= b { a = r[i - b] c = p[i - b] }
+        u = p[i]
+        x = u - c if x < 0 { x = 0 - x }
+        y = a - c if y < 0 { y = 0 - y }
+        z = a + u - 2 * c if z < 0 { z = 0 - z }
+        if x <= y and x <= z { u = a } else if y > z { u = c }
+        r[i] = r[i] + u & 255
+    } }
+}
+fn points_of(o, r, q) {
+    k = q[3] & 255
+    depth = q[3] >> 8
+    back = q[2]
+    n = len(o) / 4
+    s = depth / 8
+    if k == 2 and s > 0 { for i in 0 .. n { at = i * 3 * s set4(o, i * 4, r[at] << 16 | r[at + s] << 8 | r[at + 2 * s]) } return 0 }
+    if k == 6 { for i in 0 .. n { at = i * 4 * s a = r[at + 3 * s] v = r[at] << 16 | r[at + s] << 8 | r[at + 2 * s] if a < 255 { v = mix(back, v, a + (a >> 7)) } set4(o, i * 4, v) } return 0 }
+    if k == 4 { for i in 0 .. n { v = r[i * 2 * s] a = r[i * 2 * s + s] v = v * 0x10101 if a < 255 { v = mix(back, v, a + (a >> 7)) } set4(o, i * 4, v) } return 0 }
+    for i in 0 .. n {
+        if depth >= 8 { v = r[i * s] } else { v = r[i * depth >> 3] >> 8 - depth - (i * depth & 7) & (1 << depth) - 1 }
+        if k == 0 { if depth < 8 { v = v * 255 / ((1 << depth) - 1) } v = v * 0x10101 } else {
+            p = q[0]
+            if kind(p) != 2 { return 0 }
+            a = 255
+            if kind(q[1]) == 2 { if v < len(q[1]) { a = q[1][v] } }
+            if v * 3 + 3 > len(p) { v = 0 }
+            v = p[v * 3] << 16 | p[v * 3 + 1] << 8 | p[v * 3 + 2]
+            if a < 255 { v = mix(back, v, a + (a >> 7)) }
+        }
+        set4(o, i * 4, v)
+    }
+}
+fn bmp(d) {
+    if len(d) < 54 { return nil }
+    w = get4(d, 18)
+    h = get4(d, 22)
+    upside = 1
+    if h >> 31 { h = 0x100000000 - h upside = 0 }
+    b = get2(d, 28) / 8
+    if b < 3 or b > 4 { return nil }
+    c = new_canvas(w, h)
+    row = w * b + 3 & -4
+    at = get4(d, 10)
+    if kind(c) == 0 or at + row * h > len(d) { return nil }
+    for y in 0 .. h {
+        o = y
+        if upside { o = h - 1 - y }
+        bmp_row(c[C_BUF][o * w * 4 : (o + 1) * w * 4], d[at + y * row : at + (y + 1) * row], b)
+    }
+    return c
+}
+fn bmp_row(o, d, b) { for x in 0 .. len(o) / 4 { i = x * b set4(o, x * 4, d[i] | d[i + 1] << 8 | d[i + 2] << 16) } }
+fn ppm(d) {
+    a = list(1)
+    a[0] = 2
+    w = number_in(d, a)
+    h = number_in(d, a)
+    number_in(d, a)
+    c = new_canvas(w, h)
+    at = a[0] + 1
+    if kind(c) == 0 or at + w * h * 3 > len(d) { return nil }
+    for i in 0 .. w * h { set4(c[C_BUF], i * 4, d[at] << 16 | d[at + 1] << 8 | d[at + 2]) at += 3 }
+    return c
+}
+fn number_in(d, a) {
+    i = a[0]
+    while i < len(d) { if d[i] == '#' { i = find(d, '\n', i) } if i < len(d) { if d[i] >= '0' and d[i] <= '9' { break } } i += 1 }
+    v = 0
+    while i < len(d) and v < 1000000 { if d[i] < '0' or d[i] > '9' { break } v = v * 10 + d[i] - '0' i += 1 }
+    a[0] = i
+    return v
+}
+# Picture p in box b of c, larger or smaller as it needs
+fn scaled(c, p, b) {
+    w = bw(p[C_SIZE])
+    h = bh(p[C_SIZE])
+    t = common(b, c[C_CLIP])
+    if t == 0 { return 0 }
+    if w == bw(b) and h == bh(b) { return copy(c, p, p[C_SIZE], xy(bx(b), by(b))) }
+    for y in by(t) .. by(t) + bh(t) {
+        l = list(4)
+        l[0] = (y - by(b)) * h / bh(b)
+        l[1] = larger(((y - by(b) + 1) * h + bh(b) - 1) / bh(b), l[0] + 1)
+        l[2] = c[C_BUF][(y * c[C_WIDE] + bx(t)) * 4 : (y * c[C_WIDE] + bx(t) + bw(t)) * 4]
+        l[3] = bx(t) - bx(b)
+        scaled_row(p, l, bw(b))
+    }
+}
+# One row: each point is the middle of all that fall into it, or of nine of them.
+fn scaled_row(p, l, wide) {
+    w = bw(p[C_SIZE])
+    o = l[2]
+    for x in 0 .. len(o) / 4 {
+        a = (x + l[3]) * w / wide
+        b = larger(((x + l[3] + 1) * w + wide - 1) / wide, a + 1)
+        set4(o, x * 4, middle_of(p[C_BUF], w, a | b << 32, l[0] | l[1] << 32))
+    }
+}
+fn middle_of(s, w, xs, ys) {
+    on = larger(((xs >> 32) - (xs & 0xffffffff)) / 3, 1)
+    down = larger(((ys >> 32) - (ys & 0xffffffff)) / 3, 1)
+    rb = 0
+    g = 0
+    n = 0
+    y = ys & 0xffffffff
+    while y < ys >> 32 {
+        i = xs & 0xffffffff
+        while i < xs >> 32 { v = get4(s, (y * w + i) * 4) rb += v & 0xff00ff g += v & 0xff00 n += 1 i += on }
+        y += down
+    }
+    return ((rb >> 16) / n << 16 | (rb & 0xffff) / n) & 0xff00ff | g / n & 0xff00
+}
