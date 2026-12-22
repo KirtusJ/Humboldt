@@ -1,4 +1,4 @@
-# 812e5045ecfa7fce78b38b21447e8d6627819b63c4e22ac63e1c0ccc821161c6
+# 41434e5409f2cbd5ef01b5f2747c54d8b6531336c3c54327fc2c817c731545f6
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -44,6 +44,7 @@ const CODE = 4          # machine code, or nil
 const NOTES = 5         # what lies beside it in a file .hn, or nil
 const MORE = 6          # the libraries its text names, or nil
 
+const LARGEST = 0x0fffffe0      # so many bytes an input can have
 const RELEASE = 4       # this is version 0.4
 
 # The command runs itself in the next cell to write a listing: then f is the program and l where its lines are.
@@ -209,17 +210,28 @@ fn join(a, b, c) {
 # A file by its name, all input for -, or the text behind =
 fn load(name) {
     if starts(name, "=") != 0 { return name[1 : len(name)] }
-    if name != "-" { return read(name) }
-    b = bytes(65536)
+    if name != "-" { return host(3, name, LARGEST + 1) }
+    b = bytes(0x20000)
     n = 0
     loop {
-        d = read(0)
-        if kind(d) == 0 { return nil }
-        if len(d) == 0 { return b[0 : n] }
-        if n + len(d) > len(b) { b = join(b, bytes(len(b) + len(d)), "") }
-        paste(b, n, d)
-        n += len(d)
+        if n + 65536 > len(b) {
+            if n > LARGEST { return b[0 : n] }
+            # Room for 2 MiB, then 32, then all that an input can have.
+            c = bytes(least(len(b) << 4, LARGEST + 0x20000))
+            paste(c, 0, b[0 : n])
+            b = c
+        }
+        d = more(b, n)
+        if d == 0 { return b[0 : n] }
+        n += d
     }
+}
+# An input of a program, or nil after saying what is wrong with it.
+fn input(name) {
+    d = load(name)
+    if kind(d) == 0 { wrong("this file cannot be read: ", name); return nil }
+    if len(d) > LARGEST { wrong("an input can have at most 268435424 bytes: ", name); return nil }
+    return d
 }
 
 # A program, a text that is turned into one, or a program in hexadecimal. Returns what is known about it, or nil.
@@ -458,8 +470,8 @@ fn run(o) {
     if n > 4 { return wrong("a program takes at most 4 inputs", "") }
     x = list(n)
     for i in 0 .. n {
-        x[i] = load(o[WORDS][i + 1])
-        if kind(x[i]) == 0 { return wrong("this file cannot be read: ", o[WORDS][i + 1]) }
+        x[i] = input(o[WORDS][i + 1])
+        if kind(x[i]) == 0 { return 2 }
     }
     k = kept(o, p)
     if once(o, p, x, k) != 0 { return 1 }
@@ -470,8 +482,13 @@ fn run(o) {
     else if kind(a) == 1 { if tell(o, join(decimal(a), "\n", "")) == 0 { return 2 } }
     if kind(o[KEEP]) != 0 { if wrote(o[KEEP], host(6, STATE)) == 0 { return wrong("this file cannot be written: ", o[KEEP]) } }
     # The answer of a program that can write is its exit status.
-    if w and kind(a) == 1 { return a & 255 }
+    if w and kind(a) == 1 { return status(a) }
     return 0
+}
+# An exit status has 8 bits. An answer that does not fit must not look like success.
+fn status(a) {
+    if a < 0 or a > 255 { return 255 }
+    return a
 }
 # Is there a put in this program? Then its answer is not shown, not even if it wrote nothing.
 fn writes(f) {

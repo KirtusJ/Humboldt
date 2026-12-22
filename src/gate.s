@@ -590,16 +590,22 @@ read:
     js    nothing
     mov   r12d, eax
 2:  call  room
+    xor   ebx, ebx
     cmp   byte ptr [rbp + 129], 1       # at most so many bytes
     jne   6f
     mov   eax, [rbp + 8]
     cmp   edx, eax
+    seta  bl                            # more than that is not a lack of memory
     cmova edx, eax
 6:  mov   rsi, rdi
     mov   rbp, rdi
 3:  mov   edi, r12d
     test  edx, edx
-    jz    crowded
+    jnz   7f
+    test  ebx, ebx
+    jnz   4f
+    jmp   crowded
+7:
     push  rdx
     call  os_read
     pop   rdx

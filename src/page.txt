@@ -38,13 +38,14 @@ RUN     humboldt run FILE [INPUT...]     an INPUT is a file, - for standard inpu
         with a first line that names the program it belongs to. --output FILE writes the output to a file.
 
 VALUES  Integers have 64 bits, signed. Bytes are a sequence of numbers from 0 to 255; text is bytes.
-        Lists hold any values. nil is no value. There are no fractions and no other types.
+        Lists hold any values. nil is no value. Every sign stops the program if one side is
+        nil, == and != too. To find out, ask kind(x) == 0. There are no fractions and no other types.
         Strings: "a\n\t\r\0\"\\\x41". A character like 'a' is its number, 97.
 
 INPUT   The parameters of main are the inputs, as bytes. A missing input is nil.
 OUTPUT  put(x, y, ...) writes bytes as they are, and an integer as ONE byte. Use decimal(n) for digits.
         Output appears only if the program finishes. A program without put shows the integer that main
-        returns. With put that integer is not shown: it is the exit status, so return 0 is fine.
+        returns. With put that integer is not shown: it is the exit status, 0 to 255, and others become 255.
         Bytes returned from main are written.
 
 NAMES   A variable begins with its first assignment and belongs to its function. There are no globals:

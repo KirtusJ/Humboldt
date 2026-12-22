@@ -149,6 +149,21 @@ with tempfile.TemporaryDirectory() as d:
     mistakes = {'fn main() { x = y }': ':1: this name has no value yet, at y', 'fn main(d) {put(decimal(1))': ':1: this { is not closed', 'fn main() {\n    if 1 { return 2\n}\nfn f() { return 3 }': ':1: this { is not closed',
         'fn main() {\n return (1 + 2 ]\n}': ':2: this ( is closed by another kind', 'fn main() { return 1 }\n}': ':2: nothing is open here for this }', 'fn main() {\n return é\n}': ':2: a character that has no meaning here, at é'}
     for t, want in mistakes.items(): assert want in go('run', text(t), status=2), (t, want)
+    # The largest numbers, in both notations, and one more. Exit statuses that do not fit are no success.
+    for t, want in (('9223372036854775807', '9223372036854775807'), ('0x7fffffffffffffff', '9223372036854775807'), ('-9223372036854775807 - 1', '-9223372036854775808'), ('number("-9223372036854775808")', '-9223372036854775808'), ('number("9223372036854775807")', '9223372036854775807')): assert go('run', text('fn main() { return ' + t + ' }')).decode() == want + '\n', t
+    for t in ('9223372036854775808', '0x8000000000000000', '99999999999999999999'): assert 'not a number' in go('run', text('fn main() { return ' + t + ' }'), status=2)
+    for a, want in ((0, 0), (1, 1), (255, 255), (256, 255), (512, 255), (-1, 255), (-256, 255)): go('run', text('fn main() { put("x") return ' + str(a) + ' }'), status=want)
+    # Inputs that are too large are a message, from a file and from a pipe. The largest one is not.
+    if not WINE:
+        p = text('fn main(a) { return len(a) }')
+        for size, want in ((268435424, 0), (268435425, 2), (300000000, 2), (1200000000, 2)):
+            with open(d + '/large', 'wb') as f: f.truncate(size)
+            r = go('run', p, d + '/large', status=want); assert (r == b'%d\n' % size) if want == 0 else ('at most 268435424 bytes' in r), (size, r)
+            if size < 400000000:
+                with open(d + '/large', 'rb') as f: q = subprocess.Popen([*H, 'run', p, '-'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT); [q.stdin.write(b) for b in iter(lambda: f.read(30011), b'')] if want == 0 else None
+                if want == 0: assert q.communicate()[0] == b'%d\n' % size; n += 1
+                else: q.kill(); q.communicate(); r = subprocess.run([*H, 'run', p, '-'], stdin=open(d + '/large', 'rb'), capture_output=True); n += 1; assert r.returncode == 2 and b'at most' in r.stderr, r
+        os.remove(d + '/large')
     # A server that may start commands still can after it has run a program that may not.
     asks = [{'jsonrpc': '2.0', 'id': i, 'method': 'tools/call', 'params': {'name': k, 'arguments': a}} for i, (k, a) in enumerate((('cmd', {'input': ONE}), ('run', {'program': 'fn main() { return 7 }'}), ('cmd', {'input': ONE})))]
     said = go('mcp', text('fn main(a) { w = bytes(len(a) + 8) paste(w, 0, a) paste(w, len(a) + 1, "version") o = command(w, "") return o[0 : len(o) - 1] }', 'cmd.txt'), '--allow', 'commands', stdin=b''.join(json.dumps(q).encode() + b'\n' for q in asks))
