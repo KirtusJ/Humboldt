@@ -1,0 +1,26 @@
+humboldt runs small checked programs.
+
+  humboldt run PROGRAM [INPUT...]   run a program on up to four inputs
+  humboldt serve PROGRAM            run it once for each line of standard input
+  humboldt make TEXT [PROGRAM]      turn text into a program (.hb) and its notes (.hn)
+  humboldt show PROGRAM             show its text, or its instructions
+  humboldt code PROGRAM [FILE]      its Emperor machine code (EH01, x86-64)
+  humboldt mcp [PROGRAM...]         offer Humboldt and these programs to an AI model
+  humboldt table                    all that is needed to write programs, one page
+
+PROGRAM is a program, or text that is turned into one first. INPUT is a file,
+- for standard input, or =TEXT for the text itself.
+
+  --steps N        stop after N steps. The default is 1000000000
+  --memory N       give it N bytes. The default is 268435456
+  --keep FILE      keep its state in FILE between runs
+  --read FOLDER    let it read files in FOLDER
+  --write FOLDER   let it write files in FOLDER
+  --allow NAME     let it use time, random, log, programs (run programs in cells
+                   of their own) or commands (start any command, as you can)
+  --plain          show instructions even if the text is known
+
+A program can do only what these options allow. Its output appears when it
+finishes. If it wrote nothing, its answer is shown. If it wrote something, its
+answer is the exit status. Otherwise: 0 finished, 1 refused or stopped,
+2 a mistake outside the program.

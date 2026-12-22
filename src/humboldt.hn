@@ -1,0 +1,1009 @@
+# b053dfe6734c6f8e1c2c182cd616f917114c72263b166f76e309fd7f3cc73344
+# The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
+
+const RECEIVER = 0      # parts of the archive: machine code and program of each
+const TRANSLATOR = 4
+const COMPILER = 6
+const PAGE = 8          # everything needed to write programs
+const HELP = 9
+# What to do with the cell behind this one.
+const FRESH = 6
+const FILE = 5
+const START = 7
+const ANSWER = 8
+const LEFT = 9
+const OUTPUT = 10
+const STATE = 11
+const FOLDER = 12
+const PART = 13
+# How a program ended.
+const STOPPED = 1
+const FAULT = 2
+const REFUSED = 4
+
+# Settings.
+const STEPS = 0
+const MEMORY = 1
+const POWERS = 2
+const READING = 3
+const WRITING = 4
+const KEEP = 5
+const WORDS = 6         # a list of the other words
+const COUNT = 7
+const PLAIN = 8         # show instructions
+# What is known about a program.
+const PROGRAM = 0
+const TEXT = 1          # its text, or nil
+const LINES = 2         # offsets of its lines
+const NAME = 3
+const CODE = 4          # machine code, or nil
+
+# The command runs itself in the next cell to write a listing: then f is the program and l where its lines are.
+fn main(f, l) {
+    if kind(f) == 2 { return listing(f, l) }
+    o = list(9)
+    o[STEPS] = 1000000000
+    o[MEMORY] = 0x10000000
+    o[POWERS] = 0
+    o[COUNT] = 0
+    o[PLAIN] = 0
+    o[WORDS] = list(64)
+    what = host(5, 1)
+    if kind(what) == 0 { what = "help" }
+    if settings(o) == 0 { return 2 }
+    if what == "help" or what == "--help" or what == "-h" { put(host(6, PART, HELP)); return 0 }
+    if what == "table" { put(host(6, PART, PAGE)); return 0 }
+    if what == "mcp" { return server(o) }
+    if o[COUNT] == 0 { return wrong("this needs the name of a program. humboldt help shows how", "") }
+    if what == "make" { return make(o) }
+    if what == "run" { return run(o) }
+    if what == "serve" { return serve(o) }
+    if what == "show" { return show(o) }
+    if what == "code" { return code(o) }
+    return wrong("there is no command ", what)
+}
+fn say(a) { host(4, 2, a) }
+fn wrong(a, b) {
+    say("humboldt: ")
+    say(a)
+    say(b)
+    say("\n")
+    return 2
+}
+
+# ---- What the user wrote. 1 if all of it makes sense.
+
+fn settings(o) {
+    i = 2
+    loop {
+        a = host(5, i)
+        if kind(a) == 0 { return 1 }
+        i += 1
+        if starts(a, "--") == 0 {
+            if o[COUNT] == 64 { wrong("too many words", ""); return 0 }
+            o[WORDS][o[COUNT]] = a
+            o[COUNT] += 1
+            continue
+        }
+        if a == "--plain" { o[PLAIN] = 1; continue }
+        b = host(5, i)
+        i += 1
+        if kind(b) == 0 { wrong("something has to follow ", a); return 0 }
+        if a == "--steps" and whole(b) != 0 { o[STEPS] = number(b) }
+        else if a == "--memory" and whole(b) != 0 {
+            o[MEMORY] = number(b)
+            if o[MEMORY] > 0x7fffffff { wrong("memory can be at most 2147483647 bytes", ""); return 0 }
+        }
+        else if a == "--keep" { o[KEEP] = b }
+        else if a == "--read" { o[READING] = b; o[POWERS] = o[POWERS] | 8 }
+        else if a == "--write" { o[WRITING] = b; o[POWERS] = o[POWERS] | 16 }
+        else if a == "--allow" and power(b) >= 0 { o[POWERS] = o[POWERS] | 1 << power(b) }
+        else { wrong("this is not understood: ", join(a, " ", b)); return 0 }
+    }
+}
+fn whole(b) {
+    if len(b) == 0 or len(b) > 18 { return 0 }
+    for i in 0 .. len(b) { if b[i] < '0' or b[i] > '9' { return 0 } }
+    return 1
+}
+data NAMES = "time\0random\0log\0read\0write\0\0programs\0commands\0"
+fn power(b) {
+    for i in 0 .. 8 { if powername(i) == b { return i } }
+    return -1
+}
+fn powername(i) { return nth(NAMES, i) }
+fn starts(a, b) {
+    if len(a) < len(b) { return 0 }
+    return a[0 : len(b)] == b
+}
+fn join(a, b, c) {
+    o = bytes(len(a) + len(b) + len(c))
+    paste(o, 0, a)
+    paste(o, len(a), b)
+    paste(o, len(a) + len(b), c)
+    return o
+}
+
+# ---- Programs
+
+# A file by its name, all input for -, or the text behind =
+fn load(name) {
+    if starts(name, "=") != 0 { return name[1 : len(name)] }
+    if name != "-" { return read(name) }
+    b = bytes(65536)
+    n = 0
+    loop {
+        d = read(0)
+        if len(d) == 0 { return b[0 : n] }
+        if n + len(d) > len(b) { b = join(b, bytes(len(b) + len(d)), "") }
+        paste(b, n, d)
+        n += len(d)
+    }
+}
+
+# A program, a text that is turned into one, or a program in hexadecimal. Returns what is known about it, or nil.
+fn open(o, name) {
+    d = load(name)
+    if kind(d) == 0 { wrong("this file cannot be read: ", name); return nil }
+    p = understood(d)
+    p[NAME] = name
+    if p[PROGRAM] == 0 { mistake(p); return nil }
+    return p
+}
+fn understood(d) {
+    p = list(5)
+    if starts(d, "HB02") != 0 { p[PROGRAM] = d; return p }
+    if starts(d, "4842") != 0 { d = unhex(d); if len(d) > 0 { p[PROGRAM] = d; return p } }
+    p[TEXT] = d
+    compile(p)
+    return p
+}
+# The text next to a program, if it still belongs to it. Read only when something asks for lines.
+fn notes(p) {
+    if kind(p[TEXT]) != 0 { return 0 }
+    t = read(notesname(p[NAME]))
+    if kind(t) == 0 { return 0 }
+    if len(t) < 66 { return 0 }
+    if t[2 : 66] != hash(p[PROGRAM]) { return 0 }
+    q = list(5)
+    q[TEXT] = t
+    compile(q)
+    if q[PROGRAM] == p[PROGRAM] { p[TEXT] = t; p[LINES] = q[LINES] }
+}
+fn notesname(n) {
+    if len(n) > 3 { if n[len(n) - 3 : len(n)] == ".hb" { n = n[0 : len(n) - 3] } }
+    return join(n, ".hn", "")
+}
+
+# Runs the compiler. PROGRAM becomes the program, or 0 if there is a mistake. Then LINES says where and what.
+fn compile(p) {
+    cell(0x20000000, 1 << 40, 0)
+    host(6, 0, p[TEXT])
+    r = host(6, START, COMPILER)
+    p[PROGRAM] = 0
+    if r != 0 {
+        p[LINES] = "the text is too long or a constant is too large"
+        p[CODE] = 1
+        return 0
+    }
+    n = host(6, ANSWER)
+    out = host(6, OUTPUT)
+    if n < 0 { p[LINES] = out; p[CODE] = 0 - n; return 0 }
+    p[PROGRAM] = out[0 : n]
+    p[LINES] = out[n : len(out)]
+}
+fn mistake(p) {
+    say(p[NAME])
+    say(":")
+    say(decimal(p[CODE]))
+    say(": ")
+    say(p[LINES])
+    say("\n")
+}
+# The next cell with fresh memory.
+fn cell(memory, steps, powers) {
+    l = bytes(40)
+    set8(l, 0, memory)
+    set8(l, 8, 1000)
+    set8(l, 16, 0x1ffffff0)
+    set8(l, 24, steps)
+    set8(l, 32, powers)
+    host(6, FRESH, l)
+}
+
+# Machine code for the program goes to CODE. Returns 0, or offset * 256 + reason if it is refused.
+fn translate(p, powers, inputs, keeps) {
+    s = bytes(3)
+    s[0] = powers
+    s[1] = inputs
+    s[2] = keeps
+    cell(0x40000000, 1 << 40, 0)
+    host(6, 0, p[PROGRAM])
+    host(6, 1, s)
+    if host(6, START, TRANSLATOR) != 0 { return 37 }
+    r = host(6, ANSWER)
+    if kind(r) == 1 { return r }
+    p[CODE] = host(6, OUTPUT)
+    return 0
+}
+
+# Starts a program. x holds its inputs, y its kept state. Returns how it ended.
+fn launch(o, p, x, y) {
+    cell(o[MEMORY], o[STEPS], o[POWERS])
+    if kind(o[READING]) != 0 { if kind(host(6, FOLDER, o[READING], 0)) == 0 { wrong("this is not a folder: ", o[READING]); return REFUSED } }
+    if kind(o[WRITING]) != 0 { if kind(host(6, FOLDER, o[WRITING], 1)) == 0 { wrong("this is not a folder: ", o[WRITING]); return REFUSED } }
+    host(6, FILE, p[PROGRAM])
+    for i in 0 .. len(x) { host(6, i, x[i]) }
+    if len(y) > 0 { host(6, 4, y) }
+    return host(6, START, p[CODE])
+}
+
+# ---- What went wrong
+
+data REASONS = "it does not start with HB02\0it ends too early or is too long\0there is no such instruction\0a register or number that this instruction does not allow\0a function does not end with a jump or return\0a block that is missing or used twice\0a function that is missing\0a data item that is missing\0a power that is not allowed\0nothing reaches this instruction\0too little room to check it\0"
+data STOPS = "a value of the wrong kind\0a place, size or value outside its limits\0division by zero\0a number that does not fit in 64 bits\0no steps left\0no memory left\0too many calls inside calls\0a power said no\0too much output\0this cannot be changed: it is an input or part of the program\0"
+
+fn reason(w) {
+    t = REASONS
+    i = w - 1
+    if w > 31 { t = STOPS; i = w - 32 }
+    return nth(t, i)
+}
+# A report on offset * 256 + reason, in one text.
+fn report(p, how, r) {
+    b = bytes(2000)
+    n = add(b, 0, how)
+    n = add(b, n, " at offset ")
+    n = add(b, n, decimal(r >> 8))
+    n = add(b, n, ": ")
+    n = add(b, n, reason(r & 255))
+    if r & 255 == 9 {
+        # say which powers it wants
+        w = p[PROGRAM][4]
+        for i in 0 .. 8 { if w >> i & 1 != 0 { n = add(b, n, " "); n = add(b, n, powername(i)) } }
+    }
+    n = add(b, n, "\n")
+    l = line(p[LINES], r >> 8)
+    if l > 0 {
+        n = add(b, n, "line ")
+        n = add(b, n, decimal(l))
+        n = add(b, n, ": ")
+        n = add(b, n, trim(entry(p[LINES], l)))
+        n = add(b, n, "\n")
+    }
+    return b[0 : n]
+}
+# Puts d into b at n, as far as it fits. Returns the next place.
+fn add(b, n, d) {
+    if n + len(d) > len(b) { d = d[0 : len(b) - n] }
+    paste(b, n, d)
+    return n + len(d)
+}
+fn trim(d) {
+    i = 0
+    while i < len(d) { if d[i] > ' ' { break } i += 1 }
+    return d[i : len(d)]
+}
+# The line of the text an instruction comes from, or 0.
+fn line(t, offset) {
+    if kind(t) == 0 { return 0 }
+    at = 0
+    n = 0
+    best = 0
+    most = 0
+    while at < len(t) {
+        n += 1
+        k = get2(t, at)
+        if k <= offset and k > most { most = k; best = n }
+        at = at + 4 + get2(t, at + 2)
+    }
+    return best
+}
+fn entry(t, n) {
+    at = 0
+    while n > 1 { at = at + 4 + get2(t, at + 2); n -= 1 }
+    return t[at + 4 : at + 4 + get2(t, at + 2)]
+}
+
+# ---- Commands
+
+fn run(o) {
+    p = open(o, o[WORDS][0])
+    if kind(p) == 0 { return 2 }
+    n = o[COUNT] - 1
+    if n > 4 { return wrong("a program takes at most 4 inputs", "") }
+    x = list(n)
+    for i in 0 .. n {
+        x[i] = load(o[WORDS][i + 1])
+        if kind(x[i]) == 0 { return wrong("this file cannot be read: ", o[WORDS][i + 1]) }
+    }
+    k = ""
+    if len(p[PROGRAM]) > 5 { k = kept(o, p[PROGRAM][5]) }
+    if once(o, p, x, k) != 0 { return 1 }
+    out = host(6, OUTPUT)
+    write(1, out)
+    a = host(6, ANSWER)
+    if len(out) == 0 and kind(a) == 1 { write(1, decimal(a)); write(1, "\n") }
+    if kind(o[KEEP]) != 0 { if kind(write(o[KEEP], host(6, STATE))) == 0 { return wrong("this file cannot be written: ", o[KEEP]) } }
+    # An answer beside output is the exit status.
+    if len(out) > 0 and kind(a) == 1 { return a & 255 }
+    return 0
+}
+# The state a program keeps: n bytes, from a file if there is one.
+fn kept(o, n) {
+    k = bytes(n)
+    if kind(o[KEEP]) == 0 { return k }
+    d = read(o[KEEP])
+    if kind(d) == 2 { if len(d) == n { return d } }
+    return k
+}
+# Translates and runs. Says what went wrong, or returns 0.
+fn once(o, p, x, k) {
+    r = translate(p, o[POWERS], len(x), len(k) > 0)
+    if r != 0 { return complain(p, "refused", r) }
+    return over(p, launch(o, p, x, k))
+}
+fn over(p, e) {
+    if e == 0 { return 0 }
+    if e == STOPPED { return complain(p, "stopped", host(6, ANSWER)) }
+    if e == FAULT { wrong("a fault in ", p[NAME]) }
+    if e == 3 { wrong("its machine code was not received: ", p[NAME]) }
+    return 1
+}
+fn complain(p, how, r) {
+    notes(p)
+    say("humboldt: ")
+    say(p[NAME])
+    say(" ")
+    say(report(p, how, r))
+    return 1
+}
+
+fn make(o) {
+    name = o[WORDS][0]
+    p = open(o, name)
+    if kind(p) == 0 { return 2 }
+    r = translate(p, 255, 4, 1)
+    if r != 0 { return complain(p, "refused", r) }
+    if kind(p[TEXT]) == 0 { return wrong("this is a program already: ", name) }
+    if o[COUNT] > 1 { name = o[WORDS][1] }
+    dot = len(name)
+    for i in 0 .. len(name) { if name[i] == '.' { dot = i } if name[i] == '/' { dot = len(name) } }
+    name = join(name[0 : dot], ".hb", "")
+    if kind(write(name, p[PROGRAM])) == 0 { return wrong("this file cannot be written: ", name) }
+    # The notes are the text, and their first line names the program they belong to.
+    t = p[TEXT]
+    h = hash(p[PROGRAM])
+    if noted(t) != 0 { t = t[find(t, '\n', 0) + 1 : len(t)] }
+    if kind(write(notesname(name), join(join("# ", h, "\n"), t, ""))) == 0 { return wrong("this file cannot be written: ", notesname(name)) }
+    write(1, name)
+    write(1, ": ")
+    write(1, decimal(len(p[PROGRAM])))
+    write(1, " bytes\n")
+    return 0
+}
+# Does the text begin with a line that names a program?
+fn noted(t) {
+    if len(t) < 67 { return 0 }
+    if t[0] != '#' or t[1] != ' ' or t[66] != '\n' { return 0 }
+    for i in 2 .. 66 { if hexdigit(t[i]) < 0 { return 0 } }
+    return 1
+}
+
+fn code(o) {
+    p = open(o, o[WORDS][0])
+    if kind(p) == 0 { return 2 }
+    r = translate(p, 255, 4, 1)
+    if r != 0 { return complain(p, "refused", r) }
+    if o[COUNT] < 2 { write(1, p[CODE]); return 0 }
+    if kind(write(o[WORDS][1], p[CODE])) == 0 { return wrong("this file cannot be written: ", o[WORDS][1]) }
+    return 0
+}
+
+fn show(o) {
+    p = open(o, o[WORDS][0])
+    if kind(p) == 0 { return 2 }
+    r = translate(p, 255, 4, 1)
+    if r != 0 { return complain(p, "refused", r) }
+    notes(p)
+    if kind(p[TEXT]) == 2 and o[PLAIN] == 0 { put(p[TEXT]) } else { put(listed(p)) }
+    return 0
+}
+fn listed(p) {
+    cell(0x10000000, 1 << 40, 0)
+    host(6, 0, p[PROGRAM])
+    if kind(p[LINES]) == 2 { host(6, 1, p[LINES]) }
+    if host(6, START, 2) != 0 { return "this program cannot be shown" }
+    return host(6, OUTPUT)
+}
+
+# Once for each line of input, with the state kept from line to line.
+fn serve(o) {
+    p = open(o, o[WORDS][0])
+    if kind(p) == 0 { return 2 }
+    k = kept(o, p[PROGRAM][5])
+    r = translate(p, o[POWERS], 1, len(k) > 0)
+    if r != 0 { return complain(p, "refused", r) }
+    b = bytes(0x1000000)
+    n = 0
+    loop {
+        l = fill(b, n)
+        if l < 0 { break }
+        n = l & 0xffffffff
+        l = l >> 32
+        if again(o, p, b[0 : l - 1], k) > 2 { return 1 }
+        # The code is in its cell now. Without new code the same one runs again.
+        p[CODE] = nil
+        n = n - l
+        paste(b, 0, b[l : l + n])
+    }
+    if kind(o[KEEP]) != 0 { write(o[KEEP], k) }
+    return 0
+}
+fn one(d) {
+    x = list(1)
+    x[0] = d
+    return x
+}
+fn again(o, p, d, k) {
+    e = launch(o, p, one(d), k)
+    if e != 0 { over(p, e); return e }
+    write(1, host(6, OUTPUT))
+    if len(k) > 0 { paste(k, 0, host(6, STATE)) }
+    return 0
+}
+# Reads until b holds a whole line. n bytes are there already. Returns the length of the line << 32 | bytes in b,
+# or -1 at the end. The last line may lack its end.
+fn fill(b, n) {
+    at = 0
+    loop {
+        i = find(b[0 : n], '\n', at)
+        if i < n { return i + 1 << 32 | n }
+        at = n
+        m = more(b, n)
+        if m == n {
+            if n == 0 { return -1 }
+            b[n] = '\n'
+            return n + 1 << 32 | n + 1
+        }
+        n = m
+    }
+}
+fn more(b, n) {
+    d = read(0)
+    if n + len(d) >= len(b) { d = d[0 : len(b) - n - 1] }
+    paste(b, n, d)
+    return n + len(d)
+}
+
+# ---- Instructions as text. `make` turns this into the same bytes again.
+
+data OBJECTS = "get\0set\0count\0find\0cut\0paste\0read\0write\0"
+data COMPARE = "jlt\0jle\0jeq\0jne\0"
+data NUMBERS = "addi\0andi\0shli\0shri\0muli\0"
+data ARITHMETIC = "add\0sub\0mul\0div\0rem\0and\0or\0xor\0shl\0shr\0sar\0ror\0wadd\0wmul\0lt\0eq\0"
+data SIMPLE = "mov\0len\0newb\0newl\0kind\0"
+data REST = "bl\0ret\0ldi\0jz\0jnz\0dat\0put\0ldw\0\0\0\0call\0\0\0jeqi\0host\0"
+data WIDTH = 02 01 02 02 02 02 01 05 02 03 03 02 03 03 03 03
+# What follows by the high half: 1 r, 2 r and a number, 3 a number, 4 r and 32 bits, 5 x y, 6 x y z, 9 x y number, 11 r number number
+data FORM = 03 01 02 02 02 02 01 04 05 06 06 02 09 09 0b 09
+
+fn listing(f, lines) {
+    if f[5] > 0 { put("keep ", decimal(f[5]), "\n") }
+    if f[4] > 0 {
+        put("powers")
+        for i in 0 .. 8 { if f[4] >> i & 1 != 0 { put(" ", decimal(i)) } }
+        put("\n")
+    }
+    at = 7
+    for i in 0 .. f[6] {
+        n = get2(f, at)
+        put("data d", decimal(i), " = ")
+        quote(f[at + 2 : at + 2 + n])
+        put("\n")
+        at = at + 2 + n
+    }
+    n = 0
+    shown = 0
+    while f[at] != 255 {
+        b = f[at]
+        if b == 1 {
+            if n > 0 { put("}\n") }
+            put("\ncode f", decimal(n), " {\n")
+            n += 1
+            at += 1
+            continue
+        }
+        l = line(lines, at)
+        if l != shown {
+            shown = l
+            put("  # ", decimal(l), ": ", trim(entry(lines, l)), "\n")
+        }
+        if b != 2 { put("  ") }
+        put("  ")
+        instruction(f, at)
+        put("\n")
+        at = at + WIDTH[b >> 4]
+    }
+    put("}\n")
+    return 0
+}
+# Text i of those that each end with a zero byte.
+fn nth(t, i) {
+    at = 0
+    while i > 0 { at = find(t, 0, at) + 1; i -= 1 }
+    return t[at : find(t, 0, at)]
+}
+fn instruction(f, at) {
+    b = f[at]
+    h = b >> 4
+    form = FORM[h]
+    w = nth(REST, h)
+    if h == 8 { w = nth(SIMPLE, b & 15) }
+    if h == 9 { w = nth(ARITHMETIC, b & 15) }
+    if h == 10 { w = nth(OBJECTS, b & 15) }
+    if h == 12 { w = nth(COMPARE, b & 15) }
+    if h == 13 { w = nth(NUMBERS, b & 15) }
+    if b == 3 { w = "jmp" }
+    if b == 0xa4 { form = 7 }
+    if b == 0xa6 or b == 0xa7 { form = 8 }
+    put(w)
+    a = f[at + 1]
+    if form == 3 { digits(a); return 0 }
+    if form < 5 or form == 11 {
+        register(b)
+        if form == 1 { return 0 }
+        if h == 2 { a = (a ^ 128) - 128 }
+        if form == 4 { a = (get4(f, at + 1) ^ 0x80000000) - 0x80000000 }
+        digits(a)
+        if form == 11 { digits(f[at + 2]) }
+        return 0
+    }
+    register(a >> 4)
+    register(a)
+    if form == 5 { return 0 }
+    a = f[at + 2]
+    if form == 6 { register(a); return 0 }
+    if form == 9 {
+        if b == 0xd0 { a = (a ^ 128) - 128 }
+        if b == 0xf0 { digits(a >> 4); a = a & 15 }
+        digits(a)
+        return 0
+    }
+    register(a >> 4)
+    if form == 7 { register(a) } else { digits(a & 15) }
+}
+fn register(r) { put(" r", decimal(r & 15)) }
+fn digits(n) { put(" ", decimal(n)) }
+fn quote(d) {
+    put('"')
+    for i in 0 .. len(d) {
+        c = d[i]
+        if c == '"' or c == 92 { put(92, c) }
+        else if c < ' ' or c > 126 { put("\\x", hexpair(c)) }
+        else { put(c) }
+    }
+    put('"')
+}
+
+# ---- Hexadecimal and SHA-256
+
+data HEX = "0123456789abcdef"
+fn hexpair(c) {
+    o = bytes(2)
+    o[0] = HEX[c >> 4]
+    o[1] = HEX[c & 15]
+    return o
+}
+fn hexdigit(c) {
+    if c >= '0' and c <= '9' { return c - '0' }
+    c = (c | 32) - 'a'
+    if c < 0 or c > 5 { return -1 }
+    return c + 10
+}
+# Bytes from hexadecimal digits, or nothing if there is something else.
+fn unhex(d) {
+    o = bytes(len(d) / 2)
+    n = 0
+    h = -1
+    for i in 0 .. len(d) {
+        if d[i] <= ' ' { continue }
+        c = hexdigit(d[i])
+        if c < 0 { return "" }
+        if h < 0 { h = c } else { o[n] = h << 4 | c; n += 1; h = -1 }
+    }
+    if h >= 0 { return "" }
+    return o[0 : n]
+}
+fn tohex(d) {
+    o = bytes(len(d) * 2)
+    for i in 0 .. len(d) { o[i * 2] = HEX[d[i] >> 4]; o[i * 2 + 1] = HEX[d[i] & 15] }
+    return o
+}
+
+data K = 98 2f 8a 42 91 44 37 71 cf fb c0 b5 a5 db b5 e9 5b c2 56 39 f1 11 f1 59 a4 82 3f 92 d5 5e 1c ab 98 aa 07 d8 01 5b 83 12 be 85 31 24 c3 7d 0c 55 74 5d be 72 fe b1 de 80 a7 06 dc 9b 74 f1 9b c1 c1 69 9b e4 86 47 be ef c6 9d c1 0f cc a1 0c 24 6f 2c e9 2d aa 84 74 4a dc a9 b0 5c da 88 f9 76 52 51 3e 98 6d c6 31 a8 c8 27 03 b0 c7 7f 59 bf f3 0b e0 c6 47 91 a7 d5 51 63 ca 06 67 29 29 14 85 0a b7 27 38 21 1b 2e fc 6d 2c 4d 13 0d 38 53 54 73 0a 65 bb 0a 6a 76 2e c9 c2 81 85 2c 72 92 a1 e8 bf a2 4b 66 1a a8 70 8b 4b c2 a3 51 6c c7 19 e8 92 d1 24 06 99 d6 85 35 0e f4 70 a0 6a 10 16 c1 a4 19 08 6c 37 1e 4c 77 48 27 b5 bc b0 34 b3 0c 1c 39 4a aa d8 4e 4f ca 9c 5b f3 6f 2e 68 ee 82 8f 74 6f 63 a5 78 14 78 c8 84 08 02 c7 8c fa ff be 90 eb 6c 50 a4 f7 a3 f9 be f2 78 71 c6
+data FIRST = 67 e6 09 6a 85 ae 67 bb 72 f3 6e 3c 3a f5 4f a5 7f 52 0e 51 8c 68 05 9b ab d9 83 1f 19 cd e0 5b
+fn hash(d) {
+    h = bytes(32)
+    paste(h, 0, FIRST)
+    w = bytes(256)
+    n = len(d)
+    i = 0
+    while i + 64 <= n { block(h, w, d, i); i += 64 }
+    # The rest, a 1 bit, zeros and the length in bits.
+    t = bytes(128)
+    r = n - i
+    paste(t, 0, d[i : n])
+    t[r] = 0x80
+    e = 64
+    if r > 55 { e = 128 }
+    set4b(t, e - 4, n * 8)
+    set4b(t, e - 8, n >> 29)
+    block(h, w, t, 0)
+    if e == 128 { block(h, w, t, 64) }
+    for i in 0 .. 8 { set4b(h, i * 4, get4(h, i * 4)) }
+    return tohex(h)
+}
+fn block(h, w, d, at) {
+    i = 0
+    while i < 64 { set4(w, i, get4b(d, at + i)); i = i + 4 }
+    while i < 256 {
+        a = get4(w, i - 60)
+        b = get4(w, i - 8)
+        s = (ror(a, 7) ^ ror(a, 18) ^ a >> 3) + (ror(b, 17) ^ ror(b, 19) ^ b >> 10)
+        set4(w, i, s + get4(w, i - 64) + get4(w, i - 28))
+        i = i + 4
+    }
+    rounds(h, w)
+}
+fn rounds(h, w) {
+    a = get4(h, 0)
+    b = get4(h, 4)
+    c = get4(h, 8)
+    d = get4(h, 12)
+    e = get4(h, 16)
+    f = get4(h, 20)
+    g = get4(h, 24)
+    j = get4(h, 28)
+    i = 0
+    while i < 256 {
+        t = j + (ror(e, 6) ^ ror(e, 11) ^ ror(e, 25)) + (e & f ^ (e ^ 0xffffffff) & g) + get4(K, i) + get4(w, i)
+        j = g
+        g = f
+        f = e
+        e = wadd(d, t)
+        t = t + (ror(a, 2) ^ ror(a, 13) ^ ror(a, 22)) + (a & b ^ a & c ^ b & c)
+        d = c
+        c = b
+        b = a
+        a = wadd(t, 0)
+        i = i + 4
+    }
+    set4(h, 0, get4(h, 0) + a)
+    set4(h, 4, get4(h, 4) + b)
+    set4(h, 8, get4(h, 8) + c)
+    set4(h, 12, get4(h, 12) + d)
+    set4(h, 16, get4(h, 16) + e)
+    set4(h, 20, get4(h, 20) + f)
+    set4(h, 24, get4(h, 24) + g)
+    set4(h, 28, get4(h, 28) + j)
+}
+
+# ---- A tool server for AI models: one JSON message on each line. Every run gets fresh memory.
+
+data VERSION = "2026-07-28"
+data OLDER = "2025-11-25\02025-06-18\02025-03-26\0"
+data ABOUT = "Humboldt runs small programs in a confined machine: no files, no network, limited steps and memory. Call table first: it is one page and enough to write programs. A mistake is reported with its line."
+data TOOLS = "{\"name\":\"table\",\"description\":\"How to write Humboldt programs, one page.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},
+{\"name\":\"run\",\"description\":\"Check a program and run it once. Returns its output, or its answer if it writes nothing.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"program\":{\"type\":\"string\",\"description\":\"The text of a program, or its bytes in hexadecimal\"},\"input\":{\"type\":\"string\",\"description\":\"Text for the first parameter of main\"},\"input_hex\":{\"type\":\"string\",\"description\":\"The same as bytes in hexadecimal\"},\"steps\":{\"type\":\"integer\",\"description\":\"Step limit. The default is 1000000000\"}},\"required\":[\"program\"]}},
+{\"name\":\"make\",\"description\":\"Turn the text of a program into its bytes.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"program\":{\"type\":\"string\"}},\"required\":[\"program\"]}},
+{\"name\":\"show\",\"description\":\"Show the instructions of a program with their lines.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"program\":{\"type\":\"string\"}},\"required\":[\"program\"]}}"
+
+fn server(o) {
+    s = list(o[COUNT])
+    for i in 0 .. len(s) {
+        p = open(o, o[WORDS][i])
+        if kind(p) == 0 { return 2 }
+        r = translate(p, o[POWERS], 1, 0)
+        if r != 0 { return complain(p, "refused", r) }
+        notes(p)
+        s[i] = p
+    }
+    b = bytes(0x1000000)
+    n = 0
+    loop {
+        l = fill(b, n)
+        if l < 0 { return 0 }
+        n = l & 0xffffffff
+        l = l >> 32
+        message(o, s, b[0 : l - 1])
+        n = n - l
+        paste(b, 0, b[l : l + n])
+    }
+}
+# The reply grows in r: the bytes, and how many there are.
+fn say2(r, d) {
+    n = r[1]
+    if n + len(d) > len(r[0]) { r[0] = join(r[0], bytes(len(r[0]) + len(d)), "") }
+    paste(r[0], n, d)
+    r[1] = n + len(d)
+}
+fn message(o, s, j) {
+    r = list(2)
+    r[0] = bytes(4096)
+    r[1] = 0
+    say2(r, "{\"jsonrpc\":\"2.0\",\"id\":")
+    m = nil
+    if len(j) > 0 { if j[blank(j, 0)] == '{' and past(j, 0) > 0 { m = text(j, member(j, 0, "method")) } }
+    if kind(m) == 0 { say2(r, "null"); failed(r, -32700, "this is not a JSON request") }
+    else {
+        i = member(j, 0, "id")
+        # a notification gets no answer
+        if i < 0 { return 0 }
+        say2(r, j[i : past(j, i)])
+        method(o, s, r, list3(j, m, member(j, 0, "params")))
+    }
+    say2(r, "}\n")
+    write(1, r[0][0 : r[1]])
+}
+fn list3(a, b, c) {
+    l = list(3)
+    l[0] = a
+    l[1] = b
+    l[2] = c
+    return l
+}
+fn failed(r, code, why) {
+    say2(r, ",\"error\":{\"code\":")
+    say2(r, decimal(code))
+    say2(r, ",\"message\":")
+    string(r, why)
+    say2(r, "}")
+}
+fn method(o, s, r, q) {
+    j = q[0]
+    m = q[1]
+    p = q[2]
+    v = text(j, member(j, member(j, p, "_meta"), "io.modelcontextprotocol/protocolVersion"))
+    if kind(v) == 2 { if v != VERSION { failed(r, -32022, join("this server speaks ", VERSION, "")); return 0 } }
+    if m == "ping" { say2(r, ",\"result\":{}"); return 0 }
+    if m == "initialize" {
+        v = text(j, member(j, p, "protocolVersion"))
+        w = nth(OLDER, 0)
+        if kind(v) == 2 { for i in 1 .. 3 { if nth(OLDER, i) == v { w = v } } }
+        say2(r, ",\"result\":{\"protocolVersion\":")
+        string(r, w)
+        say2(r, ",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"humboldt\",\"version\":\"0.2.0\"},\"instructions\":")
+        string(r, ABOUT)
+        say2(r, "}")
+        return 0
+    }
+    if m == "server/discover" {
+        say2(r, ",\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[")
+        string(r, VERSION)
+        say2(r, "],\"capabilities\":{\"tools\":{}},\"ttlMs\":0,\"cacheScope\":\"private\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"humboldt\",\"version\":\"0.2.0\"}},\"instructions\":")
+        string(r, ABOUT)
+        say2(r, "}")
+        return 0
+    }
+    if m == "tools/list" { tools(s, r); return 0 }
+    if m == "tools/call" { call(o, s, r, q); return 0 }
+    failed(r, -32601, join("there is no method ", m, ""))
+}
+fn tools(s, r) {
+    say2(r, ",\"result\":{\"resultType\":\"complete\",\"ttlMs\":0,\"cacheScope\":\"private\",\"tools\":[")
+    # Line ends inside the list would end the message.
+    t = TOOLS
+    at = 0
+    while at < len(t) {
+        e = find(t, '\n', at)
+        say2(r, t[at : e])
+        at = e + 1
+    }
+    for i in 0 .. len(s) {
+        say2(r, ",{\"name\":")
+        string(r, toolname(s[i]))
+        say2(r, ",\"description\":")
+        string(r, about(s[i]))
+        say2(r, ",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"input\":{\"type\":\"string\"},\"input_hex\":{\"type\":\"string\"}}}}")
+    }
+    say2(r, "]}")
+}
+# The name of its file without folders and ending.
+fn toolname(p) {
+    n = p[NAME]
+    a = 0
+    e = len(n)
+    for i in 0 .. len(n) { if n[i] == '/' { a = i + 1; e = len(n) } if n[i] == '.' { e = i } }
+    return n[a : e]
+}
+# The first comment in its text that is not the line that names the program.
+fn about(p) {
+    t = p[TEXT]
+    if kind(t) == 0 { return "A stored program." }
+    if noted(t) != 0 { t = t[67 : len(t)] }
+    if len(t) == 0 { return "A stored program." }
+    if t[0] != '#' { return "A stored program." }
+    return trim(t[1 : find(t, '\n', 0)])
+}
+
+fn call(o, s, r, q) {
+    j = q[0]
+    name = text(j, member(j, q[2], "name"))
+    a = member(j, q[2], "arguments")
+    if kind(name) == 0 { failed(r, -32602, "a tool has a name"); return 0 }
+    if name == "table" { result(r, host(6, PART, PAGE), 0); return 0 }
+    p = nil
+    for i in 0 .. len(s) { if toolname(s[i]) == name { p = s[i] } }
+    own = kind(p)
+    if own == 0 {
+        if name != "run" and name != "make" and name != "show" { failed(r, -32602, join("there is no tool ", name, "")); return 0 }
+        t = text(j, member(j, a, "program"))
+        if kind(t) == 0 { failed(r, -32602, "program has to be text"); return 0 }
+        p = understood(t)
+        p[NAME] = "the program"
+        if p[PROGRAM] == 0 { result(r, join(join("line ", decimal(p[CODE]), ": "), p[LINES], "\n"), 1); return 0 }
+        e = translate(p, 0, 1, 0)
+        if e != 0 { result(r, report(p, "refused", e), 1); return 0 }
+    }
+    if name == "make" { result(r, join(join(tohex(p[PROGRAM]), "\n", decimal(len(p[PROGRAM]))), " bytes, SHA-256 ", hash(p[PROGRAM])), 0); return 0 }
+    if name == "show" { result(r, listed(p), 0); return 0 }
+    x = text(j, member(j, a, "input"))
+    if kind(x) == 0 {
+        x = text(j, member(j, a, "input_hex"))
+        if kind(x) == 0 { x = "" } else { x = unhex(x) }
+    }
+    k = o[POWERS]
+    n = o[STEPS]
+    if own == 0 {
+        o[POWERS] = 0
+        i = member(j, a, "steps")
+        if i > 0 { if whole(j[i : past(j, i)]) != 0 { o[STEPS] = number(j[i : past(j, i)]) } }
+    }
+    e = launch(o, p, one(x), "")
+    o[POWERS] = k
+    o[STEPS] = n
+    ended(r, p, e)
+}
+fn ended(r, p, e) {
+    if e == STOPPED { result(r, report(p, "stopped", host(6, ANSWER)), 1); return 0 }
+    if e != 0 { result(r, "a fault, or its machine code was not received", 1); return 0 }
+    d = host(6, OUTPUT)
+    a = host(6, ANSWER)
+    if len(d) == 0 and kind(a) == 1 { d = decimal(a) }
+    if readable(d) == 0 { d = join("in hexadecimal: ", tohex(d), "") }
+    result(r, d, 0)
+}
+fn result(r, d, bad) {
+    say2(r, ",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":")
+    string(r, d)
+    if bad { say2(r, "}],\"isError\":true}") } else { say2(r, "}],\"isError\":false}") }
+}
+
+# ---- JSON. A place in j is given by an offset, and -1 means there is nothing.
+
+fn blank(j, at) {
+    while at < len(j) - 1 { if j[at] > ' ' { break } at += 1 }
+    return at
+}
+# The end of the value that starts here, or -1.
+fn past(j, at) {
+    d = 0
+    at = blank(j, at)
+    loop {
+        if at >= len(j) { return -1 }
+        c = j[at]
+        if c == '"' {
+            at += 1
+            loop {
+                if at >= len(j) { return -1 }
+                c = j[at]
+                at += 1
+                if c == '"' { break }
+                if c == 92 { at += 1 }
+            }
+        }
+        else if c == '{' or c == '[' { d += 1; at += 1 }
+        else if c == '}' or c == ']' { d -= 1; at += 1; if d < 0 { return -1 } }
+        else if d == 0 {
+            a = at
+            while at < len(j) { if count(",]} \r\n\t", j[at]) != 0 { break } at += 1 }
+            if at == a { return -1 }
+            return at
+        }
+        else { at += 1 }
+        if d == 0 { return at }
+    }
+}
+# Where the value of a member of the object at this place starts.
+fn member(j, at, name) {
+    if at < 0 { return -1 }
+    at = blank(j, at)
+    if j[at] != '{' { return -1 }
+    loop {
+        at = blank(j, at + 1)
+        if j[at] != '"' { return -1 }
+        e = past(j, at)
+        k = text(j, at)
+        at = blank(j, e)
+        if j[at] != ':' { return -1 }
+        at = blank(j, at + 1)
+        if k == name { return at }
+        at = past(j, at)
+        if at < 0 { return -1 }
+        at = blank(j, at)
+        if j[at] != ',' { return -1 }
+    }
+}
+# The text in quotes at this place, or nil.
+fn text(j, at) {
+    if at < 0 { return nil }
+    if j[at] != '"' { return nil }
+    e = past(j, at) - 1
+    at += 1
+    o = bytes(e - at)
+    n = 0
+    while at < e {
+        c = j[at]
+        at += 1
+        if c == 92 {
+            c = j[at]
+            at += 1
+            if c == 'u' {
+                if at + 4 > e { return nil }
+                c = four(j, at)
+                at += 4
+                if c >> 10 == 0x36 and at + 6 <= e { c = (c & 1023) << 10 | four(j, at + 2) & 1023; c += 0x10000; at += 6 }
+                n = character(o, n, c)
+                continue
+            }
+            i = find("nrtbf", c, 0)
+            if i < 5 { c = "\n\r\t\x08\x0c"[i] }
+        }
+        o[n] = c
+        n += 1
+    }
+    return o[0 : n]
+}
+fn four(j, at) { return hexdigit(j[at]) << 12 | hexdigit(j[at + 1]) << 8 | hexdigit(j[at + 2]) << 4 | hexdigit(j[at + 3]) & 0xffff }
+# The bytes of a character in UTF-8. Returns the next place.
+fn character(o, n, c) {
+    c = c & 0x1fffff
+    if c < 128 { o[n] = c; return n + 1 }
+    k = 1
+    if c > 0x7ff { k = 2 }
+    if c > 0xffff { k = 3 }
+    o[n] = (0xff00 >> k + 1 | c >> k * 6) & 255
+    for i in 0 .. k { o[n + 1 + i] = 128 | c >> (k - 1 - i) * 6 & 63 }
+    return n + 1 + k
+}
+fn string(r, d) {
+    o = bytes(len(d) * 6 + 2)
+    o[0] = '"'
+    n = 1
+    for i in 0 .. len(d) {
+        c = d[i]
+        if c == '"' or c == 92 { o[n] = 92; n += 1; o[n] = c; n += 1 }
+        else if c == '\n' { o[n] = 92; o[n + 1] = 'n'; n += 2 }
+        else if c < ' ' { paste(o, n, "\\u00"); paste(o, n + 4, hexpair(c)); n += 6 }
+        else { o[n] = c; n += 1 }
+    }
+    o[n] = '"'
+    say2(r, o[0 : n + 1])
+}
+# Is this text in UTF-8?
+fn readable(d) {
+    i = 0
+    while i < len(d) {
+        c = d[i]
+        i += 1
+        if c < 128 { continue }
+        if c < 0xc2 or c > 0xf4 { return 0 }
+        k = 1 + (c > 0xdf) + (c > 0xef)
+        if i + k > len(d) { return 0 }
+        e = d[i]
+        if c == 0xe0 and e < 0xa0 or c == 0xed and e > 0x9f or c == 0xf0 and e < 0x90 or c == 0xf4 and e > 0x8f { return 0 }
+        while k > 0 { if d[i] >> 6 != 2 { return 0 } i += 1; k -= 1 }
+    }
+    return 1
+}

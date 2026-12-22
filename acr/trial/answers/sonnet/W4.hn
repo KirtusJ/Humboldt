@@ -1,0 +1,23 @@
+# 282f3507eff18cad9986d03fe2a3d505ff50122de55eaa33a55558825d1bb23e
+# Unpacks literal pieces and back-copies.
+fn main(t) {
+    out = bytes(3000)
+    n = 0
+    i = 0
+    while i < len(t) {
+        c = t[i]
+        if c < 128 {
+            paste(out, n, t[i + 1 : i + c + 2])
+            n += c + 1
+            i += c + 2
+        } else {
+            from = n - t[i + 1] - 1
+            for j in 0 .. c - 125 {
+                out[n] = out[from + j]
+                n += 1
+            }
+            i += 2
+        }
+    }
+    return out[0 : n]
+}

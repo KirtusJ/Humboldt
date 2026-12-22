@@ -1,0 +1,19 @@
+# 6051e5b4902517e37e0bb51fd6fbcbb88fe9b53ee7182955656e9a2a05c3b63b
+# Writes Emperor's machine code for "this unsigned number is at most N".
+# Input: N in decimal, from 0 to 4294967294. Output: a complete x86-64 function, 8 or 11 bytes.
+# For 10 the output is the borrow.bin of Emperor's first example.
+fn main(text) {
+    n = number(text)
+    e = len(text)
+    if e > 0 { if text[e - 1] == '\n' { e -= 1 } }
+    if e == 0 or decimal(n) != text[0 : e] or n > 4294967294 or n < 0 { put("a number from 0 to 4294967294\n") return 1 }
+    # The code compares with N + 1: cmp edi, k   sbb eax, eax   neg eax   ret
+    k = n + 1
+    b = bytes(4)
+    set4(b, 0, k)
+    # One signed byte is enough if it gives the same number back.
+    if ((k ^ 0x80) - 0x80 & 0xffffffff) == k and k < 128 or k > 0xffffff7f { put("\x83\xff", b[0 : 1]) }
+    else { put("\x81\xff", b) }
+    put("\x19\xc0\xf7\xd8\xc3")
+    return 0
+}

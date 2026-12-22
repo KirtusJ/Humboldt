@@ -1,0 +1,1573 @@
+# 8c7def2e8df136b882683ea403d491be5b94087b1e213c5d1c50ef7857cf674d
+# Turns text into a Humboldt program.
+# The answer is the length of the program, and the output is the program and then its notes: for each line of
+# the text the offset it led to or 0, u16, its length, u16, and the line. If the text has a mistake, the answer
+# is minus the line, and the output says what is wrong.
+
+# Words with a meaning. Their place here is their number. Only the first 14 cannot be used as names.
+data WORDS = "if else while loop for break continue return fn and or not nil code in const data keep powers put paste set2 set4 set8 set2b set4b get2 get4 get8 get2b get4b len bytes list kind sar ror wadd wmul count find host time random log read write command main mov newb newl add sub mul div rem xor shl shr lt eq get set cut call jlt jle jeq jne addi andi shli shri muli jeqi ret ldi jz jnz dat ldw bl jmp\n"
+const IF = 0
+const ELSE = 1
+const WHILE = 2
+const LOOP = 3
+const FOR = 4
+const BREAK = 5
+const CONTINUE = 6
+const RETURN = 7
+const FN = 8
+const AND = 9
+const OR = 10
+const NOT = 11
+const NIL = 12
+const CODE = 13
+const IN = 14
+const CONST = 15
+const DATA = 16
+const KEEP = 17
+const POWERS = 18
+const PUT = 19
+const PASTE = 20
+const SET2 = 21
+const GET2 = 26
+const LEN = 31
+const SAR = 35
+const FIND = 40
+const HOST = 41
+const TIME = 42
+const MAIN = 48
+const KNOWN = 84
+
+# Functions any text can use. They are added when it does.
+data LIBRARY = "
+fn decimal(n) {
+    o = bytes(20)
+    i = 20
+    m = n
+    loop {
+        i = i - 1
+        d = m % 10
+        if d < 0 { d = 0 - d }
+        o[i] = d + 48
+        m = m / 10
+        if m == 0 { break }
+    }
+    if n < 0 { i = i - 1; o[i] = 45 }
+    return o[i : 20]
+}
+fn number(b) {
+    n = 0
+    i = 0
+    s = 0
+    if len(b) > 0 { if b[0] == 45 { s = 1; i = 1 } }
+    while i < len(b) {
+        d = b[i] - 48
+        if d < 0 or d > 9 { break }
+        n = n * 10 + d
+        i = i + 1
+    }
+    if s == 1 { return 0 - n }
+    return n
+}
+"
+
+# Parts of the work area s.
+const SRC = 0       # words, text and library in one
+const TOK = 1       # 16 bytes for each token: start u32, kind u8, operator u8, name u16, value or end u64
+const SYM = 2       # 24 bytes for each name, below
+const HASH = 3      # names by hash, u16 and 1 more
+const RAW = 4       # the function being made. Blocks have numbers of two bytes here
+const FROM = 5      # for each of its offsets the place in the text, u32
+const OUT = 6       # finished code
+const OFROM = 7     # the same for it
+const ITEMS = 8     # data items with their lengths
+const FNS = 9       # 8 bytes for each function in the text: token u32, number u8, parameters u8
+const ORDER = 10    # 2 bytes for each number: its place in FNS
+const ENDS = 11     # for each register the token after which its variable is not used, u32
+const P = 12        # the token to read next
+const AT = 13       # length of RAW
+const USED = 14     # registers in use, one bit each
+const VARS = 15     # those that hold variables
+const BLOCKS = 16
+const NUM = 17      # the value of a constant expression
+const ERR = 18
+const WHERE = 19    # the token of the mistake
+const OAT = 20      # length of OUT
+const IAT = 21      # length of ITEMS
+const NITEMS = 22
+const NSYM = 23
+const NFN = 24
+const NUMBERED = 25
+const KEPT = 26
+const POWER = 27
+const CLOSED = 28   # 1 behind a jump or a return
+const LIB = 29      # where the library starts in the text
+const STATE = 30    # the name of the kept state, or nothing
+const COUNTERS = 31 # registers of the variables of `for` loops around this place
+# Parts of a name.
+const START = 0     # u32
+const SIZE = 4      # u16
+const WHAT = 6      # 0 nothing, 2 constant, 3 data, 4 function
+const REG = 7       # register of the variable and 1 more
+const INDEX = 8     # u16
+const LAST = 12     # token of its last use in this function, u32
+const VALUE = 16    # u64
+# Kinds of tokens.
+const END = 0
+const WORD = 1
+const NUMBER = 2
+const TEXT = 3
+const OPER = 5
+# No register: the value is a constant.
+const FIXED = 16
+
+# Operators of two characters: the characters and the number of the pair.
+data PAIRS = "==\x01!=\x02<=\x03>=\x04<<\x05>>\x06..\x07"
+const EQ = 1
+const NE = 2
+const LE = 3
+const GE = 4
+# Binary operators: the operator, the instruction, how tightly it binds.
+data BINARY = "|\x96\x01^\x97\x02&\x95\x03\x05\x98\x04\x06\x99\x04+\x90\x05-\x91\x05*\x92\x06/\x93\x06%\x94\x06"
+fn main(text) {
+    s = list(32)
+    n = len(WORDS) + len(text) + 1
+    t = bytes(n + len(LIBRARY))
+    paste(t, 0, WORDS)
+    paste(t, len(WORDS), text)
+    t[n - 1] = 10
+    paste(t, n, LIBRARY)
+    s[SRC] = t
+    s[LIB] = n
+    s[ERR] = 0
+    s[NUM] = 0
+    s[NSYM] = 0
+    s[P] = 0
+    lex(s)
+    if s[ERR] == 0 { program(s, n) }
+    if s[ERR] != 0 { return mistake(s) }
+    return finish(s, text)
+}
+
+# ---- Tokens
+
+fn lex(s) {
+    t = s[SRC]
+    n = len(t)
+    # There are at most n tokens. Behind them everything reads as the end.
+    o = bytes(n * 16 + 0x10000)
+    s[TOK] = o
+    s[SYM] = bytes(n * 12 + 48)
+    s[HASH] = bytes(16384)
+    k = 0
+    at = 0
+    loop {
+        at = blank(t, at)
+        set4(o, k, at)
+        if at == n { return 0 }
+        s[P] = k / 16
+        at = token(s, t, at, k)
+        if at == 0 { return 0 }
+        k = k + 16
+    }
+}
+# Past blanks and comments.
+fn blank(t, at) {
+    while at < len(t) {
+        c = t[at]
+        if c == '#' { at = find(t, '\n', at) }
+        else if c > ' ' { return at }
+        else { at = at + 1 }
+    }
+    return at
+}
+# 1 a letter, 2 a digit
+fn letter(c) {
+    if c >= '0' and c <= '9' { return 2 }
+    if c == '_' { return 1 }
+    c = c | 32
+    return c >= 'a' and c <= 'z'
+}
+fn word(t, at) {
+    while at < len(t) { if letter(t[at]) == 0 { break } at = at + 1 }
+    return at
+}
+
+# Writes the token at k. Returns where it ends, or 0 after a mistake.
+fn token(s, t, at, k) {
+    o = s[TOK]
+    c = t[at]
+    kind = letter(c)
+    if kind == 1 {
+        e = word(t, at)
+        o[k + 4] = WORD
+        set2(o, k + 6, name(s, at, e))
+        return e
+    }
+    if kind == 2 {
+        e = word(t, at)
+        o[k + 4] = NUMBER
+        set8(o, k + 8, digits(t, at, e))
+        return e
+    }
+    if c == '"' {
+        o[k + 4] = TEXT
+        e = at + 1
+        loop {
+            if e >= len(t) { return fail(s, "this text in quotes has no end") }
+            c = t[e]
+            if c == '"' { break }
+            e = e + 1
+            if c == 92 { e = e + 1 }
+        }
+        set8(o, k + 8, e)
+        return e + 1
+    }
+    if c == 39 {
+        o[k + 4] = NUMBER
+        e = char(t, at + 1)
+        set8(o, k + 8, e & 255)
+        e = e >> 8
+        if e >= len(t) { return fail(s, "a character in quotes: 'a' or '\\n'") }
+        if t[e] != 39 { return fail(s, "a character in quotes: 'a' or '\\n'") }
+        return e + 1
+    }
+    o[k + 4] = OPER
+    if at + 1 < len(t) {
+        kind = pair(c, t[at + 1])
+        if kind != 0 { o[k + 5] = kind; return at + 2 }
+    }
+    o[k + 5] = c
+    if count("+-*/%&|^~<>=(){}[],:;", c) == 0 { return fail(s, "a character that has no meaning here") }
+    return at + 1
+}
+fn pair(c, d) {
+    i = 0
+    while i < len(PAIRS) {
+        if PAIRS[i] == c and PAIRS[i + 1] == d { return PAIRS[i + 2] }
+        i = i + 3
+    }
+    # += and its kind
+    if d == '=' and count("+-*/%&|^", c) != 0 { return c | 128 }
+    return 0
+}
+# A number, or -1 if these letters are none.
+fn digits(t, at, e) {
+    b = 10
+    if e - at > 2 { if t[at] == '0' and t[at + 1] | 32 == 'x' { b = 16; at = at + 2 } }
+    n = 0
+    while at < e {
+        d = hex(t[at])
+        if d >= b or d < 0 or n >= 1 << 59 { return 0 - 1 }
+        n = n * b + d
+        at = at + 1
+    }
+    return n
+}
+fn hex(c) {
+    if c >= '0' and c <= '9' { return c - '0' }
+    c = (c | 32) - 'a'
+    if c < 0 or c > 5 { return 0 - 1 }
+    return c + 10
+}
+# The character at this place and, times 256, the place after it.
+fn char(t, at) {
+    if at >= len(t) { return at << 8 }
+    c = t[at]
+    if c != 92 or at + 1 >= len(t) { return at + 1 << 8 | c }
+    c = t[at + 1]
+    if c == 'x' and at + 3 < len(t) { return at + 4 << 8 | hex(t[at + 2]) << 4 & 0xf0 | hex(t[at + 3]) & 15 }
+    if c == 'n' { c = 10 }
+    if c == 't' { c = 9 }
+    if c == 'r' { c = 13 }
+    if c == '0' { c = 0 }
+    return at + 2 << 8 | c
+}
+
+# The number of the name between these places.
+fn name(s, a, e) {
+    t = s[SRC]
+    y = s[SYM]
+    h = 5381
+    i = a
+    while i < e { h = wmul(h, 33) ^ t[i]; i = i + 1 }
+    h = h ^ h >> 13
+    loop {
+        h = h & 8191
+        k = get2(s[HASH], h * 2)
+        if k == 0 { break }
+        i = k * 24 - 24
+        if get2(y, i + SIZE) == e - a { if t[get4(y, i) : get4(y, i) + e - a] == t[a : e] { return k - 1 } }
+        h = h + 1
+    }
+    k = s[NSYM]
+    if k > 6000 { fail(s, "too many different names"); return 0 }
+    s[NSYM] = k + 1
+    set2(s[HASH], h * 2, k + 1)
+    i = k * 24
+    set4(y, i, a)
+    set2(y, i + SIZE, e - a)
+    return k
+}
+
+# The first mistake counts. Reading goes on at the end, where everything stops.
+fn fail(s, why) {
+    if s[ERR] == 0 {
+        s[ERR] = why
+        s[WHERE] = s[P]
+    }
+    s[P] = len(s[SRC])
+    return 0
+}
+
+# ---- Reading tokens
+
+# The token to read: its operator if it is one, 256 and its number if it is a word, 0 at the end, 255 for the rest.
+fn peek(s) { return look(s, s[P]) }
+fn look(s, p) {
+    o = s[TOK]
+    p = p * 16
+    k = o[p + 4]
+    if k == OPER { return o[p + 5] }
+    if k == WORD { return 256 + get2(o, p + 6) }
+    if k == END { return 0 }
+    return 255
+}
+fn step(s) { if peek(s) != 0 { s[P] = s[P] + 1 } }
+# 1 and one further if this is the token to read.
+fn is(s, k) {
+    if peek(s) != k { return 0 }
+    s[P] = s[P] + 1
+    return 1
+}
+fn need(s, k) {
+    if is(s, k) == 0 {
+        w = "expected ?"
+        if k == 7 { w = "expected .." }
+        t = bytes(len(w))
+        paste(t, 0, w)
+        if k > 7 { t[9] = k }
+        fail(s, t)
+    }
+}
+fn value(s) { return get8(s[TOK], s[P] * 16 + 8) }
+# The token after the one that closes the bracket at p.
+fn match(s, p) {
+    d = 0
+    loop {
+        k = look(s, p)
+        if k == 0 { return p }
+        if k == '(' or k == '[' or k == '{' { d = d + 1 }
+        if k == ')' or k == ']' or k == '}' { d = d - 1; if d < 1 { return p + 1 } }
+        p = p + 1
+    }
+}
+# Part i of a name.
+fn part(s, y, i) { return s[SYM][y * 24 + i] }
+
+# ---- The text as a whole
+
+fn program(s, n) {
+    s[RAW] = bytes(n * 6 + 64)
+    s[FROM] = bytes(n * 24 + 256)
+    s[OUT] = bytes(0x10000)
+    s[OFROM] = bytes(0x40000)
+    s[ITEMS] = bytes(0x10000)
+    s[FNS] = bytes(8192)
+    s[ORDER] = bytes(512)
+    s[ENDS] = bytes(64)
+    s[NFN] = 0
+    s[NUMBERED] = 0
+    s[OAT] = 0
+    s[IAT] = 0
+    s[NITEMS] = 0
+    s[KEPT] = 0
+    s[STATE] = 0 - 1
+    s[POWER] = 0
+    s[USED] = 0
+    s[VARS] = 0
+    s[AT] = 0
+    s[P] = KNOWN
+    # The function named main comes first.
+    p = KNOWN
+    while look(s, p) != 0 {
+        if look(s, p) == 256 + FN { if look(s, p + 1) == 256 + MAIN { s[P] = p; declare(s); break } }
+        p = p + 1
+    }
+    if s[ERR] == 0 { s[P] = KNOWN }
+    while peek(s) != 0 { declare(s) }
+    if s[NUMBERED] == 0 { fail(s, "there is no function"); s[WHERE] = KNOWN }
+    i = 0
+    while i < s[NUMBERED] {
+        if s[ERR] == 0 { function(s, get2(s[ORDER], i * 2)) }
+        i = i + 1
+    }
+}
+
+fn declare(s) {
+    k = peek(s) - 256
+    p = s[P]
+    s[P] = p + 1
+    if k == FN or k == CODE { header(s, p); return 0 }
+    if k == KEEP {
+        # keep state 8: main finds 8 bytes that last from run to run in the variable state
+        if peek(s) > 255 { s[STATE] = peek(s) - 256; s[P] = p + 2 }
+        s[KEPT] = constant(s)
+        if s[KEPT] < 1 or s[KEPT] > 255 { fail(s, "a program can keep 1 to 255 bytes") }
+        return 0
+    }
+    if k == POWERS {
+        while peek(s) == 255 { s[POWER] = s[POWER] | 1 << (value(s) & 7); step(s) }
+        return 0
+    }
+    if k != CONST and k != DATA { s[P] = p; fail(s, "expected fn, const, data or keep"); return 0 }
+    y = fresh(s, k - CONST + 2)
+    need(s, '=')
+    if s[ERR] != 0 { return 0 }
+    if k == CONST { set8(s[SYM], y + VALUE, constant(s)); return 0 }
+    p = s[P]
+    set2(s[SYM], y + INDEX, item(s, bits(s), 0))
+}
+# The value of a constant expression.
+fn constant(s) {
+    if level(s, 1, FIXED) != FIXED { fail(s, "expected a constant") }
+    return s[NUM]
+}
+# A name that gets a meaning here. Returns its place.
+fn fresh(s, what) {
+    y = peek(s) - 256
+    if y < 0 { fail(s, "expected a name"); return 0 }
+    if y < CODE or part(s, y, WHAT) != 0 { fail(s, "this name already has a meaning"); return 0 }
+    s[P] = s[P] + 1
+    s[SYM][y * 24 + WHAT] = what
+    return y * 24
+}
+fn header(s, p) {
+    t = s[TOK]
+    own = get4(t, p * 16) < s[LIB]
+    y = peek(s) - 256
+    if y >= 0 {
+        # main, which was first, or a name of the library that the text uses too
+        if part(s, y, WHAT) != 0 and (y == MAIN and get4(s[FNS], 0) == p or not own) { over(s); return 0 }
+    }
+    y = fresh(s, 4)
+    f = s[NFN]
+    if f > 1000 { fail(s, "too many functions"); return 0 }
+    s[NFN] = f + 1
+    set2(s[SYM], y + INDEX, f)
+    n = 0
+    if look(s, p) == 256 + FN {
+        need(s, '(')
+        while peek(s) != 0 {
+            if is(s, ')') != 0 { break }
+            if n != 0 { need(s, ',') }
+            if peek(s) < 256 { fail(s, "expected the name of a parameter") }
+            step(s)
+            n = n + 1
+        }
+        if n > 4 { fail(s, "a function takes at most 4 values. Put more in a list") }
+    }
+    f = f * 8
+    set4(s[FNS], f, p)
+    s[FNS][f + 4] = 255
+    s[FNS][f + 5] = n
+    if own { numbered(s, f / 8) }
+    if peek(s) != '{' { need(s, '{') }
+    over(s)
+}
+# To the end of a function.
+fn over(s) {
+    p = s[P]
+    while look(s, p) != '{' and look(s, p) != 0 { p = p + 1 }
+    s[P] = match(s, p)
+}
+# The number of a function. It gets one when it is first needed.
+fn numbered(s, f) {
+    n = s[FNS][f * 8 + 4]
+    if n != 255 { return n }
+    n = s[NUMBERED]
+    if n > 254 { fail(s, "more than 255 functions"); return 0 }
+    s[NUMBERED] = n + 1
+    s[FNS][f * 8 + 4] = n
+    set2(s[ORDER], n * 2, f)
+    return n
+}
+
+# Data: texts in quotes, or bytes as pairs of hexadecimal digits.
+fn bits(s) {
+    o = bytes(0x10000)
+    n = 0
+    t = s[SRC]
+    loop {
+        p = s[P] * 16
+        a = get4(s[TOK], p)
+        k = s[TOK][p + 4]
+        if k == TEXT { n = unquote(s, o, n) }
+        else {
+            e = letter(t[a + 2]) != 0 or hex(t[a]) < 0 or hex(t[a + 1]) < 0
+            if k == NUMBER and e != 0 { fail(s, "expected two hexadecimal digits") }
+            if e != 0 or k != NUMBER and k != WORD { return o[0 : n] }
+            o[n] = hex(t[a]) << 4 | hex(t[a + 1])
+            n = n + 1
+            s[P] = s[P] + 1
+        }
+        if n > 60000 { fail(s, "this is too long"); return o }
+    }
+}
+# The text in quotes goes to o at n.
+fn unquote(s, o, n) {
+    t = s[SRC]
+    a = get4(s[TOK], s[P] * 16) + 1
+    e = value(s)
+    while a < e and n < 60000 {
+        a = char(t, a)
+        o[n] = a & 255
+        a = a >> 8
+        n = n + 1
+    }
+    s[P] = s[P] + 1
+    return n
+}
+# The number of a data item. With `same` an equal one is used again.
+fn item(s, b, same) {
+    d = s[ITEMS]
+    at = 0
+    i = 0
+    n = s[NITEMS]
+    while i < n {
+        k = get2(d, at)
+        if same != 0 and k == len(b) { if d[at + 2 : at + 2 + k] == b { return i } }
+        at = at + 2 + k
+        i = i + 1
+    }
+    if n > 254 or at + len(b) > 65000 { fail(s, "too much data"); return 0 }
+    set2(d, at, len(b))
+    paste(d, at + 2, b)
+    s[IAT] = at + 2 + len(b)
+    s[NITEMS] = n + 1
+    return n
+}
+
+# ---- Writing instructions
+
+# n bytes of w
+fn emit(s, w, n) {
+    at = s[AT]
+    set8(s[RAW], at, w)
+    set4(s[FROM], at * 4, get4(s[TOK], s[P] * 16 - 16))
+    s[AT] = at + n
+    s[CLOSED] = w & 255 == 3 or w >> 4 & 15 == 1
+}
+fn two(s, a, b) { emit(s, a | b << 8, 2) }
+fn three(s, a, b, c) { emit(s, a | b << 8 | (c & 255) << 16, 3) }
+# x and y in one byte
+fn xyz(s, op, x, yz) { three(s, op, x << 4 | yz & 15, yz >> 4) }
+fn jump(s, n) { if s[CLOSED] == 0 { emit(s, 3 | n << 8, 3) } }
+fn place(s, n) { emit(s, 2 | n << 8, 3) }
+fn block(s) {
+    n = s[BLOCKS]
+    s[BLOCKS] = n + 1
+    return n
+}
+# r = k
+fn load(s, r, k) {
+    if k >= 0 - 128 and k < 128 { two(s, 0x20 | r, k & 255); return 0 }
+    if k >= 0 - 0x80000000 and k < 0x80000000 { emit(s, 0x70 | r | (k & 0xffffffff) << 8, 5); return 0 }
+    # in pieces: r = r << i + the rest
+    i = 7
+    if k > 0 { while i < 32 and k & (2 << i) - 1 == 0 { i = i + 1 } }
+    load(s, r, sar(k, i))
+    three(s, 0xd2, r << 4 | r, i)
+    k = k & 127
+    if i == 7 and k != 0 { three(s, 0xd0, r << 4 | r, k) }
+}
+fn copy(s, r, from) { if r != from { two(s, 0x80, r << 4 | from) } }
+
+# ---- Registers
+
+fn temp(s) {
+    u = s[USED]
+    r = 0
+    while u >> r & 1 != 0 { r = r + 1 }
+    if r > 15 { fail(s, "too many values at once. Use another function here"); return 0 }
+    s[USED] = u | 1 << r
+    return r
+}
+# Free registers for n values in a row, where a call can start.
+fn row(s, n) {
+    if n == 0 { n = 1 }
+    m = (1 << n) - 1
+    r = 0
+    while s[USED] & m << r != 0 { r = r + 1 }
+    if r > 12 or r + n > 16 { fail(s, "too many values at once. Use another function here"); return 0 }
+    return r
+}
+# Where a result goes. A variable keeps its value while the rest of the expression may still read it.
+fn dest(s, want) {
+    if want == FIXED { return temp(s) }
+    if s[VARS] >> want & 1 != 0 and goes(s) != 0 { return temp(s) }
+    s[USED] = s[USED] | 1 << want
+    return want
+}
+# 1 if an operator follows.
+fn goes(s) {
+    k = peek(s)
+    if k == 0 { return 0 }
+    return k < 7 or k < 128 and count("+-*/%&|^<>[", k) != 0
+}
+# The register of an operand. If it is constant it gets one.
+fn reg(s, e, want) {
+    if e != FIXED { return e }
+    k = s[NUM]
+    r = dest(s, want)
+    load(s, r, k)
+    return r
+}
+fn get(s) { return reg(s, expr(s, FIXED), FIXED) }
+fn into(s, r) {
+    e = expr(s, r)
+    if e == FIXED { load(s, r, s[NUM]) } else { copy(s, r, e) }
+}
+
+# ---- Expressions. Each returns a register, or FIXED with the value in NUM.
+
+fn expr(s, want) {
+    if peek(s) == 256 + NOT or ahead(s, OR) != 0 or ahead(s, AND) != 0 { return truth(s, want) }
+    u = s[USED]
+    a = level(s, 1, want)
+    k = peek(s)
+    if k == 0 or k > 4 and k != '<' and k != '>' { return a }
+    v = s[NUM]
+    s[P] = s[P] + 1
+    b = level(s, 1, FIXED)
+    if a == FIXED and b == FIXED { s[NUM] = holds(k, v, s[NUM]); return FIXED }
+    b = reg(s, b, FIXED)
+    if a == FIXED { s[NUM] = v; a = reg(s, a, FIXED) }
+    s[USED] = u
+    r = dest(s, want)
+    if k == EQ or k == NE { xyz(s, 0x9f, r, b << 4 | a) }
+    else if k == '<' or k == GE { xyz(s, 0x9e, r, b << 4 | a) }
+    else { xyz(s, 0x9e, r, a << 4 | b) }
+    # The other three are the opposite: add 1 and keep the lowest bit.
+    if k > 1 and k < 5 { three(s, 0xd0, r << 4 | r, 1); three(s, 0xd1, r << 4 | r, 1) }
+    return r
+}
+fn holds(k, a, b) {
+    if k == EQ { return a == b }
+    if k == NE { return a != b }
+    if k == '<' { return a < b }
+    if k == '>' { return a > b }
+    if k == LE { return a <= b }
+    return a >= b
+}
+# and, or, not as a value: 1 or 0
+fn truth(s, want) {
+    yes = block(s)
+    no = block(s)
+    u = s[USED]
+    either(s, yes, no, yes)
+    s[USED] = u
+    r = dest(s, want)
+    place(s, yes)
+    two(s, 0x20 | r, 1)
+    yes = block(s)
+    jump(s, yes)
+    place(s, no)
+    two(s, 0x20 | r, 0)
+    place(s, yes)
+    return r
+}
+
+fn binary(k) {
+    i = 0
+    if k > 0 and k < 128 {
+        while i < len(BINARY) {
+            if BINARY[i] == k { return BINARY[i + 1] | BINARY[i + 2] << 8 }
+            i = i + 3
+        }
+    }
+    return 0
+}
+# Operators that bind at least this tightly.
+fn level(s, least, want) {
+    u = s[USED]
+    a = unary(s, want)
+    v = s[NUM]
+    loop {
+        o = binary(peek(s))
+        if o >> 8 < least { s[NUM] = v; return a }
+        s[P] = s[P] + 1
+        b = level(s, (o >> 8) + 1, FIXED)
+        o = o & 255
+        if a == FIXED {
+            if b == FIXED { v = fold(s, o, v); continue }
+            if o == 0x90 or o == 0x92 or o > 0x94 and o < 0x98 { a = b; b = FIXED; s[NUM] = v }
+            else { a = temp(s); load(s, a, v) }
+        }
+        a = combine(s, o, b << 4 | a, u << 8 | want)
+    }
+}
+# b << 4 | a and, to save values, the registers in use before << 8 | want. b is constant if it is FIXED.
+fn combine(s, o, ba, uw) {
+    a = ba & 15
+    b = ba >> 4
+    if b == FIXED {
+        k = s[NUM]
+        op = 0
+        if o == 0x91 and k > 0 - 128 and k <= 128 { op = 0xd0; k = 0 - k }
+        if o == 0x90 and k >= 0 - 128 and k < 128 { op = 0xd0 }
+        if k >= 0 and k < 256 {
+            if o == 0x95 { op = 0xd1 }
+            if o == 0x98 { op = 0xd2 }
+            if o == 0x99 { op = 0xd3 }
+            if o == 0x92 { op = 0xd4 }
+        }
+        if op != 0 {
+            s[USED] = uw >> 8
+            r = dest(s, uw & 255)
+            three(s, op, r << 4 | a, k)
+            return r
+        }
+        b = temp(s)
+        load(s, b, k)
+    }
+    s[USED] = uw >> 8
+    r = dest(s, uw & 255)
+    xyz(s, o, r, b << 4 | a)
+    return r
+}
+# v and NUM, both constant
+fn fold(s, o, v) {
+    k = s[NUM]
+    if o < 0x95 {
+        # products of numbers below 2^31 and sums of numbers below 2^62 fit
+        m = 62
+        if o == 0x92 { m = 31 }
+        if large(v, m) != 0 or large(k, m) != 0 { fail(s, "this constant is too large"); return 0 }
+    }
+    if o == 0x90 { return v + k }
+    if o == 0x91 { return v - k }
+    if o == 0x92 { return v * k }
+    if o == 0x95 { return v & k }
+    if o == 0x96 { return v | k }
+    if o == 0x97 { return v ^ k }
+    if o == 0x98 { return v << k }
+    if o == 0x99 { return v >> k }
+    if k == 0 { fail(s, "division by zero"); return 0 }
+    if o == 0x93 { return v / k }
+    return v % k
+}
+
+fn large(k, m) { return k >= 1 << m or k <= 0 - (1 << m) }
+
+fn unary(s, want) {
+    k = peek(s)
+    if k != '-' and k != '~' { return after(s, want) }
+    s[P] = s[P] + 1
+    u = s[USED]
+    a = unary(s, FIXED)
+    # -x is 0 - x and ~x is x ^ -1
+    z = 0
+    o = 0x91
+    if k == '~' { z = 0 - 1; o = 0x97 }
+    if a == FIXED { s[NUM] = fold(s, o, z); return FIXED }
+    b = temp(s)
+    load(s, b, z)
+    s[USED] = u
+    r = dest(s, want)
+    xyz(s, o, r, a << 4 | b)
+    return r
+}
+# A value and what follows it in brackets.
+fn after(s, want) {
+    u = s[USED]
+    a = atom(s, want)
+    while is(s, '[') != 0 {
+        a = reg(s, a, FIXED)
+        i = get(s)
+        j = FIXED
+        if is(s, ':') != 0 { j = get(s) }
+        need(s, ']')
+        s[USED] = u
+        r = dest(s, want)
+        if j == FIXED { xyz(s, 0xa0, r, i << 4 | a) } else { three(s, 0xa4, r << 4 | a, i << 4 | j) }
+        a = r
+    }
+    return a
+}
+fn atom(s, want) {
+    k = peek(s)
+    if k == 255 {
+        if s[TOK][s[P] * 16 + 4] == NUMBER {
+            s[NUM] = value(s)
+            if s[NUM] < 0 { fail(s, "this is not a number") }
+            s[P] = s[P] + 1
+            return FIXED
+        }
+        i = item(s, quoted(s), 1)
+        r = dest(s, want)
+        two(s, 0x50 | r, i)
+        return r
+    }
+    if k == '(' {
+        s[P] = s[P] + 1
+        if want != FIXED { if s[VARS] >> want & 1 != 0 { want = FIXED } }
+        a = expr(s, want)
+        need(s, ')')
+        return a
+    }
+    if k < 256 { fail(s, "expected a value"); return 0 }
+    y = k - 256
+    if look(s, s[P] + 1) == '(' and y > NIL { return call(s, y, want) }
+    w = part(s, y, WHAT)
+    s[P] = s[P] + 1
+    if w == 2 { s[NUM] = get8(s[SYM], y * 24 + VALUE); return FIXED }
+    if w == 3 {
+        r = dest(s, want)
+        two(s, 0x50 | r, part(s, y, INDEX))
+        return r
+    }
+    # r15 is never set in a function that uses nil
+    if y == NIL { r = dest(s, want); copy(s, r, 15); return r }
+    r = part(s, y, REG)
+    if r == 0 { s[P] = s[P] - 1; fail(s, "this name has no value yet"); return 0 }
+    return r - 1
+}
+fn quoted(s) {
+    o = bytes(value(s) - get4(s[TOK], s[P] * 16))
+    return o[0 : unquote(s, o, 0)]
+}
+
+# ---- Calls
+
+# Values in brackets go to registers in any order: up to four, four bits each.
+fn values(s, n) {
+    s[P] = s[P] + 1
+    need(s, '(')
+    a = 0
+    i = 0
+    while i < n {
+        if i != 0 { need(s, ',') }
+        a = a | get(s) << i * 4
+        i = i + 1
+    }
+    if peek(s) == ',' { fail(s, "too many values here") }
+    need(s, ')')
+    return a
+}
+fn call(s, y, want) {
+    if part(s, y, WHAT) == 4 {
+        f = get2(s[SYM], y * 24 + INDEX)
+        r = given(s, want, s[FNS][f * 8 + 5])
+        n = numbered(s, f)
+        two(s, 0xb0 | r, n)
+        return r
+    }
+    if y >= HOST and y < MAIN {
+        k = y - TIME
+        if k == 5 { k = 7 }
+        if y == HOST {
+            p = s[P]
+            s[P] = p + 2
+            k = constant(s)
+            if k < 0 or k > 7 { fail(s, "a power is a number from 0 to 7") }
+            # What follows is read as the values of a call.
+            p = s[P] * 16
+            if peek(s) != ',' { p = p - 16; s[P] = s[P] - 1 }
+            s[TOK][p + 4] = OPER
+            s[TOK][p + 5] = '('
+            s[P] = s[P] - 1
+        }
+        s[POWER] = s[POWER] | 1 << k
+        n = many(s, s[P] + 1)
+        r = given(s, want, 0 - 1)
+        three(s, 0xf0, r << 4 | r, n << 4 | k)
+        return r
+    }
+    u = s[USED]
+    if y >= LEN and y < SAR {
+        a = values(s, 1)
+        s[USED] = u
+        r = dest(s, want)
+        two(s, 0x81 + y - LEN, r << 4 | a)
+        return r
+    }
+    if y >= GET2 and y < FIND {
+        a = values(s, 2)
+        s[USED] = u
+        r = dest(s, want)
+        if y < LEN { three(s, 0xa6, r << 4 | a & 15, a & 0xf0 | "\x02\x04\x08\x0a\x0c"[y - GET2]) }
+        else { xyz(s, "\x9a\x9b\x9c\x9d\xa2"[y - SAR], r, a) }
+        return r
+    }
+    if y == FIND {
+        # find changes the register that holds where to start
+        a = values(s, 3)
+        s[USED] = u | 1 << (a & 15) | 1 << (a >> 4 & 15)
+        r = temp(s)
+        copy(s, r, a >> 8)
+        xyz(s, 0xa3, r, a & 255)
+        s[USED] = u | 1 << r
+        return r
+    }
+    fail(s, "there is no function with this name")
+    return 0
+}
+# Values for a call, in registers in a row. Returns the first. n is how many there have to be, or -1.
+fn given(s, want, n) {
+    p = s[P] + 1
+    c = many(s, p)
+    s[P] = match(s, p)
+    k = goes(s)
+    s[P] = p + 1
+    if n >= 0 and c != n { fail(s, "this function takes another number of values") }
+    if c > 4 { fail(s, "at most 4 values") }
+    if s[ERR] != 0 { return 0 }
+    # The place for the result can take the first value, if nothing reads it in between.
+    r = FIXED
+    if want < 13 and k == 0 and c < 2 { r = want }
+    if want < 13 and s[VARS] >> want & 1 == 0 and want + c < 17 {
+        if s[USED] & (2 << c - 1) - 2 << want == 0 { r = want }
+    }
+    if r == FIXED { r = row(s, c) }
+    n = 0
+    u = s[USED] | 1 << r
+    while n < c {
+        if n != 0 { need(s, ',') }
+        # Until a value is there, its register is free for finding the ones before it.
+        s[USED] = u | (2 << n) - 1 << r
+        into(s, r + n)
+        n = n + 1
+    }
+    need(s, ')')
+    s[USED] = u
+    return r
+}
+# How many values are in the brackets at p.
+fn many(s, p) {
+    e = match(s, p) - 1
+    p = p + 1
+    if p == e { return 0 }
+    n = 1
+    while p < e {
+        k = look(s, p)
+        if k == 0 { return n }
+        if k == ',' { n = n + 1 }
+        if k == '(' or k == '[' { p = match(s, p) } else { p = p + 1 }
+    }
+    return n
+}
+
+# ---- Conditions. Jump to `yes` or `no`, whichever does not follow: `then` names the block that does.
+
+fn either(s, yes, no, then) {
+    while ahead(s, OR) != 0 {
+        q = block(s)
+        both(s, yes, q, q)
+        place(s, q)
+        need2(s, OR)
+    }
+    both(s, yes, no, then)
+}
+fn both(s, yes, no, then) {
+    while ahead(s, AND) != 0 {
+        q = block(s)
+        test(s, q, no, q)
+        place(s, q)
+        need2(s, AND)
+    }
+    test(s, yes, no, then)
+}
+fn need2(s, k) { if is(s, 256 + k) == 0 { fail(s, "this condition is not complete") } }
+
+# Is there an `and` or `or` before this condition ends? Looking for `and`, an `or` ends it.
+fn ahead(s, w) {
+    p = s[P]
+    loop {
+        k = look(s, p)
+        if k == 256 + w { return 1 }
+        if k == 256 + OR or k == 0 { return 0 }
+        if k > 6 and k < 128 { if count(")]{},:;=", k) != 0 { return 0 } }
+        if k > 127 and k < 255 { return 0 }
+        if k >= 256 and k < 256 + AND { return 0 }
+        if k == '(' or k == '[' { p = match(s, p) } else { p = p + 1 }
+    }
+}
+fn test(s, yes, no, then) {
+    if is(s, 256 + NOT) != 0 { test(s, no, yes, then); return 0 }
+    if peek(s) == '(' {
+        if group(s) != 0 { s[P] = s[P] + 1; either(s, yes, no, then); need(s, ')'); return 0 }
+    }
+    u = s[USED]
+    a = level(s, 1, FIXED)
+    k = peek(s)
+    if k == 0 or k > 4 and k != '<' and k != '>' {
+        a = reg(s, a, FIXED)
+        s[USED] = u
+        if then == yes { emit(s, 0x30 | a | no << 8, 3) } else { emit(s, 0x40 | a | yes << 8, 3); beyond(s, no, then) }
+        return 0
+    }
+    v = s[NUM]
+    s[P] = s[P] + 1
+    b = level(s, 1, FIXED)
+    if b == FIXED and a != FIXED and k < 3 {
+        if s[NUM] >= 0 and s[NUM] < 256 {
+            # equal to a small number
+            if k == NE { b = yes; yes = no; no = b }
+            emit(s, 0xe0 | a | s[NUM] << 8 | yes << 16, 4)
+            beyond(s, no, then)
+            s[USED] = u
+            return 0
+        }
+    }
+    b = reg(s, b, FIXED)
+    if a == FIXED { s[NUM] = v; a = reg(s, a, FIXED) }
+    s[USED] = u
+    if then == yes { k = opposite(k); yes = no; no = then }
+    compare(s, k, a << 4 | b, yes)
+    beyond(s, no, then)
+}
+fn opposite(k) {
+    if k == EQ { return NE }
+    if k == NE { return EQ }
+    if k == '<' { return GE }
+    if k == '>' { return LE }
+    if k == LE { return '>' }
+    return '<'
+}
+fn beyond(s, no, then) { if no != then { jump(s, no) } }
+fn compare(s, k, ab, to) {
+    ba = ab >> 4 | (ab & 15) << 4
+    op = 0xc2
+    if k == NE { op = 0xc3 }
+    if k == '<' { op = 0xc0 }
+    if k == '>' { op = 0xc0; ab = ba }
+    if k == LE { op = 0xc1 }
+    if k == GE { op = 0xc1; ab = ba }
+    emit(s, op | ab << 8 | to << 16, 4)
+}
+# Is this bracket around a condition and not around a value?
+fn group(s) {
+    p = s[P]
+    e = match(s, p)
+    k = look(s, e)
+    if k > 0 and k < 7 or k > 6 and k < 128 and count("+-*/%&|^<>[", k) != 0 { return 0 }
+    p = p + 1
+    while p < e {
+        k = look(s, p)
+        if k > 0 and k < 5 or k == '<' or k == '>' or k > 255 + AND and k < 256 + NIL { return 1 }
+        if k == '[' or k == '(' and look(s, p - 1) > 255 + CODE { p = match(s, p) } else { p = p + 1 }
+    }
+    return 0
+}
+
+# ---- Statements
+
+fn body(s, out, on) {
+    need(s, '{')
+    while peek(s) != 0 {
+        if is(s, '}') != 0 { return 0 }
+        statement(s, out, on)
+    }
+    fail(s, "a { is not closed")
+}
+# Registers of variables that are not used any more become free.
+fn tidyup(s) {
+    r = 0
+    while r < 16 {
+        if s[VARS] >> r & 1 != 0 {
+            if get4(s[ENDS], r * 4) < s[P] {
+                s[VARS] = s[VARS] ^ 1 << r
+                s[USED] = s[USED] & (1 << r ^ 0xffff)
+            }
+        }
+        r = r + 1
+    }
+}
+fn statement(s, out, on) {
+    k = peek(s)
+    if k == ';' { s[P] = s[P] + 1; return 0 }
+    if s[CLOSED] != 0 { fail(s, "nothing reaches this statement"); return 0 }
+    tidyup(s)
+    k = k - 256
+    if k < 0 { fail(s, "expected a statement"); return 0 }
+    if k < FN {
+        s[P] = s[P] + 1
+        if k == IF { branch(s, out, on) }
+        else if k == WHILE or k == LOOP { repeat(s, k) }
+        else if k == FOR { range(s) }
+        else if k == RETURN { back(s) }
+        else {
+            if k == CONTINUE { out = on }
+            if out == 0 - 1 or k == ELSE { s[P] = s[P] - 1; fail(s, "this word has no place here") }
+            jump(s, out)
+        }
+        return 0
+    }
+    u = s[USED]
+    if look(s, s[P] + 1) == '(' {
+        if k >= PUT and k < GET2 and part(s, k, WHAT) == 0 { bulk(s, k) } else { atom(s, FIXED) }
+    } else { assign(s, k) }
+    s[USED] = u | s[VARS]
+}
+fn back(s) {
+    if peek(s) == '}' { r = 0; load(s, 0, 0) } else { r = get(s) }
+    emit(s, 0x10 | r, 1)
+    s[USED] = s[VARS]
+}
+fn branch(s, out, on) {
+    end = 0 - 1
+    loop {
+        yes = block(s)
+        no = block(s)
+        u = s[USED]
+        either(s, yes, no, yes)
+        s[USED] = u
+        place(s, yes)
+        body(s, out, on)
+        if is(s, 256 + ELSE) == 0 { break }
+        if end < 0 { end = block(s) }
+        jump(s, end)
+        place(s, no)
+        no = 0 - 1
+        if is(s, 256 + IF) == 0 { body(s, out, on); break }
+    }
+    if no >= 0 { place(s, no) }
+    # `tidy` finds out whether anything goes there.
+    if end >= 0 { place(s, end) }
+}
+fn repeat(s, k) {
+    top = block(s)
+    no = block(s)
+    place(s, top)
+    if k == WHILE {
+        yes = block(s)
+        u = s[USED]
+        either(s, yes, no, yes)
+        s[USED] = u
+        place(s, yes)
+    }
+    body(s, no, top)
+    jump(s, top)
+    place(s, no)
+}
+# for i in a .. b { }
+fn range(s) {
+    y = peek(s) - 256
+    p = s[P]
+    s[P] = p + 1
+    if y < 0 or is(s, 256 + IN) == 0 { fail(s, "write: for i in 0 .. n { }"); return 0 }
+    r = variable(s, y)
+    into(s, r)
+    need(s, 7)
+    # The end is taken once, and kept until the loop is over.
+    e = temp(s)
+    into(s, e)
+    known(s, y, r)
+    s[VARS] = s[VARS] | 1 << e
+    set4(s[ENDS], e * 4, match(s, s[P]) - 1)
+    top = block(s)
+    no = block(s)
+    on = block(s)
+    place(s, top)
+    emit(s, 0xc1 | (e << 4 | r) << 8 | no << 16, 4)
+    s[COUNTERS] = s[COUNTERS] | 1 << r
+    body(s, no, on)
+    s[COUNTERS] = s[COUNTERS] & (1 << r ^ 0xffff)
+    place(s, on)
+    three(s, 0xd0, r << 4 | r, 1)
+    jump(s, top)
+    place(s, no)
+}
+# The register of a variable. A new one is not known before it has a value.
+fn variable(s, y) {
+    if y < CODE or part(s, y, WHAT) > 1 and part(s, y, WHAT) < 4 { fail(s, "this name cannot be a variable"); return 0 }
+    r = part(s, y, REG)
+    if r != 0 { return r - 1 }
+    r = temp(s)
+    return r
+}
+fn known(s, y, r) {
+    y = y * 24
+    s[SYM][y + REG] = r + 1
+    s[VARS] = s[VARS] | 1 << r
+    set4(s[ENDS], r * 4, get4(s[SYM], y + LAST))
+}
+fn assign(s, y) {
+    x = part(s, y, REG)
+    if x != 0 { if s[COUNTERS] >> x - 1 & 1 != 0 { fail(s, "the variable of a for loop cannot be changed in it. Use while"); return 0 } }
+    s[P] = s[P] + 1
+    k = peek(s)
+    if k == '=' {
+        r = variable(s, y)
+        s[P] = s[P] + 1
+        into(s, r)
+        known(s, y, r)
+        return 0
+    }
+    x = part(s, y, REG) - 1
+    if x < 0 { s[P] = s[P] - 1; fail(s, "this name has no value yet"); return 0 }
+    if k > 128 and k < 255 {
+        # x += v
+        s[P] = s[P] + 1
+        changed(s, k & 127, x, x)
+        return 0
+    }
+    # x[i] = v, x[i][j] = v
+    loop {
+        need(s, '[')
+        i = get(s)
+        need(s, ']')
+        if peek(s) != '[' { break }
+        r = temp(s)
+        xyz(s, 0xa0, r, i << 4 | x)
+        x = r
+    }
+    k = peek(s)
+    s[P] = s[P] + 1
+    if k == '=' { three(s, 0xa1, x << 4 | i, get(s)); return 0 }
+    if k < 129 or k > 254 { s[P] = s[P] - 1; fail(s, "expected ="); return 0 }
+    r = temp(s)
+    xyz(s, 0xa0, r, i << 4 | x)
+    changed(s, k & 127, r, r)
+    three(s, 0xa1, x << 4 | i, r)
+}
+# r = a o v, where v is the expression that follows
+fn changed(s, o, a, r) {
+    o = binary(o) & 255
+    u = s[USED]
+    b = expr(s, FIXED)
+    b = combine(s, o, b << 4 | a, u << 8 | r)
+    copy(s, r, b)
+}
+# put, paste, set
+fn bulk(s, k) {
+    if k == PUT {
+        s[P] = s[P] + 1
+        need(s, '(')
+        loop {
+            emit(s, 0x60 | get(s), 1)
+            if is(s, ',') == 0 { break }
+        }
+        need(s, ')')
+        return 0
+    }
+    a = values(s, 3)
+    x = (a & 15) << 4 | a >> 4 & 15
+    a = a >> 8
+    if k == PASTE { three(s, 0xa5, x, a) } else { three(s, 0xa7, x, a << 4 | "\x02\x04\x08\x0a\x0c"[k - SET2]) }
+}
+
+# ---- One function
+
+fn function(s, f) {
+    p = get4(s[FNS], f * 8)
+    s[AT] = 0
+    s[BLOCKS] = 0
+    s[CLOSED] = 0
+    s[VARS] = 0
+    s[USED] = 0
+    s[COUNTERS] = 0
+    s[P] = p + 1
+    emit(s, 1, 1)
+    s[CLOSED] = 0
+    s[P] = p + 2
+    if look(s, p) == 256 + CODE { listing(s); return 0 }
+    spans(s, p + 2)
+    # Parameters are in the first registers.
+    s[P] = p + 3
+    r = 0
+    while is(s, ')') == 0 {
+        if r != 0 { step(s) }
+        known(s, peek(s) - 256, r)
+        s[P] = s[P] + 1
+        r = r + 1
+    }
+    if s[OAT] == 0 and s[STATE] >= 0 { known(s, s[STATE], 4) }
+    s[USED] = s[USED] | s[VARS]
+    body(s, 0 - 1, 0 - 1)
+    if s[CLOSED] == 0 { load(s, 0, 0); emit(s, 0x10, 1) }
+    if s[ERR] == 0 { keep(s, tidy(s)) }
+}
+
+# Finds the last use of every variable. One that is used inside a loop lasts until the outermost loop ends,
+# because the loop may come back to a place before that use.
+fn spans(s, p) {
+    t = s[SYM]
+    e = match(s, p)
+    while look(s, e) != '{' and look(s, e) != 0 { e = e + 1 }
+    e = match(s, e)
+    i = p
+    while i < e {
+        k = look(s, i) - 256
+        if k >= 0 { set4(t, k * 24 + LAST, 0); t[k * 24 + REG] = 0 }
+        if k == NIL { s[USED] = 0x8000 }
+        i = i + 1
+    }
+    i = p
+    out = 0
+    while i < e {
+        k = look(s, i) - 256
+        if (k == WHILE or k == LOOP or k == FOR) and i >= out {
+            out = i
+            while look(s, out) != '{' and look(s, out) != 0 { out = out + 1 }
+            out = match(s, out)
+        }
+        if k >= 0 {
+            k = k * 24 + LAST
+            if i < out { set4(t, k, out) } else { set4(t, k, i) }
+        }
+        i = i + 1
+    }
+}
+
+# Lengths of instructions by the high half of the first byte.
+data WIDTH = 02 01 02 02 02 02 01 05 02 03 03 02 03 03 03 03
+fn width(b) {
+    if b == 1 { return 1 }
+    return WIDTH[b >> 4]
+}
+# 1 if the last byte names a block. In RAW these have one byte more.
+fn names(b) {
+    h = b >> 4
+    return b == 2 or b == 3 or h == 3 or h == 4 or h == 12 or h == 14
+}
+
+# Its length in RAW.
+fn long(b) { return width(b) + names(b) }
+
+# The block that stands for block n. Two bytes each: another block and 1 more, or 0.
+fn real(a, n) {
+    loop {
+        k = get2(a, n * 2)
+        if k == 0 { return n }
+        n = k - 1
+    }
+}
+# Drops blocks nobody jumps to, jumps to what follows anyway, and what nothing reaches. Repeats until nothing changes.
+fn tidy(s) {
+    a = bytes(s[BLOCKS] * 2 + 2)
+    changed = s[BLOCKS] * 2
+    loop {
+        set2(a, changed, 0)
+        n = s[AT]
+        pass(s, a, targets(s, a), n)
+        if s[AT] == n and get2(a, changed) == 0 { return a }
+    }
+}
+fn targets(s, a) {
+    o = bytes(len(a))
+    r = s[RAW]
+    i = 0
+    while i < s[AT] {
+        b = r[i]
+        i = i + long(b)
+        if names(b) != 0 and b != 2 { o[real(a, get2(r, i - 2))] = 1 }
+    }
+    return o
+}
+fn pass(s, a, o, n) {
+    r = s[RAW]
+    i = 0
+    s[AT] = 0
+    last = 0 - 1
+    closed = 0
+    while i < n {
+        b = r[i]
+        w = long(b)
+        drop = closed
+        if b == 2 {
+            k = get2(r, i + 1)
+            drop = 1
+            if o[k] != 0 and get2(a, k * 2) == 0 {
+                # The block before this one, unless that already stands for this one.
+                if last >= 0 and real(a, last) != k { set2(a, k * 2, last + 1) }
+                else if through(r, a, i + 3, k) == 0 or closed == 0 { last = k; drop = 0; closed = 0 }
+            }
+        } else if drop == 0 {
+            if b == 3 { drop = next(r, a, i, n) }
+            if drop == 0 { last = 0 - 1; closed = b == 3 or b >> 4 == 1 }
+        }
+        if drop == 0 {
+            k = s[AT]
+            paste(r, k, r[i : i + w])
+            set4(s[FROM], k * 4, get4(s[FROM], i * 4))
+            s[AT] = k + w
+        }
+        i = i + w
+    }
+}
+# If block k only jumps on, whoever goes there can go on at once.
+fn through(r, a, i, k) {
+    if r[i] != 3 { return 0 }
+    m = real(a, get2(r, i + 1))
+    if m == k { return 0 }
+    set2(a, k * 2, m + 1)
+    set2(a, len(a) - 2, 1)
+    return 1
+}
+# Does the jump at i go to a block that follows?
+fn next(r, a, i, n) {
+    k = real(a, get2(r, i + 1))
+    i = i + 3
+    while i < n {
+        if r[i] != 2 { return 0 }
+        if real(a, get2(r, i + 1)) == k { return 1 }
+        i = i + 3
+    }
+    return 0
+}
+
+# Adds the function to the finished code, with blocks numbered in order.
+fn keep(s, a) {
+    r = s[RAW]
+    o = bytes(len(a))
+    n = 0
+    i = 0
+    while i < s[AT] {
+        if r[i] == 2 { set2(o, get2(r, i + 1) * 2, n); n = n + 1 }
+        i = i + long(r[i])
+    }
+    if n > 256 { s[P] = s[P] - 1; fail(s, "this function is too long. Make two"); return 0 }
+    i = 0
+    while i < s[AT] {
+        b = r[i]
+        w = width(b)
+        if names(b) != 0 { r[i + w - 1] = get2(o, real(a, get2(r, i + w - 1)) * 2) }
+        finished(s, r[i : i + w], get4(s[FROM], i * 4))
+        i = i + w + names(b)
+    }
+}
+fn finished(s, b, from) {
+    at = s[OAT]
+    if at > 65000 { fail(s, "the program is too long"); return 0 }
+    paste(s[OUT], at, b)
+    set4(s[OFROM], at * 4, from)
+    s[OAT] = at + len(b)
+}
+
+# ---- Instructions one by one, as `show` writes them: code f { ldi r5 1 ... }
+
+fn listing(s) {
+    finished(s, s[RAW][0 : 1], get4(s[FROM], 0))
+    need(s, '{')
+    while is(s, '}') == 0 {
+        k = peek(s) - 256
+        s[P] = s[P] + 1
+        op = 0
+        if k >= 0 { op = form(k) }
+        if op == 0 { s[P] = s[P] - 1; fail(s, "expected an instruction"); return 0 }
+        instruction(s, op & 255, op >> 8)
+        if s[ERR] != 0 { return 0 }
+    }
+}
+# The number of a word, the instruction, and what follows it:
+# 1 r   2 r, number   3 block   4 r, 32 bits   5 x y   6 x y z   7 x y z w   8 the same, w a number
+# 9 x y number   10 x y block   11 r number block
+data INSTRUCTIONS = "\x09\x95\x06\x0a\x96\x06\x13\x60\x01\x14\xa5\x06\x1f\x81\x05\x22\x84\x05\x23\x9a\x06\x24\x9b\x06\x25\x9c\x06\x26\x9d\x06\x27\xa2\x06\x28\xa3\x06\x29\xf0\x09\x2d\xa6\x08\x2e\xa7\x08\x31\x80\x05\x32\x82\x05\x33\x83\x05\x34\x90\x06\x35\x91\x06\x36\x92\x06\x37\x93\x06\x38\x94\x06\x39\x97\x06\x3a\x98\x06\x3b\x99\x06\x3c\x9e\x06\x3d\x9f\x06\x3e\xa0\x06\x3f\xa1\x06\x40\xa4\x07\x41\xb0\x02\x42\xc0\x0a\x43\xc1\x0a\x44\xc2\x0a\x45\xc3\x0a\x46\xd0\x09\x47\xd1\x09\x48\xd2\x09\x49\xd3\x09\x4a\xd4\x09\x4b\xe0\x0b\x4c\x10\x01\x4d\x20\x02\x4e\x30\x02\x4f\x40\x02\x50\x50\x02\x51\x70\x04\x52\x02\x03\x53\x03\x03"
+fn form(k) {
+    i = 0
+    while i < len(INSTRUCTIONS) {
+        if INSTRUCTIONS[i] == k { return get2(INSTRUCTIONS, i + 1) }
+        i = i + 3
+    }
+    return 0
+}
+# A register r0 to r15, or a number.
+fn field(s, isreg) {
+    if isreg == 0 {
+        k = constant(s)
+        if k < 0 - 128 or k > 255 { fail(s, "this number does not fit in a byte"); return 0 }
+        return k & 255
+    }
+    a = get4(s[TOK], s[P] * 16)
+    t = s[SRC]
+    k = 0 - 1
+    if t[a] == 'r' { k = digits(t, a + 1, word(t, a)) }
+    if k < 0 or k > 15 { fail(s, "expected a register, r0 to r15"); return 0 }
+    s[P] = s[P] + 1
+    return k
+}
+fn instruction(s, op, f) {
+    b = bytes(5)
+    n = 2
+    if f == 1 { op = op | field(s, 1); n = 1 }
+    if f == 2 or f == 4 or f == 11 {
+        op = op | field(s, 1)
+        if f == 4 { n = 5; set4(b, 1, constant(s) & 0xffffffff) } else { b[1] = field(s, 0) }
+        if f == 11 { n = 3; b[2] = field(s, 0) }
+    }
+    if f == 3 { b[1] = field(s, 0) }
+    if f > 4 and f < 11 {
+        b[1] = field(s, 1) << 4 | field(s, 1)
+        if f == 6 { b[2] = field(s, 1); n = 3 }
+        if f == 7 or f == 8 { b[2] = field(s, 1) << 4 | field(s, f == 7); n = 3 }
+        if f > 8 { k = field(s, 0); b[2] = k & 255; n = 3; if op == 0xf0 { b[2] = k << 4 | field(s, 0) & 15; s[POWER] = s[POWER] | 1 << (b[2] & 7) } }
+    }
+    b[0] = op
+    finished(s, b[0 : n], get4(s[TOK], s[P] * 16 - 16))
+}
+
+# ---- The end
+
+fn mistake(s) {
+    p = s[WHERE] * 16
+    a = get4(s[TOK], p)
+    t = s[SRC]
+    if a >= s[LIB] - 1 { a = s[LIB] - 1 }
+    put(s[ERR])
+    k = s[TOK][p + 4]
+    if a < s[LIB] - 1 {
+        e = a + 1
+        if k == WORD or k == NUMBER { e = word(t, a) }
+        put(", at ")
+        put(t[a : e])
+    } else { put(", at the end") }
+    return 0 - count(t[0 : a], '\n')
+}
+fn finish(s, text) {
+    h = bytes(7)
+    set4(h, 0, 0x32304248)
+    h[4] = s[POWER]
+    h[5] = s[KEPT]
+    h[6] = s[NITEMS]
+    put(h)
+    put(s[ITEMS][0 : s[IAT]])
+    put(s[OUT][0 : s[OAT]])
+    put(255)
+    base = 7 + s[IAT]
+    notes(s, text, base)
+    return base + s[OAT] + 1
+}
+# Every line of the text, with the offset of the first instruction that comes from it, or 0.
+fn notes(s, text, base) {
+    m = places(s, len(text), base)
+    at = 0
+    h = bytes(4)
+    loop {
+        e = find(text, '\n', at)
+        k = 0
+        i = at
+        while i < e {
+            n = get2(m, i * 2)
+            if n != 0 and (k == 0 or n < k) { k = n }
+            i = i + 1
+        }
+        set2(h, 0, k)
+        set2(h, 2, e - at)
+        put(h)
+        put(text[at : e])
+        if e >= len(text) { return 0 }
+        at = e + 1
+    }
+}
+# For each place in the text the first instruction from there.
+fn places(s, n, base) {
+    m = bytes(n * 2 + 2)
+    i = 0
+    while i < s[OAT] {
+        k = get4(s[OFROM], i * 4) - len(WORDS)
+        if k >= 0 and k < n { if get2(m, k * 2) == 0 { set2(m, k * 2, i + base) } }
+        i = i + 1
+    }
+    return m
+}

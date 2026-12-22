@@ -1,0 +1,92 @@
+# Humboldt in one page
+
+A program is text that `humboldt make` turns into checked bytes. It starts at `fn main`. It can
+only use its inputs and its own memory, unless whoever runs it allows more.
+
+    # Counts how often each byte occurs and writes the three most frequent.
+    const TOP = 3
+    data NAMES = "first" "\0" "second" "\0" "third" "\0"
+
+    fn main(text) {
+        n = bytes(256 * 8)
+        for i in 0 .. len(text) {
+            at = text[i] * 8
+            set8(n, at, get8(n, at) + 1)
+        }
+        for k in 0 .. TOP {
+            best = largest(n)
+            put(name(k), ": ", decimal(best), " occurs ", decimal(get8(n, best * 8)), " times\n")
+            set8(n, best * 8, -1)
+        }
+        return 0
+    }
+    fn largest(n) {
+        best = 0
+        for i in 1 .. 256 { if get8(n, i * 8) > get8(n, best * 8) { best = i } }
+        return best
+    }
+    fn name(k) {
+        at = 0
+        while k > 0 { at = find(NAMES, 0, at) + 1 k -= 1 }
+        return NAMES[at : find(NAMES, 0, at)]
+    }
+
+RUN     humboldt run FILE [INPUT...]     an INPUT is a file, - for standard input, or =TEXT
+
+VALUES  Integers have 64 bits, signed. Bytes are a sequence of numbers from 0 to 255; text is bytes.
+        Lists hold any values. nil is no value. There are no fractions and no other types.
+        Strings: "a\n\t\r\0\"\\\x41". A character like 'a' is its number, 97.
+
+INPUT   The parameters of main are the inputs, as bytes. A missing input is nil.
+OUTPUT  put(x, y, ...) writes bytes as they are, and an integer as ONE byte. Use decimal(n) for digits.
+        Output appears only if the program finishes. If nothing was written, the answer of main is
+        shown as a number. Bytes returned from main are written.
+
+NAMES   A variable begins with its first assignment and belongs to its function. There are no globals:
+        pass a list. const N = 10 and data D = "text" or data D = 00 ff 1a stand outside functions.
+
+WORDS   if c { } else if c { } else { }    while c { }    loop { }    for i in a .. b { }  (b excluded)
+        break    continue    return x      Braces are required, brackets around c are not.
+        Statements end by themselves. ; is allowed.
+        A condition holds if it is not 0. nil is not a condition: use kind(x) == 0.
+        and, or and not take conditions. They stop as soon as the result is known.
+
+SIGNS   from loose to tight:   or   and   not   == != < <= > >=   |   ^   &   << >>   + -   * / %
+        >> fills with zeros; sar(x, n) keeps the sign. / rounds toward zero. x += 1 and the like work.
+        == compares bytes by content and lists by identity. Values of different kinds are never equal.
+        There is no + for text: make bytes(n) and paste, or put the parts one by one.
+
+OBJECTS len(x)            length of bytes or a list
+        bytes(n) list(n)  new, filled with 0 or nil. Their size does not change
+        x[i]  x[i] = v    element i, from 0. In bytes v must be 0 to 255
+        b[i : j]          the part of bytes from i up to but not including j. Nothing is copied:
+                          it shows later changes of b
+        find(b, c, i)     place of the first byte c in b from i on, or len(b) if there is none
+        count(b, c)       how many bytes of b are c
+        paste(b, i, d)    copies all of d into b at i
+        kind(x)           0 nil, 1 integer, 2 bytes, 3 list
+        get2 get4 get8(b, i)       a number of 2, 4 or 8 bytes at i, low byte first. get2 and get4
+        set2 set4 set8(b, i, v)    are never negative. get2b get4b set2b set4b: high byte first
+        decimal(n)        the digits of n as bytes. number(b): the integer at the start of b, or 0
+        ror wadd wmul     rotate, add and multiply the low 32 bits
+        Inputs, strings and data cannot be changed. Copy them first: c = bytes(len(b)) paste(c, 0, b)
+
+CALLS   fn f(a, b) { } takes up to 4 values and returns one, 0 if it does not say. Any order, recursion
+        works. What a function makes is released when it returns, except what it returns or stores in
+        an older list. Call a function in a long loop and its memory is used again each time.
+
+STATE   keep state 8   gives main a variable `state` with 8 bytes that last from run to run (--keep FILE,
+        or from line to line with humboldt serve).
+
+POWERS  Each needs its option, or the program is refused before it starts.
+        time()            milliseconds since 1970              --allow time
+        random(n)         n random bytes                       --allow random
+        log(b)            writes b to standard error now       --allow log
+        read(name)        a file as bytes, nil if it fails     --read FOLDER
+        write(name, b)    writes a file, nil if it fails       --write FOLDER
+        command(w, b)     starts a command. w is its words, each but the last ended by "\0", b its
+                          input. Returns its output and one more byte, its exit status.  --allow commands
+
+STOPS   A program stops with a reason and its line if it reads outside an object, gets the wrong kind,
+        divides by zero, exceeds 64 bits, or uses up its steps or memory. Nothing is written then.
+        At most 16 values can be in use at once in one function. If the compiler says so, split it.

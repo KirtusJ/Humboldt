@@ -1,0 +1,36 @@
+# 7e78043c5a2679150fb9ff6b2fd428a057bb00c88874d0932d1e8c08b6dea37d
+# Writes the lines of the input in ascending byte order.
+fn main(text) {
+    n = count(text, 10)
+    lines = list(n)
+    s = 0
+    for k in 0 .. n {
+        e = find(text, 10, s)
+        lines[k] = text[s : e]
+        s = e + 1
+    }
+    # insertion sort
+    for i in 1 .. n {
+        cur = lines[i]
+        j = i
+        while j > 0 and less(cur, lines[j - 1]) {
+            lines[j] = lines[j - 1]
+            j -= 1
+        }
+        lines[j] = cur
+    }
+    for k in 0 .. n {
+        put(lines[k], 10)
+    }
+    return bytes(0)
+}
+
+# Byte order: a line that is the start of another comes first.
+fn less(a, b) {
+    i = 0
+    while i < len(a) and i < len(b) {
+        if a[i] != b[i] { return a[i] < b[i] }
+        i += 1
+    }
+    return len(a) < len(b)
+}

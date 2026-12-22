@@ -1,0 +1,63 @@
+# 6e24db1b80698470d62ed68a86ba19dbbd96f4f3a90d7ef19c0a87a645c03bbd
+# Works out a sum of whole numbers with + - * and parentheses.
+# * comes before + and -. Signs of equal rank go from left to right.
+fn main(text) {
+    p = list(1)
+    p[0] = 0
+    return expr(text, p)
+}
+
+# Moves p[0] past spaces.
+fn skip(s, p) {
+    while p[0] < len(s) and s[p[0]] == ' ' { p[0] += 1 }
+    return 0
+}
+
+# A sum of terms joined by + and -.
+fn expr(s, p) {
+    v = term(s, p)
+    loop {
+        skip(s, p)
+        if p[0] >= len(s) { break }
+        if s[p[0]] == '+' {
+            p[0] += 1
+            v = v + term(s, p)
+        } else if s[p[0]] == '-' {
+            p[0] += 1
+            v = v - term(s, p)
+        } else {
+            break
+        }
+    }
+    return v
+}
+
+# A product of factors joined by *.
+fn term(s, p) {
+    v = factor(s, p)
+    loop {
+        skip(s, p)
+        if p[0] >= len(s) or s[p[0]] != '*' { break }
+        p[0] += 1
+        v = v * factor(s, p)
+    }
+    return v
+}
+
+# A number or a parenthesised sum.
+fn factor(s, p) {
+    skip(s, p)
+    if s[p[0]] == '(' {
+        p[0] += 1
+        v = expr(s, p)
+        skip(s, p)
+        p[0] += 1
+        return v
+    }
+    v = 0
+    while p[0] < len(s) and s[p[0]] >= '0' and s[p[0]] <= '9' {
+        v = v * 10 + s[p[0]] - '0'
+        p[0] += 1
+    }
+    return v
+}

@@ -1,0 +1,36 @@
+# 0236282005c2578dfa18fcebd173a2fb216b100a814ca6570511ad04c6ca2508
+# Counts the lines of every file git knows in this folder, the longest first ten.
+# humboldt run lines.hb --allow commands --read .
+fn main() {
+    o = command("git\0ls-files", "")
+    if o[len(o) - 1] != 0 { put("this is not a git folder\n") return 1 }
+    o = o[0 : len(o) - 1]
+    n = count(o, '\n')
+    names = list(n)
+    sizes = bytes(n * 8)
+    total = 0
+    at = 0
+    for i in 0 .. n {
+        e = find(o, '\n', at)
+        names[i] = o[at : e]
+        at = e + 1
+        k = lines(names[i])
+        set8(sizes, i * 8, k)
+        total += k
+    }
+    for k in 0 .. 10 {
+        best = 0
+        for i in 0 .. n { if get8(sizes, i * 8) > get8(sizes, best * 8) { best = i } }
+        if k >= n { break }
+        put(decimal(get8(sizes, best * 8)), "\t", names[best], "\n")
+        set8(sizes, best * 8, -1)
+    }
+    put(decimal(total), "\tin ", decimal(n), " files\n")
+    return 0
+}
+# The memory of a file is free again when this returns.
+fn lines(name) {
+    d = read(name)
+    if kind(d) == 0 { return 0 }
+    return count(d, '\n')
+}

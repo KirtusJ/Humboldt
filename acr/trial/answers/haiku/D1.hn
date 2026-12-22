@@ -1,0 +1,95 @@
+# 3bc7f2efbf0f14c628a3a24ca5a82015c144c877114266f4ce5602cee11662f9
+# Counts the different words of each file named in the input (one name per line),
+# and of all files together. A word is a run of letters a-z, any case.
+fn main(text) {
+    nf = count(text, 10)
+    copies = list(nf)
+    names = list(nf)
+    size = 0
+    s = 0
+    for k in 0 .. nf {
+        e = find(text, 10, s)
+        names[k] = text[s : e]
+        f = read(names[k])
+        if kind(f) == 2 {
+            copies[k] = lower(f)
+            size += len(f)
+        }
+        s = e + 1
+    }
+    every = list(2 * size + 1)
+    counts = list(nf)
+    for k in 0 .. nf {
+        if kind(copies[k]) == 2 {
+            own = list(2 * len(copies[k]) + 1)
+            scan(copies[k], own, every)
+            counts[k] = filled(own)
+        }
+    }
+    for k in 0 .. nf {
+        put(names[k], ' ')
+        if kind(counts[k]) == 0 {
+            put('?')
+        } else {
+            put(decimal(counts[k]))
+        }
+        put(10)
+    }
+    put("total ", decimal(filled(every)), 10)
+    return 0
+}
+
+# A copy of f with A-Z turned into a-z.
+fn lower(f) {
+    c = bytes(len(f))
+    for i in 0 .. len(f) {
+        b = f[i]
+        if b >= 'A' and b <= 'Z' { b += 32 }
+        c[i] = b
+    }
+    return c
+}
+
+# Adds each word of c to the sets own and every.
+fn scan(c, own, every) {
+    i = 0
+    while i < len(c) {
+        if c[i] < 'a' or c[i] > 'z' {
+            i += 1
+        } else {
+            j = i
+            while j < len(c) and c[j] >= 'a' and c[j] <= 'z' { j += 1 }
+            add(own, c[i : j])
+            add(every, c[i : j])
+            i = j
+        }
+    }
+    return 0
+}
+
+# Puts w into the set (open addressing) unless it is there already.
+fn add(set, w) {
+    h = hash(w) % len(set)
+    while kind(set[h]) != 0 {
+        if set[h] == w { return 0 }
+        h += 1
+        if h == len(set) { h = 0 }
+    }
+    set[h] = w
+    return 1
+}
+
+fn hash(w) {
+    h = 0
+    for i in 0 .. len(w) { h = (h * 31 + w[i]) % 1000000007 }
+    return h
+}
+
+# How many entries the set has.
+fn filled(set) {
+    n = 0
+    for i in 0 .. len(set) {
+        if kind(set[i]) != 0 { n += 1 }
+    }
+    return n
+}

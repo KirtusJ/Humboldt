@@ -1,0 +1,38 @@
+# Sorts lines, comparing bytes as unsigned values.
+fn main(t) {
+    starts = list(60)
+    n = 0
+    at = 0
+    while at < len(t) {
+        # insert the line at `at` into the sorted starts
+        k = n
+        while k > 0 and before(t, at, starts[k - 1]) {
+            starts[k] = starts[k - 1]
+            k -= 1
+        }
+        starts[k] = at
+        n += 1
+        at = find(t, '\n', at) + 1
+    }
+    out = bytes(len(t))
+    w = 0
+    for i in 0 .. n {
+        a = starts[i]
+        e = find(t, '\n', a) + 1
+        paste(out, w, t[a : e])
+        w += e - a
+    }
+    return out
+}
+# 1 if the line at a comes before the line at b
+fn before(t, a, b) {
+    loop {
+        x = t[a]
+        y = t[b]
+        if x == '\n' { return y != '\n' }
+        if y == '\n' { return 0 }
+        if x != y { return x < y }
+        a += 1
+        b += 1
+    }
+}

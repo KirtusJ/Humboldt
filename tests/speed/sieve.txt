@@ -1,0 +1,13 @@
+fn main() {
+    m = 10000000
+    k = 0
+    s = bytes(m + 1)
+    for i in 2 .. m + 1 {
+        if s[i] == 0 {
+            k += 1
+            j = i * i
+            while j <= m { s[j] = 1 j += i }
+        }
+    }
+    return k
+}

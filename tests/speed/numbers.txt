@@ -1,0 +1,28 @@
+fn main() {
+    m = 1000000
+    a = bytes(m * 8)
+    x = 12345
+    for i in 0 .. m { x = (x * 1103515245 + 12345) & 0x7fffffff set8(a, i * 8, x) }
+    sort(a, 0, m - 1)
+    for i in 1 .. m { if get8(a, i * 8 - 8) > get8(a, i * 8) { return 0 } }
+    return 1
+}
+fn sort(a, l, h) {
+    while l < h {
+        p = get8(a, (l + h) / 2 * 8)
+        i = l
+        j = h
+        while i <= j {
+            while get8(a, i * 8) < p { i += 1 }
+            while get8(a, j * 8) > p { j -= 1 }
+            if i <= j {
+                t = get8(a, i * 8)
+                set8(a, i * 8, get8(a, j * 8))
+                set8(a, j * 8, t)
+                i += 1
+                j -= 1
+            }
+        }
+        if j - l < h - i { sort(a, l, j) l = i } else { sort(a, i, h) h = j }
+    }
+}

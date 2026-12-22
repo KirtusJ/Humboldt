@@ -1,0 +1,18 @@
+# Decides whether a heater should be on. Answers 1 or 0.
+# Input: a temperature in tenths of a degree Celsius, two bytes, signed, low byte first.
+# Below 19.0 it switches on and above 21.0 off. It waits 5 runs between switches.
+# A reading outside -40.0 to 85.0 means a broken sensor and switches the heater off at once.
+keep state 2    # the heater, and how many runs it still waits
+
+fn main(reading) {
+    t = 9999
+    if len(reading) == 2 { t = (get2(reading, 0) ^ 0x8000) - 0x8000 }
+    if t < -400 or t > 850 { state[0] = 0 return 0 }
+    on = state[0]
+    if state[1] > 0 { state[1] -= 1 return on }
+    want = on
+    if t < 190 { want = 1 }
+    if t > 210 { want = 0 }
+    if want != on { state[0] = want state[1] = 5 }
+    return want
+}

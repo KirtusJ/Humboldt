@@ -1,0 +1,47 @@
+# Looks a name up in a one-line JSON object of strings.
+fn main(t) {
+    nl = find(t, '\n', 0)
+    key = t[0 : nl]
+    i = find(t, '{', nl) + 1
+    loop {
+        i = skip(t, i)
+        if t[i] == '}' { return "?" }
+        # the name
+        e = find(t, '"', i + 1)
+        name = t[i + 1 : e]
+        # the value
+        v = find(t, '"', e + 1) + 1
+        end = close(t, v)
+        if name == key { return unescape(t[v : end]) }
+        i = end + 1
+    }
+}
+# skips spaces and commas
+fn skip(t, i) {
+    while t[i] == ' ' or t[i] == ',' { i += 1 }
+    return i
+}
+# the place of the quote that ends the string that goes on at i
+fn close(t, i) {
+    while t[i] != '"' {
+        if t[i] == '\\' { i += 2 } else { i += 1 }
+    }
+    return i
+}
+fn unescape(s) {
+    out = bytes(len(s))
+    n = 0
+    i = 0
+    while i < len(s) {
+        c = s[i]
+        if c == '\\' {
+            i += 1
+            c = s[i]
+            if c == 'n' { c = '\n' }
+        }
+        out[n] = c
+        n += 1
+        i += 1
+    }
+    return out[0 : n]
+}

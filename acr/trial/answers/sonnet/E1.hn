@@ -1,0 +1,28 @@
+# 475baf158531947199f3999cc97cd644c9b5cae46d5ab8a68103ff95aff828d6
+# Counts the rows of a CSV file. A line break inside quotes does not end a row.
+# A last row without a line break counts. Empty rows do not count.
+fn main(text) {
+    n = 0
+    at = 0
+    end = len(text)
+    while at < end {
+        # outside quotes, up to the next quote
+        q = find(text, '"', at)
+        n += rows(text, at, q)
+        if q == end { return n + (text[end - 1] != '\n') }
+        # inside quotes
+        at = find(text, '"', q + 1) + 1
+        if at >= end { return n + 1 }
+    }
+    return n
+}
+# the line breaks from a up to b that end a row which is not empty
+fn rows(text, a, b) {
+    n = 0
+    for i in a .. b {
+        if text[i] == '\n' {
+            if i > 0 and text[i - 1] != '\n' { n += 1 }
+        }
+    }
+    return n
+}

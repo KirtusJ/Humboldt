@@ -1,0 +1,2 @@
+fn main() { return fib(32) }
+fn fib(k) { if k < 2 { return k } return fib(k - 1) + fib(k - 2) }

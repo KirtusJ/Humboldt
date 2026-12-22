@@ -1,0 +1,25 @@
+# Unpacks a row of pieces (PackBits style) into at most 3000 bytes.
+fn main(src) {
+    out = bytes(3000)
+    o = 0
+    i = 0
+    while i < len(src) {
+        n = src[i]
+        i += 1
+        if n < 128 {
+            for m in 0 .. n + 1 {
+                out[o] = src[i]
+                o += 1
+                i += 1
+            }
+        } else {
+            back = src[i] + 1
+            i += 1
+            for m in 0 .. n - 125 {
+                out[o] = out[o - back]
+                o += 1
+            }
+        }
+    }
+    return out[0 : o]
+}

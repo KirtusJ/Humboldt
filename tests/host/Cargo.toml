@@ -1,0 +1,15 @@
+[package]
+name = "humboldt-host"
+description = "Runs Humboldt programs through the portable machine and through Emperor machine code, and compares them"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "hh"
+path = "src/main.rs"
+
+[dependencies]
+humboldt-core = { path = "../../core" }
+eh01 = { path = "../../receiver" }

@@ -1,0 +1,12 @@
+# 4ca31d20e072673cc1ff81563a3df5f8c8b25efd4995bc39d40e07c6e6bc9ec3
+# Counts the words in the input. A word is a run of bytes above 32.
+fn main(text) {
+    n = 0
+    inside = 0
+    for i in 0 .. len(text) {
+        w = text[i] > ' '
+        n += inside < w
+        inside = w
+    }
+    return n
+}

@@ -1,0 +1,49 @@
+# Works out a sum of whole numbers with + - * and parentheses.
+fn main(s) {
+    p = list(1)
+    p[0] = 0
+    return expr(s, p)
+}
+# the next byte that is not a space, or 0 at the end
+fn peek(s, p) {
+    i = p[0]
+    while i < len(s) and s[i] == ' ' { i += 1 }
+    p[0] = i
+    if i < len(s) { return s[i] }
+    return 0
+}
+fn expr(s, p) {
+    v = term(s, p)
+    loop {
+        c = peek(s, p)
+        if c == '+' { p[0] += 1 v += term(s, p) }
+        else if c == '-' { p[0] += 1 v -= term(s, p) }
+        else { return v }
+    }
+}
+fn term(s, p) {
+    v = factor(s, p)
+    loop {
+        if peek(s, p) != '*' { return v }
+        p[0] += 1
+        v *= factor(s, p)
+    }
+}
+fn factor(s, p) {
+    c = peek(s, p)
+    if c == '(' {
+        p[0] += 1
+        v = expr(s, p)
+        peek(s, p)
+        p[0] += 1
+        return v
+    }
+    i = p[0]
+    v = 0
+    while i < len(s) and s[i] >= '0' and s[i] <= '9' {
+        v = v * 10 + s[i] - '0'
+        i += 1
+    }
+    p[0] = i
+    return v
+}

@@ -1,0 +1,15 @@
+[package]
+name = "humboldt-device"
+description = "Humboldt as a small static library for firmware written in C"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+name = "humboldt_device"
+crate-type = ["staticlib"]
+test = false
+
+[dependencies]
+humboldt-core = { path = "../core" }

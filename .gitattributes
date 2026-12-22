@@ -1,0 +1,4 @@
+*.hb binary
+humboldt binary
+*.hn text eol=lf
+*.txt text eol=lf

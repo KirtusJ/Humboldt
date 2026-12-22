@@ -1,0 +1,9 @@
+[package]
+name = "humboldt-core"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+description = "Checker and machine for Humboldt programs (HB02). No allocation, no unsafe code, no dependencies."
+
+[lib]
+name = "humboldt"

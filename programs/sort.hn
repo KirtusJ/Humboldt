@@ -1,0 +1,37 @@
+# 8809a2bcdbe1d754885b6b5b8558454d0decb4a568238bc9c470bca1603e714b
+# Sorts the lines of the input by their bytes, like sort in the C locale.
+fn main(text) {
+    n = count(text, '\n')
+    if len(text) > 0 { if text[len(text) - 1] != '\n' { n += 1 } }
+    lines = list(n)
+    at = 0
+    for i in 0 .. n {
+        e = find(text, '\n', at)
+        lines[i] = text[at : e]
+        at = e + 1
+    }
+    sort(lines, list(n), 0, n)
+    for i in 0 .. n { put(lines[i], "\n") }
+    return nil
+}
+# Merge sort of x from a up to b. w is room for as many lines.
+fn sort(x, w, a, b) {
+    if b - a < 2 { return 0 }
+    m = (a + b) / 2
+    sort(x, w, a, m)
+    sort(x, w, m, b)
+    i = a
+    j = m
+    for k in a .. b {
+        first = i < m
+        if i < m and j < b { first = not before(x[j], x[i]) }
+        if first { w[k] = x[i] i += 1 } else { w[k] = x[j] j += 1 }
+    }
+    for k in a .. b { x[k] = w[k] }
+}
+fn before(a, b) {
+    n = len(a)
+    if len(b) < n { n = len(b) }
+    for i in 0 .. n { if a[i] != b[i] { return a[i] < b[i] } }
+    return len(a) < len(b)
+}

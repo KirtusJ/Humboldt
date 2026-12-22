@@ -1,0 +1,70 @@
+# 69a30980cf161f4db51c13bf881b9d0281c9e7f90842a909ab1442a394007ec6
+# Turns CSV with a row of names into a JSON array of objects.
+fn main(t) {
+    # count the names, then note where each begins
+    cols = 0
+    at = 0
+    loop {
+        at = field(t, at, 0)
+        cols += 1
+        if at >= len(t) or t[at] == '\n' { break }
+        at += 1
+    }
+    names = list(cols)
+    p = 0
+    for k in 0 .. cols {
+        names[k] = p
+        p = field(t, p, 0) + 1
+    }
+    put("[")
+    at += 1
+    first = 1
+    while at < len(t) {
+        if first == 0 { put(",") }
+        first = 0
+        at = row(t, at, names)
+    }
+    put("]\n")
+}
+# writes one object and returns the start of the next row
+fn row(t, at, names) {
+    put("{")
+    for k in 0 .. len(names) {
+        if k > 0 { put(",") }
+        put("\"")
+        field(t, names[k], 1)
+        put("\":\"")
+        at = field(t, at, 1) + 1
+        put("\"")
+    }
+    put("}")
+    return at
+}
+# reads the field at i, writes it escaped if show, returns the place after it
+fn field(t, i, show) {
+    end = len(t)
+    if i < end and t[i] == '"' {
+        i += 1
+        while i < end {
+            c = t[i]
+            if c == '"' {
+                if i + 1 >= end or t[i + 1] != '"' { return i + 1 }
+                i += 1
+            }
+            if show { escape(c) }
+            i += 1
+        }
+        return i
+    }
+    while i < end and t[i] != ',' and t[i] != '\n' {
+        if show { escape(t[i]) }
+        i += 1
+    }
+    return i
+}
+fn escape(c) {
+    if c == '"' { put("\\\"") }
+    else if c == '\\' { put("\\\\") }
+    else if c == '\n' { put("\\n") }
+    else { put(c) }
+}

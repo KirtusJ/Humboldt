@@ -1,0 +1,80 @@
+# Counts the different words in each of some files and in all together.
+const SLOTS = 65536
+
+fn main(names) {
+    st = list(4)
+    st[0] = bytes(SLOTS * 12)    # per slot: place in the pool, length, last file
+    st[1] = bytes(80000)         # the pool of words
+    st[2] = 0                    # different words so far
+    st[3] = 0                    # bytes used in the pool
+    at = 0
+    file = 0
+    while at < len(names) {
+        e = find(names, '\n', at)
+        file += 1
+        one(names[at : e], st, file)
+        at = e + 1
+    }
+    put("total ", decimal(st[2]), "\n")
+}
+fn one(name, st, file) {
+    d = read(name)
+    if kind(d) == 0 {
+        put(name, " ?\n")
+        return 0
+    }
+    c = letters(d)
+    n = 0
+    i = 0
+    while i < len(c) {
+        if c[i] == 0 {
+            i += 1
+        } else {
+            e = find(c, 0, i)
+            n += word(c[i : e], st, file)
+            i = e
+        }
+    }
+    put(name, " ", decimal(n), "\n")
+}
+# a copy with letters in lower case and 0 for every other byte
+fn letters(d) {
+    c = bytes(len(d))
+    for i in 0 .. len(d) {
+        x = d[i] | 32
+        if x >= 'a' and x <= 'z' { c[i] = x }
+    }
+    return c
+}
+# notes the word; 1 if it is the first time in this file
+fn word(w, st, file) {
+    table = st[0]
+    pool = st[1]
+    h = hash(w)
+    loop {
+        s = h * 12
+        n = get4(table, s + 4)
+        if n == 0 {
+            p = st[3]
+            paste(pool, p, w)
+            set4(table, s, p)
+            set4(table, s + 4, len(w))
+            set4(table, s + 8, file)
+            st[2] += 1
+            st[3] += len(w)
+            return 1
+        }
+        p = get4(table, s)
+        if pool[p : p + n] == w {
+            if get4(table, s + 8) == file { return 0 }
+            set4(table, s + 8, file)
+            return 1
+        }
+        h = (h + 1) & (SLOTS - 1)
+    }
+}
+fn hash(w) {
+    h = 0x811c9dc5
+    for i in 0 .. len(w) { h = wmul(h ^ w[i], 16777619) }
+    return (h ^ (h >> 16)) & (SLOTS - 1)
+}

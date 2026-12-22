@@ -1,0 +1,14 @@
+# 85e7ac534ed8a75adaa878eab6d3933451bb253b78a098caeb1628b342b6acd5
+# CRC-32 of the input, as in zip and PNG files.
+fn main(d) {
+    c = 0xffffffff
+    for i in 0 .. len(d) {
+        c = c ^ d[i]
+        for k in 0 .. 8 {
+            low = c & 1
+            c = c >> 1
+            if low { c = c ^ 0xedb88320 }
+        }
+    }
+    return c ^ 0xffffffff
+}

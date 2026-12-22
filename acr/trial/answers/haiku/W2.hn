@@ -1,0 +1,45 @@
+# 11047502e49d230ab1c45a1d0871a8516f245408d030e9670456b1ff255b81cc
+# Looks up the name on the first line in the JSON object on the second line.
+fn main(text) {
+    nl = find(text, 10, 0)
+    name = text[0 : nl]
+    end = len(text)
+    i = nl + 1
+    loop {
+        i = find(text, '"', i)
+        if i >= end { break }
+        ke = strend(text, i + 1)
+        vs = find(text, '"', ke + 1)
+        ve = strend(text, vs + 1)
+        if text[i + 1 : ke] == name { return decode(text[vs + 1 : ve]) }
+        i = ve + 1
+    }
+    return "?"
+}
+
+# Index of the quote that closes the string whose content starts at i.
+fn strend(t, i) {
+    while t[i] != '"' {
+        if t[i] == 92 { i += 2 } else { i += 1 }
+    }
+    return i
+}
+
+# The string content with \" \\ and \n turned into the characters they stand for.
+fn decode(t) {
+    out = bytes(len(t))
+    n = 0
+    i = 0
+    while i < len(t) {
+        if t[i] == 92 {
+            c = t[i + 1]
+            if c == 'n' { out[n] = 10 } else { out[n] = c }
+            i += 2
+        } else {
+            out[n] = t[i]
+            i += 1
+        }
+        n += 1
+    }
+    return out[0 : n]
+}
