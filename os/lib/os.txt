@@ -29,6 +29,7 @@ fn ask(to, a, b, c) { return host(5, 1 | to << 8, a, b, c) }
 fn wait(until) { return host(5, 2, until) }
 fn reply(m, v) { return host(5, 3, get8(m, 0), v) }
 fn lend(m, sheet) { return host(5, 4, get8(m, 0), sheet) }
+fn lend_to_read(m, sheet) { return host(5, 4, get8(m, 0), sheet, 1) }
 fn sheet(n) { return host(5, 5, n, 0) }
 fn piece(n) { return host(5, 5, n, 1) }
 fn drop(s) { return host(5, 6, s) }

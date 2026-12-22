@@ -5,7 +5,7 @@
 const CALL = 1          # ask server `what >> 8 & 255` for `what >> 16`, with a, b, c. The answer is its answer
 const WAIT = 2          # the next message, or nil at time a. 0: do not wait. -1: for ever
 const REPLY = 3         # the answer b for the message with the token a
-const LEND = 4          # the same with sheet b: both see it from now on
+const LEND = 4          # the same with sheet b: both see it from now on. c: 1 the other can only read it
 const SHEET = 5         # a bytes that are 0 and stay until they are given back. b: 1 in one piece, for devices
 const DROP = 6          # give back sheet a
 const BEGIN = 7         # start program a, or the program with this name, with machine code b and options c
@@ -25,7 +25,7 @@ const MACHINE = 20      # fact a about the machine
 const CLOCK = 21        # it is a milliseconds after 1970 now
 const SWITCH = 22       # start the machine again (0), or switch it off (2)
 const SLEEP = 23        # nothing until time a, not even messages
-const GRANT = 24        # process a can read files in b and write files in c from now on
+const GRANT = 24        # process a, which it started or which asks it something, can read files in b and write files in c
 const NUDGE = 25        # process a gets sign b, 0 to 31, as a message
 const THERE = 26        # 1 if server a is there
 
@@ -519,6 +519,8 @@ fn other(k, p, w, a) {
     if q == 0 or q >= JUDGE { return answer(k, p, 0, 1) }
     if get8(t, q * SIZE + SERIAL) != a >> 8 { return answer(k, p, 0, 1) }
     if w == NUDGE { if kind(b) == 1 { sign(k, q, 1 << (b & 31)) } return answer(k, p, 1, 1) }
+    # Only to one it started, or one that waits for its answer
+    if get8(t, q * SIZE + PARENT) != p and (get8(t, q * SIZE + STATE) != ASKED or get8(t, q * SIZE + TO) != p) { return answer(k, p, 0, 1) }
     for i in 0 .. 2 {
         if i == 1 { b = c }
         if kind(b) != 2 { continue }
@@ -590,6 +592,8 @@ fn call_process(k, p, q) {
 fn deliver(k, q, p) {
     t = k[T]
     r = p * SIZE
+    # It waits no longer. If p ends in here, q must not hear of that before this is over.
+    set8(t, q * SIZE + STATE, READY)
     m = bytes(64)
     set8(m, 0, p | get8(t, r + SERIAL) << 8)
     set8(m, 8, get8(t, r + ASKS) >> 16)
@@ -661,7 +665,7 @@ fn reply(k, p, w) {
     if s == 2 {
         n = v >> 32
         v = v & 0xffffffff
-        if w == LEND { a = lend(k, p | q << 8, v) } else {
+        if w == LEND { a = lend(k, p | q << 8, v | (integer(k, p, 3) == 1) << 32) } else {
             a = room(k, q, n)
             if a > 0 { if not carry(k, p | q << 8, v | a << 32, n) { a = 0 } }
         }
@@ -742,14 +746,17 @@ fn pool(k, n) {
     if a + n > end { return 0 }
     return a
 }
-# The sheet at place v of p appears at q. Returns its place there, or 0.
+# The sheet at place v of p appears at q, with 1 << 32 only to read. Returns its place there, or 0.
 fn lend(k, w, v) {
     p = w & 255
     q = w >> 8
     s = k[S]
+    how = v >> 32
+    v = v & 0xffffffff
     i = sheet(k, p, v)
     if i < 0 { return 0 }
-    if get8(s, i + PLACE) != v { return 0 }
+    # What is only lent, perhaps to read, cannot be lent again.
+    if get8(s, i + PLACE) != v or get8(s, i + SORT) == 2 { return 0 }
     n = get8(s, i + LONG)
     if get8(s, i + SORT) == 1 { if not more(k, p, v, n) { return 0 } }
     # does it have it already?
@@ -759,7 +766,7 @@ fn lend(k, w, v) {
     if j < 0 { return 0 }
     set8(s, j + SORT, 2)
     set8(s, j + FROM, i)
-    host(5, G_SHARE | w << 8, v | get8(s, j + PLACE) << 32, n)
+    host(5, G_SHARE | w << 8, v | get8(s, j + PLACE) << 32, n | how << 40)
     return get8(s, j + PLACE)
 }
 # Sheet i is given back. Whoever it was lent to loses it too.

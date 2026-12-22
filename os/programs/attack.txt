@@ -1,0 +1,80 @@
+# Asks the kernel and the servers for nonsense, thousands of times. seed, rounds and what it may do come as inputs. It
+# may have stopped at any point: what counts is that nobody else does.
+use os, files, screen, net, desk
+fn main(seed, rounds, rights) {
+    s = list(8)
+    s[6] = number(rights)
+    s[0] = wmul64(number(seed)) | 1
+    s[1] = sheet(8192)
+    s[2] = bytes(100)
+    s[3] = "/attack/x"
+    s[4] = bytes(300)
+    s[5] = sheet(70000)
+    for i in 0 .. number(rounds) { once(s) }
+    return 7
+}
+fn wmul64(v) { for i in 0 .. 9 { v = v << 7 ^ v ^ 0x1234567 } return v }
+fn next(s, n) { x = s[0] x = x ^ x << 13 x = x ^ x >> 7 x = x ^ x << 17 s[0] = x return (x >> 11) % n }
+fn anything(s) {
+    k = next(s, 16)
+    if k < 3 { return next(s, 40) }
+    if k == 3 { return nil }
+    if k == 4 { return 0 - next(s, 1000) }
+    if k == 5 { return 1 << next(s, 64) }
+    if k == 6 { return s[0] }
+    if k == 7 { return s[1] }
+    if k == 8 { return s[1][next(s, 8000) : 8192] }
+    if k == 9 { return s[3] }
+    if k == 10 { b = s[4] for i in 0 .. 12 { b[next(s, 300)] = next(s, 256) } return b[0 : next(s, 300)] }
+    if k == 11 { return "/" }
+    if k == 12 { return "../settings/desk" }
+    if k == 13 { return next(s, 1 << 20) | next(s, 1 << 20) << 32 }
+    if k == 14 { return s[5][0 : next(s, 70000)] }
+    return ""
+}
+fn once(s) {
+    k = next(s, 100)
+    if k < 45 {
+        # the kernel. Waiting for ever or ending itself would only end the test.
+        w = "\x03\x04\x05\x06\x09\x0c\x0d\x0e\x14\x1a\x03\x04\x05\x06\x09\x0c"[next(s, 16)]
+        if s[6] & STARTS { if next(s, 4) == 0 { w = 24 } }
+        if s[6] & SERVES { if next(s, 4) == 0 { w = 25 } }
+        if w == 6 { return 0 }
+        # now and then something it has no right to, which ends it
+        if next(s, 100000) == 0 { w = 7 + next(s, 30) if w == 23 { w = 22 } }
+        host(5, w | next(s, 4) << 8, anything(s), anything(s), anything(s))
+        return 0
+    }
+    if k == 45 { host(5, 2, 0) return 0 }
+    if k == 46 { host(5, 8, anything_but(s)) return 0 }
+    if k == 47 { if s[6] & STARTS { begins(s) } return 0 }
+    if k == 48 { host(1, next(s, 65536)) return 0 }
+    if k == 49 { host(5, 6, sheet(1 + next(s, 100000))) return 0 }
+    # a server, but not to wait for events that never come
+    n = 1 + next(s, 4)
+    w = next(s, 22)
+    a = anything(s)
+    if n == SCREEN and w == EVENT { a = 0 }
+    if n == DESK and (w == CHOOSE) { return 0 }
+    if n == NET and w > 1 and w < 10 { a = next(s, 5) host(5, 1 | n << 8 | w << 16, a, now(), now()) return 0 }
+    host(5, 1 | n << 8 | w << 16, a, anything(s), anything(s))
+}
+# Any number but its own
+fn anything_but(s) { v = anything(s) if kind(v) != 1 { return 1 } if v == 0 { return 1 } return v }
+# A program with damaged machine code, or with strange options
+fn begins(s) {
+    p = host(5, 12, "calculator", 0)
+    c = host(5, 12, "calculator", 1)
+    if kind(p) != 2 or kind(c) != 2 { return 0 }
+    k = next(s, 4)
+    if k == 1 { c[next(s, len(c))] = next(s, 256) }
+    if k == 2 { p[next(s, len(p))] = next(s, 256) }
+    if k == 3 { c = c[0 : next(s, len(c))] }
+    o = bytes(256 + next(s, 200))
+    set8(o, 0, SYSTEM | TIMES | LOGS)
+    set8(o, 8, 1 << 22)
+    set8(o, 16, 1000000)
+    if next(s, 3) == 0 { for i in 0 .. 8 { o[next(s, len(o))] = next(s, 256) } }
+    q = host(5, 7, p, c, o)
+    if kind(q) == 1 { if q > 0 { sleep(1000000) host(5, 8, q) } }
+}
