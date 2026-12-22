@@ -2,9 +2,13 @@ name: check
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - run: chmod +x humboldt && ./humboldt version
@@ -29,6 +33,7 @@ jobs:
       - run: python3 -m pip install --quiet mcp capstone && python3 tests/mcp_client.py ./humboldt && python3 tests/forms.py target/release/hh
   windows:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - run: ./humboldt.exe version

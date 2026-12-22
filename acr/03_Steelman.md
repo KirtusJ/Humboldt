@@ -12,9 +12,11 @@ A second claim says what this is for:
 
 ## The case for it
 
-**Little has to be trusted, and it is named.** A program becomes machine code through a [translator](../src/x64.hn) that nobody has to trust. A [receiver](../src/eh02.hn) of 1,432 bytes judges the result by rules that each concern one instruction or one jump. What it accepts runs in a cell of memory behind a [gate](../src/gate.s) of 3,972 bytes on Linux and 5,416 on Windows. For keeping a program inside its cell, the gate and the receiver are the parts that count, and below them the system and the processor.
+**Little has to be trusted, and it is named.** A program becomes machine code through a [translator](../src/x64.hn) that nobody has to trust. A [receiver](../src/eh02.hn) of 1,432 bytes judges the result by rules that each concern one instruction or one jump. What it accepts runs in a cell of memory behind a [gate](../src/gate.s) of 4,160 bytes on Linux and 5,416 on Windows. For keeping a program inside its cell, the gate and the receiver are the parts that count, and below them the system and the processor.
 
 This is worth more than it sounds. In October 2026 two mistakes in the compiler of Wasmtime became known that could let programs out of their sandbox [1]. Humboldt's translator can make the same kind of mistake, and the receiver then refuses its code.
+
+**On Linux there is a second wall.** If the gate has a hole, the kernel still ends the process for anything the gate has no need for, and keeps every file outside the given folders closed. A test makes the running process ask for such things: 67 requests were answered as they should be. The test exists because the first form of this wall had a gap that nobody had looked for.
 
 **A step is bounded work.** Every loop and call counts, no way through the code runs more than 32,000 bytes without counting, and a power costs by the size of what it is handed and gives. Version 0.2 lacked the last two and could lose count below zero. Counting is hard to get right: Wasmtime had a mistake of the same kind this year [2], and had to add a cost for what programs hand to their host [3].
 
@@ -52,7 +54,7 @@ Against the same loops in an interpreter this is a large gain. Python's librarie
 1. One author wrote every implementation, the rules and the tests. They could share a mistake. The reviews found the gate wrong in several places, and where one review finds that much, another may find more. Version 0.3 has not been reviewed.
 2. Speculative execution is argued about, not tested. A guessed branch cannot form an address outside the cell. Nothing is claimed for other ways a processor can leak.
 3. The power to start commands gives a program everything its user can do. The powers to read and write are limited to a folder by the system.
-4. On Linux the kernel stops the process from opening other files even if the gate fails. On Windows nothing does. There, code that overflows its stack ends the whole command and not only its cell.
+4. The second wall exists on Linux only. It is off for programs that may start commands, and it does not limit files if the command has to write one by its name. On Windows, code that overflows its stack also ends the whole command and not only its cell.
 5. The trial had one run for each model, tasks by the same author and models from one company. Its first inputs are lost, because they depended on Python's hash seed. The programs were scored again on new ones.
 6. The chips were emulated.
 7. There are 75 other languages for AI models. Nobody has asked for this one yet.

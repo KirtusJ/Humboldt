@@ -24,7 +24,7 @@ Read after the [reviews](04_Reviews.md), before the repairs.
 | Is losing count of steps an odd mistake? | No. Wasmtime set its count of "fuel" back after some calls, in versions 47 and 49, found in 2026 | [10] |
 | Must work outside the program be counted too? | Yes. In early 2026 Wasmtime limited how many bytes a program can hand to its host in one call, because without a limit it could exhaust the host | [11] |
 | Is it still worth distrusting the translator? | Yes. Two more mistakes in Cranelift, published in October 2026, could let a program out of its sandbox | [12] |
-| Is one wall enough? | gVisor puts a filter of the kernel around its own process, as a second one. Humboldt does the same on Linux since this version | [13] |
+| Is one wall enough? | gVisor puts a filter of the kernel around its own process, as a second one. Humboldt does the same on Linux since this version. A filter sees only numbers and not names, so files need Landlock, which limits a process to given folders | [13] [17] |
 | Can a name be kept in a folder on Windows? | The kernel can open a name below a folder and refuse every link on the way. Go plans the same for its `os.Root` | [14] |
 | Is it safe to start any command on Windows with given words? | Not if it is a batch file. `cmd.exe` reads its words by other rules, and several languages had this hole. Humboldt refuses `.bat` and `.cmd` | [15] |
 | Do deliberate faults say something about tests? | Yes, within limits. In a study at Google they went along with 70% of the serious real faults | [16] |
@@ -51,3 +51,4 @@ None of the 75 descriptions mentions a separate receiver that judges the machine
 14. [Go issue 73080](https://github.com/golang/go/issues/73080)
 15. [CERT, VU#123335](https://kb.cert.org/vuls/id/123335)
 16. [Does mutation testing improve testing practices?](https://arxiv.org/abs/2103.07189)
+17. [Landlock in the Linux documentation](https://docs.kernel.org/userspace-api/landlock.html)

@@ -14,7 +14,7 @@ echo 'fn main(text) { put(decimal(count(text, 10)), " lines\n") }' > lines.txt
 ./humboldt run lines.txt README.md
 ```
 
-The command is one file: [`humboldt`](humboldt) for Linux and [`humboldt.exe`](humboldt.exe) for Windows, both for x86-64 and below 400 KB. It needs nothing else: no Rust, C, Python or C library. It is itself written in Humboldt, apart from a gate of 4 to 5.5 KB, and it builds itself.
+The command is one file: [`humboldt`](humboldt) for Linux and [`humboldt.exe`](humboldt.exe) for Windows, both for x86-64 and below 400 KB. It needs nothing else: no Rust, C, Python or C library. It is itself written in Humboldt, apart from a gate of 4.2 KB, or 5.4 KB on Windows, and it builds itself.
 
 This is an alpha, version 0.3. Two reviews found serious mistakes in version 0.2. They are repaired, and [written down](acr/04_Reviews.md). Do not rely on it where a mistake would hurt.
 
@@ -103,7 +103,8 @@ To change a part, edit its `.hn` file, run `humboldt make` on it, and build.
 - A check says that a program is safe to run, not that it is right.
 - `--allow commands` gives a program everything you can do.
 - Folders for `--read` and `--write` need Linux 5.6 or later, or Windows 10 or later.
-- On Windows there is no second wall behind the gate that stops new files from being opened. On Linux the kernel does that.
+- On Linux the kernel is a second wall behind the gate. It lets the process open only files in the folders you gave, if it has Landlock (5.13 or later). Windows has no such wall here.
+- A folder given to `serve` or `mcp` is the one that exists at the first run. If it is replaced by another of the same name, start again.
 - There are no fractions, no maps and no libraries. Values other than integers, bytes and lists do not exist.
 
 It is named after the Humboldt penguin and after Alexander and Wilhelm von Humboldt. Kirtus Justus created and named it. [AI acknowledgements](ACKNOWLEDGEMENTS.md)

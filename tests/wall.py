@@ -5,7 +5,7 @@ usage: tests/wall.py HUMBOLDT        Linux only
 
 A hole cannot be ordered. So this stops the running process as a debugger does, makes it ask the kernel for something the
 gate never asks for, and looks at what happens. "ended" means that the kernel ended the process at once."""
-import ctypes, signal, struct
+import ctypes, faulthandler, signal, struct
 from common import *
 if sys.platform != 'linux': sys.exit('This test needs Linux.')
 C = ctypes.CDLL(None, use_errno=True); C.ptrace.argtypes = [ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]; C.ptrace.restype = ctypes.c_long
@@ -16,7 +16,7 @@ def order(what, pid, data=None):
 def ask(options, call, *args):
     """Starts `humboldt serve` with these options, lets it run a program, and then puts the call into its mouth. Text among the
     arguments is placed in its memory. Gives the answer of the kernel, or 'ended'."""
-    global n; n += 1
+    global n; n += 1; faulthandler.dump_traceback_later(20, exit=True); print(end='.', flush=True)
     p = subprocess.Popen([*H, 'serve', d + '/echo.hb', *options], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
         p.stdin.write(b'x\n'); p.stdin.flush(); assert p.stdout.readline() == b'x\n'
