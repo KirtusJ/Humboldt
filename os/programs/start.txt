@@ -22,9 +22,15 @@ fn main() {
     l[9] = service("desk", ALLRIGHTS - DEVICES, 1 << 28, 1)
     for i in 0 .. 10 { launch(l[i]) }
     loop {
-        m = wait(-1)
+        m = wait(now() + 5 * SECOND)
+        if kind(m) == 0 { hung(l) continue }
         if what(m) == -2 { for i in 0 .. 10 { if arg(m, 0) >> (l[i][NUMBER_] & 63) & 1 { once_more(l[i]) } } }
     }
+}
+# A service that computes for half a minute and hears nobody meanwhile is stopped, and with that started again.
+fn hung(l) {
+    t = host(5, 11)
+    for i in 0 .. 9 { p = l[i][NUMBER_] if p > 0 { if get8(t, (p & 63) * 512 + 232) > 30 * SECOND { log(l[i][NAME_]) log(" does not answer\n") host(5, 8, p) } } }
 }
 fn service(name, rights, memory, level) {
     s = list(6)

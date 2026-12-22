@@ -3,7 +3,9 @@ use os, files, words, net
 fn main(n, seed) {
     while not host(5, 26, FILES) or not host(5, 26, NET) { sleep(50000000) }
     sleep(500000000)
-    begin("watch", options("watch", SYSTEM | LOGS | SEES, 1 << 22, none()))
+    o = options("watch", SYSTEM | LOGS | SEES, 1 << 22, none())
+    set4(o, 24, 0)
+    begin("watch", o)
     write("/keep/this", "it is still here")
     before = names()
     log(before) log("\n")

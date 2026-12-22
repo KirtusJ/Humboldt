@@ -105,6 +105,8 @@ const TO = 176          # whom it asked
 const FLAGS = 184       # 1: its parent wants to know how it ended. 2: what it logs goes to its parent, as question 0xffff
 const NAME = 192        # 32 bytes
 const STEPS = 224
+const BUSY = 232        # nanoseconds it ran since it last waited for a message
+const MUCH = 2000000000 # with more than this it is served last
 const SCOPE = 256       # the folders it can read (64 bytes) and write (64 bytes)
 
 const READY = 1
@@ -195,8 +197,10 @@ fn turn(k) {
     if get8(g, SOON) < until { until = get8(g, SOON) }
     e = host(5, G_RUN | p << 8, until, k[EV])
     r = p * SIZE
-    set8(k[T], r + TIME, get8(k[T], r + TIME) + host(0, 1) - now)
-    if e < 2 { return line(k, p, get8(k[T], r + LEVEL) * 16) }
+    now = host(0, 1) - now
+    set8(k[T], r + TIME, get8(k[T], r + TIME) + now)
+    set8(k[T], r + BUSY, get8(k[T], r + BUSY) + now)
+    if e < 2 { return line(k, p, level(k, p)) }
     if p == JUDGE { return judged(k) }
     if e == 2 { return power(k, p) }
     if e == 5 { return fault(k, p) }
@@ -206,6 +210,8 @@ fn turn(k) {
     if e == 3 { return end(k, p, v & 255) }
     return end(k, p, 0)
 }
+# The queue for p. Whoever computes for long lets others go first, whatever its level is.
+fn level(k, p) { if get8(k[T], p * SIZE + BUSY) > MUCH { return 48 } return get8(k[T], p * SIZE + LEVEL) * 16 }
 fn limit(t) { if t == NEVER { return 0 } return t }
 
 # ---- Queues. `at` is where first and last are: in k[G] for levels and loads, in k[T] for those who ask a process
@@ -224,7 +230,7 @@ fn ahead(k, p) {
     t = k[T]
     g = k[G]
     set8(t, p * SIZE + STATE, READY)
-    at = get8(t, p * SIZE + LEVEL) * 16
+    at = level(k, p)
     n = get8(g, at)
     set8(t, p * SIZE + NEXT, n)
     set8(g, at, p)
@@ -638,6 +644,7 @@ fn wait(k, p, until) {
     t = k[T]
     r = p * SIZE
     set8(t, r + UNTIL, until)
+    set8(t, r + BUSY, 0)
     if notice(k, p) { return 0 }
     q = take(k, 1024 + r + FIRST)
     if q >= 0 { return deliver(k, p, q) }
@@ -937,7 +944,7 @@ fn end(k, p, reason) {
     }
     s = get8(t, r + STATE)
     # It leaves the queue it stands in.
-    if s == READY { leave(k, p, get8(t, r + LEVEL) * 16) }
+    if s == READY { leave(k, p, level(k, p)) }
     if s == ASKED {
         q = get8(t, r + TO)
         if q == JUDGE { leave(k, p, LOADS) } else { leave(k, p, 1024 + q * SIZE + FIRST) }

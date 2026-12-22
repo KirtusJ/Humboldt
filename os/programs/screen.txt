@@ -922,8 +922,8 @@ fn button(s, c, w, f) {
     x = (x + 10) * 16 + 8
     y = (y + 12) * 16 + 8
     w = k | 18 << 32
-    if n == 1 { stroke(c, x | y << 32, x + 144 | y + 144 << 32, w) stroke(c, x + 144 | y << 32, x | y + 144 << 32, w) return 0 }
-    if n == 3 { return stroke(c, x | y + 80 << 32, x + 144 | y + 80 << 32, w) }
+    if n == 1 { stroke(c, at16(x, y), at16(x + 144, y + 144), w) stroke(c, at16(x + 144, y), at16(x, y + 144), w) return 0 }
+    if n == 3 { return stroke(c, at16(x, y + 80), at16(x + 144, y + 80), w) }
     frame(c, box(x >> 4, y >> 4, 10, 10), k)
 }
 # ---- Shadows. How dark a point is depends on how far from the window it is.

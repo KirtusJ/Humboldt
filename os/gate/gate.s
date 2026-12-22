@@ -418,12 +418,15 @@ leave_uefi:
     mov   eax, 7
     xor   ecx, ecx
     cpuid
-    test  ebx, 1 << 7
-    jz    1f
+    and   ecx, 1 << 2
+    shl   ecx, 9                        # programs cannot ask where the gate's tables are
+    and   ebx, 1 << 7
+    shl   ebx, 13                       # the gate never runs code of a program with its own rights
     mov   rax, cr4
-    or    eax, 1 << 20                  # the gate never runs code of a program with its own rights
+    or    eax, ecx
+    or    eax, ebx
     mov   cr4, rax
-1:  mov   eax, 1
+    mov   eax, 1
     cpuid
     mov   [rip + FEATURES], ecx
     shr   ebx, 24

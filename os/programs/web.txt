@@ -560,9 +560,9 @@ fn check_(s, g, r, k) {
     s[S_LINES][i] = 1
 }
 fn tick(c, x, y, w) {
-    m = (x + 8) * 16 | (y + 13) * 16 << 32
-    stroke(c, (x + 4) * 16 | (y + 9) * 16 << 32, m, w)
-    stroke(c, m, (x + 14) * 16 | (y + 5) * 16 << 32, w)
+    m = at16((x + 8) * 16, (y + 13) * 16)
+    stroke(c, at16((x + 4) * 16, (y + 9) * 16), m, w)
+    stroke(c, m, at16((x + 14) * 16, (y + 5) * 16), w)
 }
 fn name_of(s, i) { p = s[S_PAGE] return text_at(p, get4(p[P_FIELDS], i * 24), get4(p[P_FIELDS], i * 24 + 4)) }
 fn value_of(s, i) { p = s[S_PAGE] return text_at(p, get4(p[P_FIELDS], i * 24 + 8), get4(p[P_FIELDS], i * 24 + 12)) }

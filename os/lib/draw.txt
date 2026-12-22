@@ -141,12 +141,17 @@ fn disc(c, x, y, w) {
         if a > 0 { dot(c, i, j, colour | a << 32) }
     } }
 }
-# A line from a to b, places x | y << 32 in 1/16 points. w: colour | width in 1/16 points << 32
+# A place in 1/16 points, for stroke. Both numbers can be below 0.
+fn at16(x, y) { return x & 0xffffffff | y << 32 }
+# A line from a to b. w: colour | width in 1/16 points << 32
 fn stroke(c, a, b, w) {
-    dx = (b & 0xffffffff) - (a & 0xffffffff)
-    dy = (b >> 32) - (a >> 32)
+    x = sar(a << 32, 32)
+    y = sar(a, 32)
+    dx = sar(b << 32, 32) - x
+    dy = sar(b, 32) - y
     n = larger(larger(dx, 0 - dx), larger(dy, 0 - dy)) / 8 + 1
-    for i in 0 .. n + 1 { spot_(c, (a & 0xffffffff) + dx * i / n, (a >> 32) + dy * i / n, w) }
+    if n > 100000 { return 0 }
+    for i in 0 .. n + 1 { spot_(c, x + dx * i / n, y + dy * i / n, w) }
 }
 fn spot_(c, x, y, w) {
     r = w >> 32

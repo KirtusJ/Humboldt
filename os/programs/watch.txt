@@ -1,8 +1,8 @@
-# Says every 30 seconds who waits for whom
+# Says every 15 seconds who waits for whom
 use os, words
 fn main() {
     loop {
-        sleep(30 * SECOND)
+        sleep(15 * SECOND)
         t = host(5, 11)
         log("[")
         for i in 1 .. 63 {

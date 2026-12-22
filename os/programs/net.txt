@@ -55,7 +55,10 @@ const C_WRITER = 216
 const C_MSS = 224
 const C_ACK = 232       # a confirmation is due
 const C_LISTENER = 240  # the number + 1 of who listens, for a connection nobody has taken yet
-const C_GAP = 248       # what came too early: how far behind C_RCV it starts | how long it is << 32
+const C_SACK = 248      # they understand which pieces came although something before them is missing
+const C_PIECES = 256    # up to 4 of those: first place | place behind it << 32, the newest first
+const C_MAX = 288       # the highest C_NXT ever, also when we went back
+const C_MEND = 296      # after a loss: up to here everything was sent before it was noticed, or 0
 
 const FREE = 0
 const ASKING = 1        # we sent the first packet
@@ -65,7 +68,7 @@ const LISTENS = 4
 const DONE = 5          # both sides are done; kept for a while
 const RX = 262144
 const TX = 131072
-const REC = 256
+const REC = 320
 const F_FIN = 1
 const F_SYN = 2
 const F_RST = 4
@@ -581,6 +584,7 @@ fn begin_(s, w) {
     q = get4(random(4), 0)
     set8(t, r + C_UNA, q)
     set8(t, r + C_NXT, q)
+    set8(t, r + C_MAX, q)
     set8(t, r + C_RTO, SECOND)
     set8(t, r + C_MSS, 1460)
     set8(t, r + C_CWND, 14600)
@@ -609,7 +613,9 @@ fn segment(s, c, f, n) {
     t = s[N_T]
     r = c * REC
     o = 20
-    if f & F_SYN { o = 28 }
+    if f & F_SYN { o = 32 }
+    # which pieces are here already
+    if n == 0 and f == F_ACK and get8(t, r + C_SACK) and get8(t, r + C_PIECES) != 0 { o = 24 k = 0 while k < 3 { if get8(t, r + C_PIECES + k * 8) != 0 { o += 8 } k += 1 } }
     p = bytes(34 + o + n)
     set2b(p, 34, get8(t, r + C_PORT))
     set2b(p, 36, get8(t, r + C_THEIRS))
@@ -618,9 +624,10 @@ fn segment(s, c, f, n) {
     p[46] = o << 2
     p[47] = f
     v = RX - get8(t, r + C_RXN)
-    if f & F_SYN { v = 65535 paste(p, 54, "\x02\x04\x05\xb4\x01\x03\x03\x03") } else if get8(t, r + C_SHIFT) >= 0 { v = v >> 3 }
+    if f & F_SYN { v = 65535 paste(p, 54, "\x02\x04\x05\xb4\x01\x03\x03\x03\x01\x01\x04\x02") } else if get8(t, r + C_SHIFT) >= 0 { v = v >> 3 }
     if v > 65535 { v = 65535 }
     set2b(p, 48, v)
+    if o > 20 and f & F_SYN == 0 { pieces_out(p, t, r + C_PIECES, o) }
     if n > 0 {
         # the bytes behind those they have not confirmed
         b = s[N_BUF][c]
@@ -632,6 +639,15 @@ fn segment(s, c, f, n) {
     set2(p, 50, whole_sum(p[34 : len(p)], s[N_IP], get8(t, r + C_IP), 6) ^ 0xffff)
     set8(t, r + C_ACK, 0)
     ip_out(s, p, get8(t, r + C_IP), 6)
+}
+fn pieces_out(p, t, r, o) {
+    set4b(p, 54, 0x01010500 | o - 22)
+    for k in 0 .. (o - 24) / 8 { set4b(p, 58 + k * 8, get8(t, r + k * 8) & 0xffffffff) set4b(p, 62 + k * 8, get8(t, r + k * 8) >> 32) }
+}
+# C_NXT goes to v.
+fn next_is(t, r, v) {
+    set8(t, r + C_NXT, v)
+    if passed(v, get8(t, r + C_MAX)) { set8(t, r + C_MAX, v) }
 }
 # Sends as much as is there and allowed.
 fn push_out(s, c) {
@@ -652,7 +668,7 @@ fn push_out(s, c) {
         if n == 0 {
             if get8(t, r + C_CLOSING) == 1 {
                 segment(s, c, F_FIN | F_ACK, 0)
-                set8(t, r + C_NXT, get8(t, r + C_NXT) + 1 & 0xffffffff)
+                next_is(t, r, get8(t, r + C_NXT) + 1 & 0xffffffff)
                 set8(t, r + C_CLOSING, 2)
                 set8(t, r + C_TIMER, now() + get8(t, r + C_RTO))
             }
@@ -660,7 +676,7 @@ fn push_out(s, c) {
         }
         if get8(t, r + C_RTTAT) == 0 { set8(t, r + C_RTTAT, now()) set8(t, r + C_RTTSEQ, get8(t, r + C_NXT) + k & 0xffffffff) }
         segment(s, c, F_ACK | F_PSH, k)
-        set8(t, r + C_NXT, get8(t, r + C_NXT) + k & 0xffffffff)
+        next_is(t, r, get8(t, r + C_NXT) + k & 0xffffffff)
         if get8(t, r + C_TIMER) == 0 { set8(t, r + C_TIMER, now() + get8(t, r + C_RTO)) }
     }
 }
@@ -774,6 +790,7 @@ fn first_words(t, r, d, h) {
         n = d[i + 1]
         if n < 2 or i + n > h { break }
         if k == 2 and n == 4 { set8(t, r + C_MSS, larger_(100, smaller_(get2b(d, i + 2), 1460))) }
+        if k == 4 and n == 2 { set8(t, r + C_SACK, 1) }
         if k == 3 and n == 3 { set8(t, r + C_SHIFT, smaller_(d[i + 2], 14)) }
         i += n
     }
@@ -822,7 +839,9 @@ fn confirmed(s, c, d, ack) {
     t = s[N_T]
     r = c * REC
     una = get8(t, r + C_UNA)
-    out_ = get8(t, r + C_NXT) - una & 0xffffffff
+    # they may confirm more than what we have sent again
+    if passed(get8(t, r + C_NXT), get8(t, r + C_MAX)) { set8(t, r + C_MAX, get8(t, r + C_NXT)) }
+    out_ = get8(t, r + C_MAX) - una & 0xffffffff
     n = ack - una & 0xffffffff
     w = get2b(d, 14)
     if get8(t, r + C_SHIFT) > 0 { w = w << get8(t, r + C_SHIFT) }
@@ -834,7 +853,8 @@ fn confirmed(s, c, d, ack) {
         if out_ > 0 and same and len(d) == (d[12] >> 4) * 4 {
             u = get8(t, r + C_DUPS) + 1
             set8(t, r + C_DUPS, u)
-            if u == 3 {
+            if u == 3 and get8(t, r + C_MEND) == 0 {
+                set8(t, r + C_MEND, get8(t, r + C_MAX) | 1 << 32)
                 set8(t, r + C_SLOW, larger_(out_ / 2, 2920))
                 set8(t, r + C_CWND, get8(t, r + C_SLOW))
                 again_from(s, c)
@@ -844,6 +864,7 @@ fn confirmed(s, c, d, ack) {
     }
     set8(t, r + C_DUPS, 0)
     set8(t, r + C_UNA, ack)
+    if passed(ack, get8(t, r + C_NXT)) { set8(t, r + C_NXT, ack) }
     # the first packet and the last count one more than there are bytes
     k = smaller_(n, get8(t, r + C_TXN))
     set8(t, r + C_TXN, get8(t, r + C_TXN) - k)
@@ -867,6 +888,9 @@ fn confirmed(s, c, d, ack) {
         set8(t, r + C_TIMER, 0)
         if get8(t, r + C_CLOSING) == 2 and get8(t, r + C_FIN) { return over(s, c) }
     } else { set8(t, r + C_TIMER, now() + get8(t, r + C_RTO)) }
+    # Something else of what was sent before that loss is missing too.
+    m = get8(t, r + C_MEND)
+    if m != 0 { if passed(ack, m & 0xffffffff) { set8(t, r + C_MEND, 0) } else { again_from(s, c) } }
     push_out(s, c)
     token = get8(t, r + C_WRITER)
     if token != 0 and get8(t, r + C_TXN) < TX / 2 { set8(t, r + C_WRITER, 0) host(5, 3, token, 0) }
@@ -908,26 +932,42 @@ fn came(s, c, d, w) {
     if k < len(d) { paste(b, 0, d[k : len(d)]) }
     n = len(d)
     if off > 0 {
-        # one piece is remembered
-        g = get8(t, r + C_GAP)
-        a = g & 0xffffffff
-        e = a + (g >> 32)
-        if g == 0 { a = off e = off + n } else if off <= e and off + n >= a { a = smaller_(a, off) e = larger_(e, off + n) }
-        set8(t, r + C_GAP, a | e - a << 32)
+        piece_in(t, r + C_PIECES, rcv, off | off + n << 32)
         segment(s, c, F_ACK, 0)
         return 0
     }
-    g = get8(t, r + C_GAP)
-    if g != 0 {
-        a = g & 0xffffffff
-        e = a + (g >> 32)
-        if n >= a { n = larger_(n, e) g = 0 } else { g = a - n | g >> 32 << 32 }
-        set8(t, r + C_GAP, g)
-    }
+    n = joined(t, r + C_PIECES, rcv, n)
     set8(t, r + C_RXN, have + n)
     rcv = rcv + n & 0xffffffff
     if w >> 32 and n == len(d) { rcv = rcv + 1 & 0xffffffff set8(t, r + C_FIN, 1) }
     set8(t, r + C_RCV, rcv)
+}
+# One more piece, w: from | to << 32, counted from rcv. It becomes one with those it touches, and stands first.
+fn piece_in(t, r, rcv, w) {
+    a = w & 0xffffffff
+    e = w >> 32
+    n = 1
+    o = bytes(48)
+    for k in 0 .. 4 {
+        g = get8(t, r + k * 8)
+        if g == 0 { break }
+        x = (g & 0xffffffff) - rcv & 0xffffffff
+        y = (g >> 32) - rcv & 0xffffffff
+        if x <= e and y >= a { a = smaller_(a, x) e = larger_(e, y) } else { set8(o, n * 8, g) n += 1 }
+    }
+    set8(o, 0, a + rcv & 0xffffffff | (e + rcv & 0xffffffff) << 32)
+    # the oldest is forgotten if there are too many. It will come again.
+    paste(t, r, o[0 : 32])
+}
+# The first n bytes from rcv are there now. How many are there together with the pieces that follow without a gap?
+fn joined(t, r, rcv, n) {
+    if get8(t, r) == 0 { return n }
+    for i in 0 .. 4 { for k in 0 .. 4 { g = get8(t, r + k * 8) if g != 0 { if (g & 0xffffffff) - rcv & 0xffffffff <= n { n = larger_(n, (g >> 32) - rcv & 0xffffffff) } } } }
+    o = bytes(32)
+    j = 0
+    for k in 0 .. 4 { g = get8(t, r + k * 8) if g != 0 { if (g & 0xffffffff) - rcv & 0xffffffff > n { set8(o, j, g) j += 8 } } }
+    paste(t, r, o)
+    return n
 }
 fn after_packets(s, c) {
     t = s[N_T]
@@ -990,5 +1030,5 @@ fn connection_time(s, c, t) {
     set8(o, r + C_SLOW, larger_((get8(o, r + C_NXT) - get8(o, r + C_UNA) & 0xffffffff) / 2, 2920))
     set8(o, r + C_CWND, get8(o, r + C_MSS))
     # everything behind it is sent again too, as far as it is allowed
-    if get8(o, r + C_CLOSING) != 2 { set8(o, r + C_NXT, get8(o, r + C_UNA)) set8(o, r + C_RTTAT, 0) set8(o, r + C_TIMER, 0) push_out(s, c) set8(o, r + C_TIMER, t + w) } else { again_from(s, c) }
+    if get8(o, r + C_CLOSING) != 2 { set8(o, r + C_MEND, 0) set8(o, r + C_NXT, get8(o, r + C_UNA)) set8(o, r + C_RTTAT, 0) set8(o, r + C_TIMER, 0) push_out(s, c) set8(o, r + C_TIMER, t + w) } else { again_from(s, c) }
 }

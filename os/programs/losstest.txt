@@ -1,0 +1,33 @@
+# Fetches and sends a lot over a bad network, for tests/lossy.py
+use os, net, words
+fn main() {
+    loop { s = ask(NET | STATE << 8, nil, nil, nil) if kind(s) == 2 { if get4(s, 6) != 0 { break } } sleep(100000000) }
+    t = table_()
+    b = bytes(700000)
+    for i in 0 .. len(b) / 8 { set8(b, i * 8, i * 0x1234567) }
+    want = crc_(t, b)
+    good = 0
+    for i in 0 .. 6 { good += once(i, t, b, want) }
+    log("end of test ") log(decimal(good)) log("\n")
+}
+fn once(i, t, b, want) {
+    start = now()
+    c = nil
+    for k in 0 .. 5 { if kind(c) == 0 { c = connect("10.9.0.1", 8080, now() + 10 * SECOND) } }
+    if kind(c) != 1 { log("no connection\n") return 0 }
+    if i & 1 { send_all(c, "POST /up HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 700000\r\n\r\n") send_all(c, b) } else { send_all(c, "GET /big HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") }
+    d = heard(c)
+    hang_up(c)
+    d = d[where_is(d, "\r\n\r\n", 0, 0) + 4 : len(d)]
+    if i & 1 { ok = d == join3("700000 ", decimal(want), "") log("sent ") } else { log("got ") log(decimal(crc_(t, d))) log(" ") ok = len(d) == 1500000 }
+    log(decimal(ok)) log(" in ") log(decimal((now() - start) / 1000000)) log(" ms\n")
+    return ok
+}
+fn heard(c) {
+    d = bytes(2000000)
+    n = 0
+    loop { p = receive(c, now() + 20 * SECOND) if kind(p) == 0 { log("nothing came\n") break } if len(p) == 0 { break } paste(d, n, p) n += len(p) }
+    return d[0 : n]
+}
+fn table_() { t = bytes(1024) for i in 0 .. 256 { c = i for k in 0 .. 8 { c = c >> 1 ^ (c & 1) * 0xedb88320 } set4(t, i * 4, c) } return t }
+fn crc_(t, b) { c = 0xffffffff for i in 0 .. len(b) { c = get4(t, ((c ^ b[i]) & 255) * 4) ^ c >> 8 } return c ^ 0xffffffff }
