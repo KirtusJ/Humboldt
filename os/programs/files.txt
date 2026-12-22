@@ -625,6 +625,7 @@ fn whole(m, n, which) {
     return o
 }
 fn ours(n) { if len(n) < 7 { return 0 } if n[0 : 7] != "/system" { return 0 } if len(n) == 7 { return 1 } return n[7] == '/' }
+fn stick(n) { if len(n) < 6 { return 0 } if n[0 : 6] != "/disks" { return 0 } if len(n) == 6 { return 1 } return n[6] == '/' }
 fn turn(s) {
     m = wait(-1)
     w = what(m)
@@ -640,6 +641,12 @@ fn turn(s) {
     n = whole(m, a, w == 2 or w == REMOVE or w == RENAME or w == FOLDER)
     if kind(n) == 0 { return reply(m, nil) }
     if ours(n) { return reply(m, system(s, m, w, n)) }
+    if stick(n) {
+        # on a disk of another system: see fat.txt
+        b = arg(m, 1)
+        if w == RENAME { b = whole(m, b, 1) if kind(b) == 0 { return reply(m, nil) } if not stick(b) { return reply(m, nil) } b = b[6 : len(b)] }
+        return reply(m, ask(STICKS | w << 8, n[6 : len(n)], b, arg(m, 2)))
+    }
     if w == LIST { return reply(m, listed(s, n)) }
     if w == 2 { d = arg(m, 1) if kind(d) != 2 or len(n) == 0 { return reply(m, nil) } return reply(m, yes(store(s, n, d))) }
     if w == FOLDER { return reply(m, yes(folder(s, n))) }
@@ -653,6 +660,7 @@ fn turn(s) {
     if w == RENAME {
         b = whole(m, arg(m, 1), 1)
         if kind(b) == 0 { return reply(m, nil) }
+        if stick(b) { return reply(m, nil) }
         return reply(m, yes(renamed(s, n, b)))
     }
     return reply(m, nil)
@@ -669,9 +677,9 @@ fn facts(s, i) {
 # What lies directly in folder n
 fn listed(s, n) {
     if len(n) > 0 { i = find_item(s, n) if i < 0 { return nil } if get2(s[S_ITEMS], i * ITEM + I_KIND) != A_FOLDER { return nil } }
-    o = bytes(s[S_COUNT] * 19 + s[S_NAMED] + 26)
+    o = bytes(s[S_COUNT] * 19 + s[S_NAMED] + 64)
     at = 0
-    if len(n) == 0 { at = one_line(o, 0, "system", A_FOLDER) }
+    if len(n) == 0 { at = one_line(o, 0, "system", A_FOLDER) if host(5, 26, STICKS) { at = one_line(o, at, "disks", A_FOLDER) } }
     for i in 0 .. s[S_COUNT] {
         if get2(s[S_ITEMS], i * ITEM + I_KIND) == 0 { continue }
         l = item_name(s, i)

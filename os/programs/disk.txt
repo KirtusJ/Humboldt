@@ -15,9 +15,10 @@ const D_PORT = 10
 const LIMIT = 10000000000    # nanoseconds
 
 fn main() {
-    s = list(12)
-    s[8] = piece(1 << 20)
-    s[9] = physical(s[8])
+    s = list(13)
+    # for each program that asks its number, a buffer, and where that is
+    s[8] = list(4)
+    s[9] = bytes(64)
     s[10] = 0
     s[11] = 0
     find_all(s)
@@ -67,11 +68,12 @@ fn turn(s) {
     w = what(m)
     if w < 0 { return 0 }
     if w == DISKS { from_usb(s) return reply(m, s[10]) }
-    if w == BUFFER { return lend(m, s[8]) }
+    if w == BUFFER { return buffer(s, m) }
     a = int(m, 0)
     i = a & 255
     if i >= s[10] { return reply(m, nil) }
     d = s[i]
+    q = buffer_of(s, m)
     if w == ABOUT {
         o = bytes(8 + len(d[D_NAME]))
         set8(o, 0, d[D_SECTORS])
@@ -82,16 +84,35 @@ fn turn(s) {
     at = int(m, 1)
     b = int(m, 2)
     if w == FLUSH { return reply(m, done(run(d, 2, 0, 0))) }
-    if w != READ and w != WRITE or n < 1 or at < 0 or at + n > d[D_SECTORS] or b < 0 or b + n * 512 > 1 << 20 or b & 511 != 0 { return reply(m, nil) }
+    if q < 0 or w != READ and w != WRITE or n < 1 or at < 0 or at + n > d[D_SECTORS] or b < 0 or b + n * 512 > 1 << 20 or b & 511 != 0 { return reply(m, nil) }
     while n > 0 {
         k = least_(n, d[D_MOST])
-        if not run(d, w - READ, at, k | s[9] + b << 32) { return reply(m, nil) }
+        if not run(d, w - READ, at, k | q + b << 32) { return reply(m, nil) }
         at += k
         n -= k
         b += k * 512
     }
     reply(m, 1)
 }
+# Every program that asks has a buffer of its own, up to 4 of them.
+fn buffer(s, m) {
+    t = s[9]
+    who = get8(m, 0)
+    free = -1
+    for i in 0 .. 4 {
+        o = get8(t, i * 16)
+        if o == who { return lend(m, s[8][i]) }
+        # one that is no longer there leaves its place to the next of its kind
+        if o == 0 or free < 0 and o & 63 == who & 63 { free = i }
+    }
+    if free < 0 { free = 3 }
+    if kind(s[8][free]) == 0 { s[8][free] = piece(1 << 20) }
+    if kind(s[8][free]) == 0 { return reply(m, nil) }
+    set8(t, free * 16, who)
+    set8(t, free * 16 + 8, physical(s[8][free]))
+    return lend(m, s[8][free])
+}
+fn buffer_of(s, m) { for i in 0 .. 4 { if get8(s[9], i * 16) == get8(m, 0) { return get8(s[9], i * 16 + 8) } } return -1 }
 fn done(r) { if r { return 1 } return nil }
 # how: 0 read, 1 write, 2 make safe. at: first sector. w: how many | physical address << 32. 1 if it worked
 fn run(d, how, at, w) {

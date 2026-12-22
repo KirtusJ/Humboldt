@@ -5,6 +5,7 @@ const NET = 3
 const DESK = 4
 const DISK = 5
 const CARD = 6
+const STICKS = 8        # 7 is USB, see usb.txt
 const TIMES = 1
 const RANDOMS = 2
 const LOGS = 4

@@ -1,0 +1,72 @@
+# Packs bytes in the form inflate.txt reads: with the fixed code, and what is the same as a few bytes or `row` bytes before
+# is only pointed at. That suits pictures with large areas of one colour.
+fn turned(v, n) { r = 0 for i in 0 .. n { r = r << 1 | v >> i & 1 } return r }
+# For each of 288 signs its bits | how many << 16
+fn fixed_codes() {
+    t = bytes(288 * 4)
+    for i in 0 .. 288 {
+        n = 8
+        if i < 144 { v = 0x30 + i } else if i < 256 { v = 0x190 + i - 144 n = 9 } else if i < 280 { v = i - 256 n = 7 } else { v = 0xc0 + i - 280 }
+        set4(t, i * 4, turned(v, n) | n << 16)
+    }
+    return t
+}
+# z: 0 bits that wait, 8 how many, 16 where the next byte goes. w: bits | how many << 32
+fn bits_(z, o, w) {
+    n = get8(z, 8)
+    v = get8(z, 0) | (w & 0xffffffff) << n
+    n += w >> 32
+    at = get8(z, 16)
+    while n > 7 { o[at] = v & 255 at += 1 v = v >> 8 n -= 8 }
+    set8(z, 0, v)
+    set8(z, 8, n)
+    set8(z, 16, at)
+}
+fn high_bit(v) { n = 0 while v > 1 { v = v >> 1 n += 1 } return n }
+# l bytes are the same as those n before.
+fn same_(z, o, t, w) {
+    l = (w & 0xffff) - 3
+    d = (w >> 16) - 1
+    e = 0
+    if l == 255 { c = 285 l = 0 } else if l < 8 { c = 257 + l l = 0 } else { e = high_bit(l) - 2 c = 257 + e * 4 + (l >> e) l = l & (1 << e) - 1 }
+    v = get4(t, c * 4)
+    bits_(z, o, v & 0xffff | v >> 16 << 32)
+    if e > 0 { bits_(z, o, l | e << 32) }
+    e = 0
+    c = d
+    if d > 3 { e = high_bit(d) - 1 c = 2 * e + (d >> e) d = d & (1 << e) - 1 }
+    bits_(z, o, turned(c, 5) | 5 << 32)
+    if e > 0 { bits_(z, o, d | e << 32) }
+}
+# How many bytes from i on, at most 258, are the same as n before?
+fn how_same(d, i, n) {
+    if i < n { return 0 }
+    k = 0
+    end = len(d) - i
+    if end > 258 { end = 258 }
+    while k + 8 <= end { if get8(d, i + k) != get8(d, i + k - n) { break } k += 8 }
+    while k < end { if d[i + k] != d[i + k - n] { break } k += 1 }
+    return k
+}
+fn deflate(d, near, row) {
+    o = bytes(len(d) + len(d) / 8 + 64)
+    z = bytes(24)
+    t = fixed_codes()
+    bits_(z, o, 3 | 3 << 32)
+    i = 0
+    n = len(d)
+    while i < n {
+        a = how_same(d, i, near)
+        b = 0
+        if a < 258 { b = how_same(d, i, row) }
+        if a < 4 and b < 4 {
+            v = get4(t, d[i] * 4)
+            bits_(z, o, v & 0xffff | v >> 16 << 32)
+            i += 1
+        } else if a >= b { same_(z, o, t, a | near << 16) i += a } else { same_(z, o, t, b | row << 16) i += b }
+    }
+    v = get4(t, 256 * 4)
+    bits_(z, o, v & 0xffff | v >> 16 << 32)
+    bits_(z, o, 7 << 32)
+    return o[0 : get8(z, 16)]
+}

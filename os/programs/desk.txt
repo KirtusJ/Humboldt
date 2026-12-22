@@ -21,11 +21,13 @@ const D_NAME = 16       # the name typed there
 const D_FOR = 17        # who asked: its token
 const D_SAVE = 18       # what for: see CHOOSE in lib/desk.txt
 const D_KIDS = 20       # programs started from here: number, which one of the list
+const D_SURE = 21       # the file that is really to be replaced
 const HIGH = 32         # of the bar
 const N_APPS = 32
 
 fn main() {
-    s = list(21)
+    s = list(22)
+    s[D_SURE] = ""
     s[D_KIDS] = bytes(64 * 16)
     s[D_SETS] = bytes(16384)
     s[D_LONG] = 0
@@ -285,6 +287,7 @@ fn choose_file(s, m) {
     if kind(s[D_PICK]) == 3 { return reply(m, nil) }
     s[D_FOR] = get8(m, 0)
     s[D_SAVE] = int(m, 0)
+    s[D_SURE] = ""
     n = arg(m, 1)
     t = "Open a file"
     if s[D_SAVE] == 1 { t = "Save as" }
@@ -327,6 +330,8 @@ fn paint_pick(s, g) {
         p = inside_of(browsed(b), n)
         x = ask(FILES | FACTS << 8, p, nil, nil)
         if kind(x) == 2 { if x[0] == A_FOLDER { browse(b, p) line_set(s[D_NAME], "") return again(g) } } else if s[D_SAVE] != 1 { return notify(s, "There is no such file") }
+        if len(p) > 62 { return notify(s, "This name and its folders are too long together") }
+        if s[D_SAVE] == 1 and kind(x) == 2 { if s[D_SURE] != p { s[D_SURE] = p return notify(s, "This file is there already. Save once more to replace it.") } }
         picked(s, p)
     }
 }

@@ -48,7 +48,8 @@ fn ui_at(title, b, flags) {
     return ui_of(n, bw(b), bh(b))
 }
 fn ui_of(n, w, h) {
-    if kind(n) == 0 { host(5, 8, 0) }
+    # There can be 32 windows. The desk says it, and this program ends.
+    if kind(n) == 0 { ask(DESK | 4 << 8, "There is no room for another window", nil, nil) host(5, 8, 0) }
     g = list(24)
     size = ask(SCREEN | WIDTH << 8, nil, nil, nil)
     w = smaller(w, size & 0xffff)

@@ -214,9 +214,15 @@ fn open(s, m) {
     v = arg(m, 0)
     if kind(v) != 1 { return nil }
     # A window that hides the bar, or looks like it, is not for everybody.
-    if get8(m, 56) & SEES == 0 { v = v & -1 - ((ABOVE | BELOW) << 32) }
     t = s[S_WIN]
     i = 0
+    if get8(m, 56) & SEES == 0 {
+        v = v & -1 - ((ABOVE | BELOW) << 32)
+        # and the last six are for the desk
+        n = 0
+        for k in 0 .. 32 { n += get8(t, k * WIN) != 0 }
+        if n > 25 { return nil }
+    }
     while i < 32 { if get8(t, i * WIN) == 0 { break } i += 1 }
     if i == 32 { return nil }
     wide = num(s, N_WIDE)
@@ -236,7 +242,8 @@ fn open(s, m) {
     set8(t, r + W_BOX, box(bx(p), by(p), w, h))
     name(s, i, arg(m, 1))
     insert(s, i)
-    if v >> 32 & BELOW == 0 { focus(s, i) }
+    # what the desk only shows for a moment does not take the keys
+    if v >> 32 & BELOW == 0 and v >> 32 & (ABOVE | POPUP) != ABOVE { focus(s, i) }
     spoil(s, outer(s, i))
     changed(s)
     return i

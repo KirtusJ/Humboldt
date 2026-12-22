@@ -9,7 +9,7 @@ const LEND = 4          # the same with sheet b: both see it from now on
 const SHEET = 5         # a bytes that are 0 and stay until they are given back. b: 1 in one piece, for devices
 const DROP = 6          # give back sheet a
 const BEGIN = 7         # start program a, or the program with this name, with machine code b and options c
-const STOP = 8          # end process a
+const STOP = 8          # end process a, or with 0 itself
 const RESULT = 9        # how process a ended: reason, value, kind and output
 const SERVE = 10        # be server number a
 const LIST = 11         # all processes
@@ -468,6 +468,7 @@ fn system(k, p) {
     if w == BEGIN { need(k, p, STARTS) if get8(t, r + STATE) == READY { return loader(k, p) } return 0 }
     if w == STOP {
         q = a & 255
+        if a == 0 { return end(k, p, STOPPED) }
         if q == 0 or q >= JUDGE { return answer(k, p, 0, 1) }
         if get8(t, q * SIZE + SERIAL) != a >> 8 { return answer(k, p, 0, 1) }
         if get8(t, q * SIZE + PARENT) != p { if not need(k, p, SEES) { return 0 } }
