@@ -71,7 +71,7 @@ The sources lie in `/system`. `build` compiles them, and what comes out is the s
 
 ### Time and memory
 
-Every program counts its steps, so none can hold the processor. There are four levels, and a program that computes without waiting for long is served last. The desk is there 4.5 seconds after the gate opens, in an emulator without help from the processor. After the start all programs together use about 50 MB, most of it for the pictures of the screen.
+Every program counts its steps, so none can hold the processor. There are four levels, and a program that computes without waiting for long is served last. The desk is there 4 to 5.5 seconds after the gate opens, in an emulator without help from the processor. After the start all programs together use about 50 MB, most of it for the pictures of the screen.
 
 ## What was left out, and why
 

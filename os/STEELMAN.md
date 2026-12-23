@@ -26,7 +26,7 @@ A second claim says what this is good for:
 
 **It starts on different computers, as far as an emulator can tell.** 26 combinations of processor, memory, disk, card, screen and keyboard all came to the desk, got an address, and obeyed a typed command.
 
-**It is fast enough to use.** In an emulator without help from the processor, the desk is there after 4.5 seconds on a shared server, and after 2.9 on a machine of GitHub.
+**It is fast enough to use.** In an emulator without help from the processor, the desk is there after 4 to 5.5 seconds on a shared server, and after 2.9 on a machine of GitHub.
 
 ## What the claim does not say
 

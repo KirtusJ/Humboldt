@@ -13,7 +13,11 @@ if sys.argv[1]=='make':
             with open(p,'r+b') as f: f.seek(446); f.write(bytes([0,0,0,0,0x0c,0,0,0])+struct.pack('<II',2048,kb*2-2048)); f.seek(510); f.write(b'\x55\xaa')
         else: subprocess.run(['mkfs.vfat','-n',name,*opt,p],check=True,capture_output=True)
     pool=['a','B','readme.txt','README.TXT','Long name with spaces.txt','naïve ünïcode €.txt','x.y.z','UPPER.EXT','folder','Another Folder','.hidden','a name that is much longer than thirteen letters, and even longer than twenty-six.dat','12345678.123','123456789.1234']
-    def nm(): return '/'.join(R.choice(pool) for _ in range(R.choice([1,1,2,2,3])))
+    def nm():
+        # the system takes whole paths of up to 255 bytes
+        while 1:
+            p='/'.join(R.choice(pool) for _ in range(R.choice([1,1,2,2,3])))
+            if len(('/disks/MIDDLE/'+p).encode())<=255: return p
     for i,(name,bits,kb,opt) in enumerate(VOLS):
         F={}   # lower path -> (path as written, None or (n, seed))
         low=lambda p:p.lower()
@@ -45,7 +49,9 @@ if sys.argv[1]=='make':
                 if ok: [F.pop(k) for k in kids]; F.pop(low(p))
                 do(f'D {P}\t{int(all_)}',ok)
             elif a<.85:
-                q=nm(); ok=low(p) in F and (par(q)=='' or low(par(q)) in F and F[low(par(q))][1] is None)
+                q=nm()
+                if any(len(('/disks/MIDDLE/'+q+k[len(p):]).encode())>255 for k in F if k.startswith(low(p)+'/')): continue
+                ok=low(p) in F and (par(q)=='' or low(par(q)) in F and F[low(par(q))][1] is None)
                 if ok and low(q)!=low(p) and low(q) in F and (F[low(q)][1] is None or F[low(p)][1] is None): ok=False
                 if ok and F[low(p)][1] is None and (low(q)+'/').startswith(low(p)+'/') and low(q)!=low(p): ok=False
                 if ok:
