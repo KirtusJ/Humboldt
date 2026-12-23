@@ -26,6 +26,12 @@ def wrong(v, more=''):
     """What the system says about programs that stopped, but for those somebody ended (43)"""
     return [l for l in v.log().split('\n') if (' stopped: ' in l and ' stopped: 43' not in l) or 'fault' in l or 'gate is shut' in l or 'does not answer' in l]
 def done(ok, text): print(('good: ' if ok else 'WRONG: ') + text, flush=True); sys.exit(0 if ok else 1)
+def seen(v, name):
+    """What there is to see of a machine that does not do what it should. SHOW also writes the picture into the log."""
+    im = v.picture(); im.save(OUT + name.replace(' ', '-') + '.png'); at = []
+    for _ in range(12): r = v.do('info registers'); at.append(re.search(r'RIP=(\w+)', r)[1][-9:] + ':' + re.search(r'CPL=(\d)', r)[1] + ':' + re.search(r'CR3=(\w+)', r)[1][-8:] + ':HLT=' + re.search(r'HLT=(\d)', r)[1]); time.sleep(.05)
+    print('processor', *at)
+    if 'SHOW' in os.environ: import base64, io; b = io.BytesIO(); im.convert('RGB').resize((im.width // 2, im.height // 2)).save(b, 'JPEG', quality=50); print('picture', base64.b64encode(b.getvalue()).decode())
 def start(n=1):
     """Starts the system as it is and says how long it takes to the desk, and how much memory it uses."""
     i = image('start'); t = []
@@ -46,7 +52,7 @@ def machines(only=''):
             if card and not v.until('network address', 20): why.append('no address')
             v.open('term'); v.type('off\n'); end = time.time() + 15
             while v.on() and time.time() < end: time.sleep(.1)
-            if v.on(): why.append('it does not go off'); v.picture().save(OUT + name.replace(' ', '-') + '.png')
+            if v.on(): why.append('it does not go off'); seen(v, name)
             if not re.search('[Aa] (new )?shelf|shelf of', v.log()): why.append('no shelf')
         why += wrong(v); v.end(); bad += bool(why); print(f'{name:28}', '; '.join(why) or 'good', flush=True)
         if why: print(v.log()[-1500:])
