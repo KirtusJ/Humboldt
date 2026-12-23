@@ -31,6 +31,8 @@ def seen(v, name):
     im = v.picture(); im.save(OUT + name.replace(' ', '-') + '.png'); at = []
     for _ in range(12): r = v.do('info registers'); at.append(re.search(r'RIP=(\w+)', r)[1][-9:] + ':' + re.search(r'CPL=(\d)', r)[1] + ':' + re.search(r'CR3=(\w+)', r)[1][-8:] + ':HLT=' + re.search(r'HLT=(\d)', r)[1]); time.sleep(.05)
     print('processor', *at)
+    for c in ('info pic', 'info irq', 'info lapic', 'i /1bx 0x64', 'info mice'): print(c, v.do(c))
+    v.key('meta_l'); time.sleep(1); print('after the key', v.picture().tobytes() != im.tobytes(), v.do('i /1bx 0x64')); v.move(300, 300); time.sleep(.5); print('after the mouse', v.picture().tobytes() != im.tobytes(), v.do('info pic'))
     if 'SHOW' in os.environ: import base64, io; b = io.BytesIO(); im.convert('RGB').resize((im.width // 2, im.height // 2)).save(b, 'JPEG', quality=50); print('picture', base64.b64encode(b.getvalue()).decode())
 def start(n=1):
     """Starts the system as it is and says how long it takes to the desk, and how much memory it uses."""
