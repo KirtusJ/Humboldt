@@ -73,6 +73,12 @@ def stuck():
     """The network hangs for ever. It has to be replaced, and the desk stays usable."""
     i = image('stuck', instead={'net': 'tests/programs/hangtest.txt'}); v = VM(disk(i)); v.until('ready after'); time.sleep(8); t = time.time(); a = v.picture(); v.key('meta_l'); time.sleep(1); b = v.picture(); seen = v.until('net does not answer', 60)
     v.end(); done(a.tobytes() != b.tobytes() and seen, 'the list of programs opens beside a server that hangs, and the server is replaced')
+def late():
+    """The disk answers three seconds later than others, as slow ones do. The desk has to hear the keys afterwards."""
+    d = open('programs/disk.txt').read(); assert d.count('    serve(DISK)\n') == 1; open(TMP + 'late.txt', 'w').write(d.replace('    serve(DISK)\n', '    sleep(3000000000)\n    serve(DISK)\n'))
+    v = VM(disk(image('late', instead={'disk': TMP + 'late.txt'}))); v.until('disk 0'); time.sleep(1); v.move(300, 300); v.until('ready after'); v.until('network address'); v.open('term'); v.type('off\n'); end = time.time() + 15
+    while v.on() and time.time() < end: time.sleep(.1)
+    off = not v.on(); bad = wrong(v); off or seen(v, 'late'); v.end(); done(off and not bad, f'the desk hears keys after a slow start {bad or ""}')
 def lossy(loss=.03, seed=1, seconds=240):
     """A network that loses, doubles, changes the order of and damages packets, and sends nonsense. FLOOD=60 sends much of it. Needs root for a tap device."""
     i = image('lossy', 'losstest'); n = subprocess.Popen([PY, 'tests/lossy.py', str(loss), str(seconds), str(seed)]); time.sleep(1)
@@ -124,6 +130,6 @@ def library():
     """The parts that calculate, on this computer, against OpenSSL, Pillow and zlib"""
     done(not subprocess.run([PY, 'tests/library/compare.py', HUMBOLDT]).returncode, 'the library')
 if __name__ == '__main__':
-    T = {f.__name__: f for f in (start, machines, desk, attack, stuck, pages, shelf, fat, library, tls, lossy, damaged, itself)}
+    T = {f.__name__: f for f in (start, machines, desk, attack, stuck, late, pages, shelf, fat, library, tls, lossy, damaged, itself)}
     if len(sys.argv) < 2 or sys.argv[1] not in T: print(__doc__ + '\n\n' + '\n'.join(f'{k:10}{" ".join(f"[{a}]" for a in f.__code__.co_varnames[:f.__code__.co_argcount]):28}{f.__doc__}' for k, f in T.items())); sys.exit(len(sys.argv) > 1 and sys.argv[1] != 'list')
     T[sys.argv[1]](*sys.argv[2:])

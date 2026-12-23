@@ -11,6 +11,7 @@ They need Linux, Python 3, QEMU and OVMF (`apt install qemu-system-x86 ovmf`), a
 | `desk` | random clicks, keys and moves on the desk and in all programs | Pillow | DESK |
 | `attack` | a program asks every server and the kernel for nonsense, with and without rights | | ATTACK |
 | `stuck` | the network hangs for ever. The desk stays usable, and the network is replaced | Pillow | STUCK |
+| `late` | a disk that answers three seconds late. The desk hears the keys all the same | | LATE |
 | `pages` | the page tables of every running program, read through the emulator | | PAGES |
 | `shelf` | the file system against a model. The power is cut at random writes, also in the middle of a block | Rust | SHELF |
 | `fat` | random orders on FAT12, FAT16 and FAT32 disks. Then `fsck` and mtools look at them | dosfstools, mtools | FAT |

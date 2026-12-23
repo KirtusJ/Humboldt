@@ -75,4 +75,5 @@ fn options(name, rights, memory, x) {
 fn none() { return list(0) }
 fn one(a) { l = list(1) l[0] = a return l }
 fn two(a, b) { l = list(2) l[0] = a l[1] = b return l }
-fn sleep(ns) { return wait(now() + ns) }
+# Nothing for so many nanoseconds. Messages stay where they are until the next wait.
+fn sleep(ns) { return host(5, 23, now() + ns) }

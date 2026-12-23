@@ -79,7 +79,8 @@ fn turn(s) {
     m = wait(t)
     if kind(m) == 0 {
         if s[D_NOTEEND] > 0 and now() >= s[D_NOTEEND] { note_off(s) }
-        return paint_bar(s)
+        paint_bar(s)
+        return happened(s)
     }
     w = what(m)
     if w == -2 { return 0 }
