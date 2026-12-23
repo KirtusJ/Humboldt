@@ -5,7 +5,7 @@
 | Stage | Document | State |
 |---|---|---|
 | Initial external grounding | [01_Grounding.md](01_Grounding.md), [02_Grounding_on_Emperor.md](02_Grounding_on_Emperor.md) | done |
-| Steelman | [03_Steelman.md](03_Steelman.md), [04_Reviews.md](04_Reviews.md), [05_Review_of_0.3.md](05_Review_of_0.3.md) | under construction, third edition |
+| Steelman | [03_Steelman.md](03_Steelman.md), [04_Reviews.md](04_Reviews.md), [05_Review_of_0.3.md](05_Review_of_0.3.md), and for [Humboldt OS](../os/STEELMAN.md) | under construction, third edition |
 | Strawman | | open |
 | Proposed demolition | | open |
 | Findings and limitations | | open |

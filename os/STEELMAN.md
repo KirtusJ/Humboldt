@@ -12,21 +12,21 @@ A second claim says what this is good for:
 
 ## The case for it
 
-**It is all there, and it is small.** Kernel, drivers for three kinds of disks, USB with hubs, three network cards, a file system that survives power cuts, FAT, TCP/IP, TLS 1.3, a web reader, letters drawn from their outlines, windows, twelve programs. That is 15,500 lines of Humboldt, 242 KB as programs. The gate below has 2,208 lines.
+**It is all there, and it is small.** Kernel, drivers for three kinds of disks, USB with hubs, three network cards, a file system that survives power cuts, FAT, TCP/IP, TLS 1.3, a web reader, letters drawn from their outlines, windows, twelve programs. That is about 16,000 lines of Humboldt, 242 KB as programs. The gate below has 2,208 lines.
 
 **The rules hold for the kernel too.** The kernel, the drivers and the servers run without the rights of the processor, as code the receiver accepted. A test read the page tables of 15 running programs from outside: no page could be written and run, nothing of the gate was open to them, and memory seen by two programs was only what had been lent.
 
-**Programs that misbehave stay alone.** A program asked the kernel and every server for nonsense, 1,500 times in each of 120 rounds, with different rights. No server stopped, and no file outside its folder changed. When the network hangs for ever, the desk stays usable and the network is replaced after 30 seconds. The first run of these tests found real mistakes, among them one in the kernel that answered a server twice. They are repaired.
+**Programs that misbehave stay alone.** A program asked the kernel and every server for nonsense, 1,500 times in each of 120 rounds, with different rights. No server stopped, and no file outside its folder changed. When the network hangs for ever, the desk stays usable and the network is replaced after 30 seconds. These tests [found real mistakes](tests/README.md#what-they-found), among them one in the kernel. They are repaired.
 
-**A power cut leaves the old file or the new one.** SHELFTEXT
+**A power cut leaves the old file or the new one.** A test did 885,822 random things on 1,500 small disks and cut the power 3,326 times, also in the middle of a block. Each time the disk held what a model says it should. Once a file is confirmed, it stays.
 
-**It speaks to the world as it should.** TLSTEXT Over a network that lost up to 5% of all packets and damaged others, every transfer arrived whole. On FAT disks, Linux's own tools found every file where the script had put it, and nothing to repair.
+**It speaks to the world as it should.** The secure connection accepted all twelve right servers and refused all wrong ones: certificates that had run out, were not valid yet, belonged to another name or led nowhere. It never took an answer with a changed bit, in 60 tries. Over a network that lost up to 5% of all packets and damaged others, every transfer arrived whole. On FAT disks, Linux's own tools found every file where the script had put it, and nothing to repair.
 
-**It rebuilds itself.** The system compiled its own sources, and the file was the same, byte for byte, as the one made on Linux. Under Windows' interface in Wine the command builds the same disk. The new system was installed with one command, and it started.
+**It rebuilds itself.** The system compiled its own sources, and the file was the same, byte for byte, as the one made on Linux. GitHub's Linux and Windows machines build the same file too. The new system was installed with one command, and it started.
 
 **It starts on different computers, as far as an emulator can tell.** 26 combinations of processor, memory, disk, card, screen and keyboard all came to the desk, got an address, and obeyed a typed command.
 
-**It is fast enough to use.** In an emulator without help from the processor, on a shared server, the desk is there after 4.3 seconds.
+**It is fast enough to use.** In an emulator without help from the processor, the desk is there after 4.5 seconds on a shared server, and after 2.9 on a machine of GitHub.
 
 ## What the claim does not say
 
