@@ -49,7 +49,7 @@ The whole system can be changed from within. Copy its sources, change them, and 
     boot /new.efi
     restart
 
-build takes about a minute. boot puts the new system on the disk and keeps the one before it. If the new one does not start, choose the file BEFORE.EFI in the menu of the firmware.
+build takes less than a minute. boot puts the new system on the disk and keeps the one before it. If the new one does not start, choose the file BEFORE.EFI in the menu of the firmware.
 
 ## What is missing
 

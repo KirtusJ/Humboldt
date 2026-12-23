@@ -46,7 +46,7 @@ def machines(only=''):
             if card and not v.until('network address', 20): why.append('no address')
             v.open('term'); v.type('off\n'); end = time.time() + 15
             while v.on() and time.time() < end: time.sleep(.1)
-            if v.on(): why.append('it does not go off')
+            if v.on(): why.append('it does not go off'); v.picture().save(OUT + name.replace(' ', '-') + '.png')
             if not re.search('[Aa] (new )?shelf|shelf of', v.log()): why.append('no shelf')
         why += wrong(v); v.end(); bad += bool(why); print(f'{name:28}', '; '.join(why) or 'good', flush=True)
         if why: print(v.log()[-1500:])

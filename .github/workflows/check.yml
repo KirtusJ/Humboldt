@@ -48,11 +48,19 @@ jobs:
       - run: python3 tests/run.py library
       - run: python3 tests/run.py shelf 40 9
       - run: python3 tests/run.py start 3
-      - run: python3 tests/run.py machines disk
+      - run: for i in 1 2 3 4 5 6 7 8; do OUT=/tmp/out python3 tests/run.py machines 'disk usb' || exit 1; done
+      - run: OUT=/tmp/out python3 tests/run.py machines disk
       - run: python3 tests/run.py stuck
       - run: python3 tests/run.py pages
       - run: python3 tests/run.py fat 2
       - run: python3 tests/run.py damaged
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: what-was-seen
+          path: |
+            /tmp/out/*.png
+            /tmp/out/*.log
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
