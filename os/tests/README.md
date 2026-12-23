@@ -15,7 +15,7 @@ They need Linux, Python 3, QEMU and OVMF (`apt install qemu-system-x86 ovmf`), a
 | `stuck` | the network hangs for ever. The desk stays usable, and the network is replaced | Pillow | replaced after 30 seconds |
 | `late` | a disk that answers three seconds late. The desk hears the keys all the same | | right |
 | `wheel` | the wheel of an old mouse | Pillow | right |
-| `pages` | the page tables of every running program, read through the emulator | | 15 programs. No page was writable and executable, nothing of the gate was open |
+| `pages` | the memory of the whole computer, taken at 12 moments. The page tables of every program are followed as the processor would | GNU binutils | up to 24 programs. No page was writable and executable, nothing of the gate and no page table was open, and only lent pages were seen by two |
 | `shelf` | the file system against a model. The power is cut at random writes, also in the middle of a block | Rust | 1,500 disks, 885,822 orders, 3,326 power cuts, no difference |
 | `fat` | random orders on FAT12, FAT16 and FAT32 disks. Then `fsck` and mtools look at them | dosfstools, mtools | 24 rounds on four disks, about 28,000 orders, no difference |
 | `library` | hashes, encryption, signatures, pictures and packed data against OpenSSL, Pillow and zlib | cryptography, Pillow, NumPy | all equal |

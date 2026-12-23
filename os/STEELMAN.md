@@ -14,7 +14,7 @@ A second claim says what this is good for:
 
 **It is all there, and it is small.** Kernel, drivers for three kinds of disks, USB with hubs, three network cards, a file system that survives power cuts, FAT, TCP/IP, TLS 1.3, a web reader, letters drawn from their outlines, windows, twelve programs. That is about 16,000 lines of Humboldt, 242 KB as programs. The gate below has 2,208 lines.
 
-**The rules hold for the kernel too.** The kernel, the drivers and the servers run without the rights of the processor, as code the receiver accepted. A test read the page tables of 15 running programs from outside: no page could be written and run, nothing of the gate was open to them, and memory seen by two programs was only what had been lent.
+**The rules hold for the kernel too.** The kernel, the drivers and the servers run without the rights of the processor, as code the receiver accepted. A test took the memory of the whole computer at 12 moments, with up to 24 programs, and followed all page tables: no page could be written and run, nothing of the gate and no page table was open to a program, and memory seen by two was only what had been lent.
 
 **Programs that misbehave stay alone.** A program asked the kernel and every server for nonsense, 1,500 times in each of 120 rounds, with different rights. No server stopped, and no file outside its folder changed. When the network hangs for ever, the desk stays usable and the network is replaced after 30 seconds. These tests [found real mistakes](tests/README.md#what-they-found), among them one in the kernel. They are repaired.
 
