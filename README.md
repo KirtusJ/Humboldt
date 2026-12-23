@@ -58,7 +58,6 @@ The compiler, the translator and the receiver are Humboldt programs. Nobody has 
 | [`humboldt`](humboldt), [`humboldt.exe`](humboldt.exe) | the command |
 | [`src`](src) | the programs it is made of, and the gate |
 | [`programs`](programs) | examples |
-| [`os`](os) | an operating system written in Humboldt |
 | [`core`](core), [`device`](device) | the portable machine in Rust and its C interface, for chips |
 | [`receiver`](receiver) | the receiver a second time, in Rust, for hosts and tests |
 | [`docs`](docs), [`acr`](acr), [`tests`](tests) | the two formats, the review, the tests |
@@ -78,9 +77,9 @@ The compiler, the translator and the receiver are Humboldt programs. Nobody has 
 
 ## Humboldt OS
 
-[![Three windows on a map of Chimborazo: a text editor, a terminal, and a guide](os/desk.jpg)](os/README.md)
+[![Three windows on a map of Chimborazo: a text editor, a terminal, and a guide](https://raw.githubusercontent.com/KirtusJ/Humboldt-OS/main/desk.jpg)](https://github.com/KirtusJ/Humboldt-OS)
 
-[Humboldt OS](os/README.md) is a small operating system with a desk, a network and a web reader. Everything above a gate of 11 KB is written in Humboldt, the kernel too, and no program enters the processor before the receiver has judged it. It is a first alpha and ran in emulated computers only. With [QEMU](https://www.qemu.org/download/) it starts by `sh os/run.sh` on Linux or `os\run.cmd` on Windows.
+[Humboldt OS](https://github.com/KirtusJ/Humboldt-OS) is a small operating system with a desk, a network and a web reader. Everything above a gate of 11 KB is written in Humboldt, the kernel too, and no program enters the processor before the receiver has judged it. It is a first alpha and ran in emulated computers only.
 
 ## Build it yourself
 

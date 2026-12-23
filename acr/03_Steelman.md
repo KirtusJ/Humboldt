@@ -48,7 +48,7 @@ Against the same loops in an interpreter this is a large gain. Python's librarie
 
 **The chip gets the same programs.** The checker and the portable machine take 8,326 bytes on a Cortex-M4, 9,732 on a Cortex-M0+ and 10,682 on RISC-V, with 1.8 to 2.4 KB of stack, no heap and no code for a panic. That is up to a tenth more than in version 0.2, for programs that are 18% smaller. A heater's firmware took 30,855 altered rules and kept working.
 
-**It carries an operating system.** [Humboldt OS](../os/README.md) is a kernel, drivers, a file system, a network with TLS 1.3, a desk with windows and a dozen programs, all written in Humboldt for this version. It was the hardest use so far, and it changed the language: libraries that use libraries, and the receiver now stands between the kernel and the processor. It has a case and weak points of its own.
+**It carries an operating system.** [Humboldt OS](https://github.com/KirtusJ/Humboldt-OS) is a kernel, drivers, a file system, a network with TLS 1.3, a desk with windows and a dozen programs, all written in Humboldt for this version. It was the hardest use so far, and it changed the language: libraries that use libraries, and the receiver now stands between the kernel and the processor. It has a case and weak points of its own.
 
 **It does Emperor's work, and some of the work around it.** [`er01.hb`](../programs/er01.hb) decides what Emperor's type check and Splendida's agreement check decide, on 414,353 cases. [`limit.hb`](../programs/limit.hb) writes Emperor's own `borrow.bin`. [`sums.hb`](../programs/sums.hb) checks the published checksums of Huddle, Breakwater and Phobos Club, 539 files, in 1,229 bytes and without Python or `sha256sum`. [`lines.hb`](../programs/lines.hb) starts git and reads files.
 
