@@ -1,0 +1,202 @@
+# The calculator. A number is a whole number of at most 17 digits and a power of ten.
+use os, gui, words
+const S_LINE = 0        # what is typed
+const S_ANSWER = 1
+const S_OLD = 2         # earlier lines, each with "\0" behind it
+const S_AT = 3          # while it is read: where
+const S_BAD = 4
+const S_TEXT = 5
+const BIG = 100000000000000000
+data KEYS = "7\08\09\0\xc3\xb7\04\05\06\0\xc3\x97\01\02\03\0-\00\0.\0(\0+\0C\0\xe2\x86\x90\0)\0=\0"
+
+fn main() {
+    g = ui("Calculator", 300, 430, FIXED)
+    s = list(8)
+    s[S_LINE] = line_of("", 200)
+    s[S_ANSWER] = ""
+    s[S_OLD] = ""
+    g[G_FIELD] = s[S_LINE]
+    while step(g, EVER) { picture(g, s) }
+}
+fn picture(g, s) {
+    clear(g)
+    c = g[G_C]
+    l = s[S_LINE]
+    face(g, SANS | 18 << 8)
+    go = field(g, box(12, 12, 276, 40), l, "12 * (3 + 4.5)")
+    a = value_of(s, line_text(l))
+    if key(g, K_ESC) { line_set(l, "") again(g) }
+    face(g, SANS | 26 << 8)
+    t = "" 
+    k = tint(g, T_INK)
+    if l[L_LONG] > 0 { t = a }
+    w = width(c, t)
+    text(c, xy(288 - w, 90), t, k)
+    if l[L_LONG] > 0 and not s[S_BAD] { hexadecimal(g, c, a) }
+    g[G_FIELD] = l
+    at = 0
+    face(g, SANS | 17 << 8)
+    for i in 0 .. 20 {
+        e = find(KEYS, 0, at)
+        b = box(12 + i % 4 * 70, 130 + i / 4 * 58, 66, 52)
+        n = KEYS[at : e]
+        if i == 19 { if main_button(g, b, n) { go = 1 } } else if button(g, b, n) { press(l, i, n) again(g) }
+        at = e + 1
+    }
+    if go and not s[S_BAD] and l[L_LONG] > 0 { line_set(l, a) again(g) }
+    show(g)
+}
+fn press(l, i, n) {
+    if i == 16 { return line_set(l, "") }
+    if i == 17 { t = line_text(l) if len(t) > 0 { line_set(l, copied(t[0 : before(t, len(t))])) } return 0 }
+    if i == 3 { n = "/" } if i == 7 { n = "*" }
+    line_put(l, n)
+}
+fn hexadecimal(g, c, a) {
+    if find(a, '.', 0) < len(a) or find(a, 'e', 0) < len(a) { return 0 }
+    v = number(a)
+    n = 16
+    while n > 1 { if v >> n * 4 - 4 & 15 != 0 { break } n -= 1 }
+    face(g, MONO | 13 << 8)
+    t = join3("0x", hex_text(v, n), "")
+    text(c, xy(288 - width(c, t), 114), t, tint(g, T_FAINT))
+}
+
+# ---- Numbers: whole << nothing, as a list of two: digits, power of ten
+fn num_(m, e) {
+    # not more than 17 digits, and no zeros at the end
+    while m >= BIG or m <= 0 - BIG { m = (m + (m > 0) * 5 - (m < 0) * 5) / 10 e += 1 }
+    while m != 0 and m % 10 == 0 { m = m / 10 e += 1 }
+    if m == 0 { e = 0 }
+    l = list(2)
+    l[0] = m
+    l[1] = e
+    return l
+}
+fn add_(a, b) {
+    if a[1] < b[1] { c = a a = b b = c }
+    # the one with the larger power gets more digits, as far as they go
+    m = a[0]
+    e = a[1]
+    n = b[0]
+    while e > b[1] and m < BIG / 10 and m > 0 - BIG / 10 { m = m * 10 e -= 1 }
+    k = b[1]
+    while k < e { n = n / 10 k += 1 }
+    return num_(m + n, e)
+}
+fn minus(a) { return num_(0 - a[0], a[1]) }
+# all 17 digits in use
+fn wide_(a) { m = a[0] e = a[1] while m != 0 and m < BIG / 10 and m > 0 - BIG / 10 { m = m * 10 e -= 1 } l = list(2) l[0] = m l[1] = e return l }
+fn mul_(a, b) {
+    a = wide_(a)
+    b = wide_(b)
+    p = a[0] / 1000000000
+    q = a[0] % 1000000000
+    r = b[0] / 1000000000
+    t = b[0] % 1000000000
+    if a[0] == 0 or b[0] == 0 { return num_(0, 0) }
+    # the product without its last 16 digits
+    m = p * r * 100 + (p * t + q * r + q * t / 1000000000) / 10000000
+    return num_(m, a[1] + b[1] + 16)
+}
+fn div_(a, b) {
+    m = wide_(a)
+    b = wide_(b)
+    q = m[0] / b[0]
+    r = m[0] % b[0]
+    e = m[1] - b[1]
+    for i in 0 .. 17 {
+        if q >= BIG / 10 or q <= 0 - BIG / 10 { break }
+        r = r * 10
+        q = q * 10 + r / b[0]
+        r = r % b[0]
+        e -= 1
+    }
+    return num_(q, e)
+}
+# The value of t as text. S_BAD is 1 if it is not finished or wrong.
+fn value_of(s, t) {
+    s[S_TEXT] = t
+    s[S_AT] = 0
+    s[S_BAD] = 0
+    v = sum_(s, 0)
+    if next_(s) != 0 { s[S_BAD] = 1 }
+    if s[S_BAD] { return "\xe2\x80\xa6" }
+    return shown(v)
+}
+fn next_(s) { t = s[S_TEXT] i = s[S_AT] while i < len(t) { if t[i] != ' ' { break } i += 1 } s[S_AT] = i if i == len(t) { return 0 } return t[i] }
+fn sum_(s, deep) {
+    a = product(s, deep)
+    loop {
+        k = next_(s)
+        if k != '+' and k != '-' { return a }
+        s[S_AT] = s[S_AT] + 1
+        b = product(s, deep)
+        if k == '-' { b = minus(b) }
+        a = add_(a, b)
+    }
+}
+fn product(s, deep) {
+    a = single(s, deep)
+    loop {
+        k = next_(s)
+        if k == '(' { a = mul_(a, single(s, deep)) continue }
+        if k == '%' { s[S_AT] = s[S_AT] + 1 a = num_(a[0], a[1] - 2) continue }
+        if k != '*' and k != '/' { return a }
+        s[S_AT] = s[S_AT] + 1
+        b = single(s, deep)
+        if k == '*' { a = mul_(a, b) } else { if b[0] == 0 { s[S_BAD] = 1 return a } a = div_(a, b) }
+    }
+}
+fn single(s, deep) {
+    k = next_(s)
+    zero = num_(0, 0)
+    if deep > 100 { s[S_BAD] = 1 return zero }
+    if k == '-' { s[S_AT] = s[S_AT] + 1 return minus(single(s, deep + 1)) }
+    if k == '(' {
+        s[S_AT] = s[S_AT] + 1
+        v = sum_(s, deep + 1)
+        if next_(s) != ')' { s[S_BAD] = 1 return zero }
+        s[S_AT] = s[S_AT] + 1
+        return v
+    }
+    t = s[S_TEXT]
+    i = s[S_AT]
+    m = 0
+    e = 0
+    seen = 0
+    point = 0
+    while i < len(t) {
+        k = t[i]
+        if k == '.' or k == ',' { if point { break } point = 1 } else if k >= '0' and k <= '9' {
+            seen = 1
+            if m < BIG / 10 { m = m * 10 + k - '0' e -= point } else { e += 1 - point }
+        } else { break }
+        i += 1
+    }
+    s[S_AT] = i
+    if not seen { s[S_BAD] = 1 return zero }
+    return num_(m, e)
+}
+# With 15 digits
+fn shown(v) {
+    m = v[0]
+    e = v[1]
+    while m >= 1000000000000000 or m <= -1000000000000000 { m = (m + (m > 0) * 5 - (m < 0) * 5) / 10 e += 1 }
+    v = num_(m, e)
+    m = v[0]
+    e = v[1]
+    minus_ = m < 0
+    if minus_ { m = 0 - m }
+    d = decimal(m)
+    if e > 0 and len(d) + e <= 18 { o = bytes(len(d) + e) for i in 0 .. len(o) { o[i] = '0' } paste(o, 0, d) d = o e = 0 }
+    if e < 0 and e > -18 {
+        k = 0 - e
+        if k >= len(d) { o = bytes(k + 1) for i in 0 .. len(o) { o[i] = '0' } paste(o, len(o) - len(d), d) d = o }
+        d = join3(d[0 : len(d) - k], ".", d[len(d) - k : len(d)])
+        e = 0
+    }
+    if e != 0 { d = join3(d, "e", decimal(e)) }
+    if minus_ { return join3("-", d, "") }
+    return d
+}

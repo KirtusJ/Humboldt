@@ -1,0 +1,107 @@
+# Keyboard and mouse of the old kind (PS/2). Many laptops and all emulators have them.
+use os, devices
+const K = 0             # bytes of a key so far: 1 after 0xe0
+const N = 8             # bytes of the mouse so far
+const M = 16            # those bytes
+const WHEEL = 24        # it sends 4, not 3
+const DX = 32
+const DY = 40
+const DZ = 48
+const BUTTONS = 56
+const SENT = 64
+
+fn main() {
+    s = bytes(128)
+    r = ready()
+    if r == 0 { log("There is no old keyboard.\n") return 0 }
+    set8(s, WHEEL, r == 2)
+    a = host(5, 19)
+    b = host(5, 19)
+    route(1, a)
+    route(12, b)
+    while port_in(0x64) & 1 { port_in(0x60) }
+    order_(0x60)
+    data_(0x47)
+    order_(0xae)
+    loop {
+        m = wait(-1)
+        gather(s)
+    }
+}
+fn slow() { for i in 0 .. 50000 { if port_in(0x64) & 2 == 0 { return 1 } } return 0 }
+fn order_(v) { slow() port_out(0x64, v) }
+fn data_(v) { slow() port_out(0x60, v) }
+# What it answers within a tenth of a second, or -1
+fn hear() {
+    t = now() + 100000000
+    while now() < t { if port_in(0x64) & 1 { return port_in(0x60) } }
+    return -1
+}
+fn mouse(v) {
+    order_(0xd4)
+    data_(v)
+    return hear()
+}
+# 0: there is none, 1: there is, 2: and its mouse has a wheel
+fn ready() {
+    if port_in(0x64) == 0xff { return 0 }
+    order_(0xad)
+    order_(0xa7)
+    while port_in(0x64) & 1 { port_in(0x60) }
+    order_(0x60)
+    data_(0x44)
+    order_(0xa8)
+    mouse(0xf6)
+    # A mouse with a wheel wants to be asked in a special way.
+    for i in 0 .. 3 { mouse(0xf3) mouse("\xc8\x64\x50"[i]) }
+    mouse(0xf2)
+    wheel = hear() == 3
+    mouse(0xf3)
+    mouse(100)
+    mouse(0xf4)
+    return 1 + wheel
+}
+fn gather(s) {
+    loop {
+        v = port_in(0x64)
+        if v & 1 == 0 { break }
+        b = port_in(0x60)
+        if v & 0x20 { mouse_byte(s, b) } else { key_byte(s, b) }
+    }
+    if get8(s, DX) != 0 or get8(s, DY) != 0 or get8(s, DZ) != 0 or get8(s, BUTTONS) != get8(s, SENT) { tell(s) }
+}
+fn tell(s) {
+    b = get8(s, BUTTONS)
+    ask(SCREEN | 13 << 8, 2, get8(s, DX) + 0x8000 | get8(s, DY) + 0x8000 << 16 | get8(s, DZ) + 0x8000 << 32 | b << 48, nil)
+    set8(s, SENT, b)
+    set8(s, DX, 0)
+    set8(s, DY, 0)
+    set8(s, DZ, 0)
+}
+fn key_byte(s, b) {
+    if b == 0xe0 { set8(s, K, 1) return 0 }
+    if b == 0xe1 or b == 0xfa or b == 0xfe { return 0 }
+    k = b & 127 | get8(s, K) << 7
+    set8(s, K, 0)
+    if k == 170 or k == 182 { return 0 }
+    ask(SCREEN | 13 << 8, 1, k | b >> 7 << 8, nil)
+}
+fn mouse_byte(s, b) {
+    n = get8(s, N)
+    # the first byte has bit 3 set
+    if n == 0 and b & 8 == 0 { return 0 }
+    s[M + n] = b
+    n += 1
+    set8(s, N, n)
+    if n < 3 + get8(s, WHEEL) { return 0 }
+    set8(s, N, 0)
+    f = s[M]
+    if f & 0xc0 == 0 {
+        set8(s, DX, get8(s, DX) + s[M + 1] - (f >> 4 & 1) * 256)
+        set8(s, DY, get8(s, DY) - s[M + 2] + (f >> 5 & 1) * 256)
+    }
+    z = s[M + 3] & 15
+    if z > 7 { z -= 16 }
+    set8(s, DZ, get8(s, DZ) + z)
+    if get8(s, BUTTONS) != f & 7 { set8(s, BUTTONS, f & 7) tell(s) }
+}

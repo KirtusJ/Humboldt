@@ -1,0 +1,33 @@
+use os, net, words, http
+fn main() {
+    loop { s = ask(NET | STATE << 8, nil, nil, nil) if kind(s) == 2 { if get4(s, 6) != 0 { break } } sleep(100000000) }
+    for i in 1 .. 21 { one_try(join3("https://a.test:", decimal(9000 + i), "/")) }
+    one_try("https://x.b.test:9001/")
+    one_try("https://x.y.b.test:9001/")
+    one_try("https://c.test:9001/")
+    one_try("https://a.test:9001/big")
+    one_try("https://a.test:9002/gzip")
+    one_try("https://a.test:9002/move")
+    one_try("https://a.test:9002/loop")
+    one_try("https://a.test:9002/cut")
+    one_try("https://a.test:9002/nothing")
+    one_try("https://nowhere.test:9002/")
+    n = 0
+    for i in 0 .. 60 { o = fetch("https://a.test:9021/", "GET", "", nil) if o[H_STATUS] == 200 { n += 1 } }
+    log("damaged beginnings that were taken: ") log(decimal(n)) log("\n")
+    log("end of test\n")
+}
+fn one_try(u) {
+    t = now()
+    o = fetch(u, "GET", "", nil)
+    log(u) log(" -> ") log(decimal(o[H_STATUS])) log(" ") log(o[H_TYPE]) log(" ") log(decimal(len(o[H_BODY]))) log(" ")
+    if len(o[H_BODY]) > 40 { log(decimal(crc(o[H_BODY]))) } else { log(trim(o[H_BODY])) }
+    log(" ") log(decimal((now() - t) / 1000000)) log(" ms\n")
+}
+fn crc(b) {
+    t = bytes(1024)
+    for i in 0 .. 256 { c = i for k in 0 .. 8 { c = c >> 1 ^ (c & 1) * 0xedb88320 } set4(t, i * 4, c) }
+    c = 0xffffffff
+    for i in 0 .. len(b) { c = get4(t, ((c ^ b[i]) & 255) * 4) ^ c >> 8 }
+    return c ^ 0xffffffff
+}

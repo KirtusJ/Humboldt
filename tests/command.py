@@ -2,9 +2,9 @@
 """The humboldt command from outside: options, powers, state, serving, notes, exit status, and the programs against Python.
 
 usage: tests/command.py HUMBOLDT"""
-import collections, csv, hashlib, io, os, random, re, struct, subprocess, sys, tempfile, time, zlib
+import collections, csv, hashlib, io, json, os, random, re, struct, subprocess, sys, tempfile, time, zlib
 from common import *
-P = ROOT + '/programs/'; R = random.Random(5); n = 0; ONE = H[-1]; EACH = 40 if WINE else 150
+MASK = os.umask(0o22); os.umask(MASK); P = ROOT + '/programs/'; R = random.Random(5); n = 0; ONE = H[-1]; EACH = 40 if WINE else 150
 def go(*a, **k): global n; n += 1; return run(*a, **k)
 def threshold(code):
     """What Emperor's borrow form means: the largest accepted value."""
@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory() as d:
     # What it answers.
     assert go('run', text('fn main() { return -5 }')) == b'-5\n' and go('run', text('fn main() { put("a") return 7 }'), status=7) == 'a' and go('run', text('fn main() { return nil }')) == b''
     assert go('run', text('fn main(a, b, c, d) { return kind(a) * 1000 + kind(b) * 100 + kind(c) * 10 + kind(d) }'), '=', '=x') == b'2200\n'
-    assert go('run', text('fn main(a) { return bytes(3) }')) == b'\0\0\0' and go('version') == b'0.3.0\n'
+    assert go('run', text('fn main(a) { return bytes(3) }')) == b'\0\0\0' and go('version') == b'0.4.0\n'
     o = d + '/o.bin'; every = bytes(range(256)); assert go('run', text('fn main(a) { put(a) }'), '-', '--output', o, stdin=every) == b'' and content(o) == every
     assert go('run', text('fn main(a) { return 5 }'), '--output', o) == b'' and content(o) == b'5\n' and 'cannot be written' in go('run', p, '=1', '--output', d + '/none/x', status=0 if 0 else None if 0 else 0) if 0 else True
     assert 'cannot be written' in go('run', text('fn main(a) { return 5 }'), '--output', d + '/none/x', status=2)
@@ -95,12 +95,41 @@ with tempfile.TemporaryDirectory() as d:
     assert 'no steps left' in go('run', text('fn main() { loop { } }'), '--steps', '1000', status=1)
     assert 'no memory left' in go('run', text('fn main() { return len(bytes(5000)) }'), '--memory', '4096', status=1)
     assert 'too many calls' in go('run', text('fn main() { return f(1) } fn f(a) { return f(a) }'), status=1)
+    # A library: only what is used of it becomes part of the program. Its mistakes have their own lines.
+    text('data UNUSED = "nobody asks for this"\nconst K = 5\nfn twice(n) { return n * 2 }\nfn never() { return twice(1) }\n', 'lib.txt'); u = text('use lib\nfn main() { return twice(K) }\n', 'u.txt')
+    assert go('run', u) == b'10\n' and go('make', u) and len(content(d + '/u.hb')) < 40 and go('show', d + '/u.hb').startswith(b'# ' + hashlib.sha256(content(d + '/u.hb')).hexdigest().encode())
+    text('const K = 5\nfn twice(n) { return n * qq }\n', 'lib.txt'); assert 'in library lib, line 2: fn twice' in go('run', u, status=2)
+    # A library that is missing is a mistake even if nothing is used of it. One can use others, also in a circle.
+    for t in ('fn main() { return other() }', 'fn main() { return 1 }'): assert 'cannot be read: nolib' in go('run', text('use nolib\n' + t, 'v.txt'), status=2)
+    text('# first\nuse two, three\nfn one(n) { return two(n) + 1 }\n', 'one.txt'); text('use one\nfn two(n) { return three(n) * 2 }\nfn back(n) { return one(n) }', 'two.txt'); text('\nfn three(n) { return n + 7 }\nfn wrong(n) {\n return m }\n', 'three.txt')
+    assert go('run', text('use one\nfn main() { return back(1) }', 'v.txt')) == b'17\n' and 'in library three, line 4' in go('run', text('use one\nfn main() { return wrong(1) }', 'v.txt'), status=2)
+    text('use gone\nfn three(n) { return n }\n', 'three.txt'); assert 'cannot be read: gone' in go('run', text('use one\nfn main() { return back(1) }', 'v.txt'), status=2)
+    # A name of the text counts and not that of a library. Two libraries with one name are a mistake.
+    text('const K = 1\nfn f() { return K }\n', 'three.txt'); text('use three\nconst M = 7\n', 'two.txt'); assert go('run', text('use two, three\nfn f() { return M }\nfn main() { return f() }', 'v.txt')) == b'7\n'
+    for t in ('fn f() { return 2 }', 'const K = 2', 'data K = "a"'): text(t + '\n', 'two.txt'); assert 'two libraries have this name, in library two, line 1' in go('run', text('use three, two\nfn main() { return 1 }', 'v.txt'), status=2)
+    # A constant product may reach exactly the lowest number, and no number further.
+    for i in range(1, 63):
+        for a in (1, -1):
+            assert go('run', text(f'const V = {a << i} * {-a << 63 - i}\nfn main() {{ return V }}')) == b'-9223372036854775808\n'
+            go('run', text(f'const V = {a << i} * {a << 63 - i}\nfn main() {{ return V }}'), status=2); go('run', text(f'const V = {a << i} * {-(a << 63 - i) - a}\nfn main() {{ return V }}'), status=2)
+    # Mistakes of the text that an earlier compiler overlooked.
+    for t in ('if 1 garbage { return 12 } return 0', 'if 1 { return 123abc } return 0', 'for i in 0 .. 3 { for i in 0 .. 3 { } }', 'put("\\x4")', "return '\\xg0'", 'put("' + 'x' * 60001 + '")'): go('run', text('fn main() { ' + t + ' }'), status=2)
+    assert go('run', text('fn main() { i = 5 s = 0 for i in i - 5 .. i { s += 1 } return s }')) == b'5\n'
+    assert go('run', text('fn main(x) { if len(x) > 99 { return 200 } ' + ' '.join(f'a{i} = 1' for i in range(13)) + ' put(decimal(kind(nil)), decimal(' + ' + '.join(f'a{i}' for i in range(13)) + ')) }'), '=a') == b'013'
+    # The register that stands for nil stays free: with 14 variables there is room for one more value, not for two.
+    v = ' '.join(f'a{i} = {i} * len("ab")' for i in range(14)); w = ' + '.join(f'a{i}' for i in range(14)); assert 'too many values' in go('run', text('fn main() { ' + v + ' put((a1 + a2) * (a3 + a4)) put(decimal(kind(nil)), decimal(' + w + ')) }'), status=2)
+    assert go('run', text('fn main() { ' + v + ' put(a1 + a2) put(decimal(kind(nil)), decimal(' + w + ')) }')) == b'\x060182'
+    # The same behind a return that needs an instruction of its own.
+    for many, status in ((13, 0), (14, 2)):
+        r = go('run', text('fn main(x) { if len(x) == 9 { return 1000 } ' + ' '.join(f'a{i} = {i} * len("ab")' for i in range(many)) + ' a0 = (a1 + a2) * (a3 + a4) if kind(nil) != 0 { return 77 } return ' + ' + '.join(f'a{i}' for i in range(many)) + ' }'), '=a', status=status); assert 'too many values' in r if status else r == b'240\n'
+    # What a function releases, when one above it kept an object of one between them.
+    assert go('run', text('fn main() { l = list(2) g(l) c = l[1] return kind(c[0]) } fn g(l) { b = bytes(8) h(l, b) c = list(15) l[1] = c d = bytes(32) for i in 0 .. 32 { d[i] = 42 } return d } fn h(l, b) { x = bytes(104) l[0] = b return 0 }')) == b'0\n'
     # Powers: none without permission, files only inside their folder.
     os.makedirs(d + '/in/sub'); open(d + '/in/a', 'w').write('A'); open(d + '/in/sub/b', 'w').write('B'); open(d + '/out', 'w').write('no')
     p = text('fn main(a) { b = read(a) if kind(b) == 0 { put("nil") return 0 } put(b) return 0 }')
     assert 'not allowed read' in go('run', p, '=a', status=1)
     names = {'a': b'A', 'sub/b': b'B', 'sub': b'nil', 'none': b'nil', '../out': b'nil', d + '/out': b'nil', '': b'nil', '.': b'nil', '..': b'nil', 'sub/../../out': b'nil', '/': b'nil'}
-    if WINDOWS: names |= {'sub\\b': b'B', '..\\out': b'nil', 'a:x': b'nil', 'a::$DATA': b'nil', 'sub/../a': b'nil', '.. /out': b'nil', 'C:/a': b'nil', '\\a': b'nil', '//?/C:/': b'nil', 'sub//b': b'nil', 'a/': b'nil'}
+    if WINDOWS: names |= {'sub\\b': b'B', '..\\out': b'nil', 'a:x': b'nil', 'a::$DATA': b'nil', 'sub/../a': b'nil', '.. /out': b'nil', 'C:/a': b'nil', '\\a': b'nil', '//?/C:/': b'nil', 'sub//b': b'nil', 'a/': b'nil', 'con': b'nil', 'a.': b'nil', 'a ': b'nil'}
     else: os.symlink('../out', d + '/in/l'); os.symlink('a', d + '/in/m'); os.symlink('..', d + '/in/up'); names |= {'m': b'A', 'l': b'nil', 'up/out': b'nil', 'up/in/a': b'nil', 'sub/../a': b'A', '/proc/self/environ': b'nil'}
     for name, want in names.items(): assert go('run', p, '=' + name, '--read', d + '/in') == want, name
     if WINDOWS and not WINE:
@@ -112,6 +141,9 @@ with tempfile.TemporaryDirectory() as d:
     p = text('fn main(a) { return write(a, "new") }')
     if not WINDOWS: assert go('run', p, '=l', '--write', d + '/in') == b'' and open(d + '/out').read() == 'no'
     assert go('run', p, '=../out', '--write', d + '/in') == b'' and open(d + '/out').read() == 'no'
+    if WINDOWS:
+        for name in ('con', 'NUL', 'Aux.txt', 'com1', 'LPT9.a', 'x.', 'x ', 'sub/prn'): assert go('run', p, '=' + name, '--write', d + '/in') == b'', name
+    else: assert go('run', p, '=mode', '--write', d + '/in') == b'1\n' and os.stat(d + '/in/mode').st_mode & 0o777 == 0o666 & ~MASK
     assert go('run', p, '=n', '--write', d + '/in') == b'1\n' and open(d + '/in/n').read() == 'new' and go('run', p, '=a', '--write', d + '/in') == b'1\n' and open(d + '/in/a').read() == 'new'
     assert 'no' in go('run', p, '=n', '--read', d + '/in', status=1) and 'not a folder' in go('run', p, '=n', '--write', d + '/none', status=1) and 'not a folder' in go('run', p, '=n', '--write', d + '/out', status=1)
     # Other commands: this one, so that it works everywhere. The words arrive, and so do input, output and exit status.
@@ -135,6 +167,26 @@ with tempfile.TemporaryDirectory() as d:
     mistakes = {'fn main() { x = y }': ':1: this name has no value yet, at y', 'fn main(d) {put(decimal(1))': ':1: this { is not closed', 'fn main() {\n    if 1 { return 2\n}\nfn f() { return 3 }': ':1: this { is not closed',
         'fn main() {\n return (1 + 2 ]\n}': ':2: this ( is closed by another kind', 'fn main() { return 1 }\n}': ':2: nothing is open here for this }', 'fn main() {\n return é\n}': ':2: a character that has no meaning here, at é'}
     for t, want in mistakes.items(): assert want in go('run', text(t), status=2), (t, want)
+    # The largest numbers, in both notations, and one more. Exit statuses that do not fit are no success.
+    for t, want in (('9223372036854775807', '9223372036854775807'), ('0x7fffffffffffffff', '9223372036854775807'), ('-9223372036854775807 - 1', '-9223372036854775808'), ('number("-9223372036854775808")', '-9223372036854775808'), ('number("9223372036854775807")', '9223372036854775807')): assert go('run', text('fn main() { return ' + t + ' }')).decode() == want + '\n', t
+    for t in ('9223372036854775808', '0x8000000000000000', '99999999999999999999'): assert 'not a number' in go('run', text('fn main() { return ' + t + ' }'), status=2)
+    for a, want in ((0, 0), (1, 1), (255, 255), (256, 255), (512, 255), (-1, 255), (-256, 255)): go('run', text('fn main() { put("x") return ' + str(a) + ' }'), status=want)
+    # Inputs that are too large are a message, from a file and from a pipe. The largest one is not.
+    if not WINE:
+        p = text('fn main(a) { return len(a) }')
+        for size, want in ((268435424, 0), (268435425, 2), (300000000, 2), (1200000000, 2)):
+            with open(d + '/large', 'wb') as f: f.truncate(size)
+            r = go('run', p, d + '/large', status=want); assert (r == b'%d\n' % size) if want == 0 else ('at most 268435424 bytes' in r), (size, r)
+            if size < 400000000:
+                with open(d + '/large', 'rb') as f: q = subprocess.Popen([*H, 'run', p, '-'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT); [q.stdin.write(b) for b in iter(lambda: f.read(30011), b'')] if want == 0 else None
+                if want == 0: assert q.communicate()[0] == b'%d\n' % size; n += 1
+                else: q.kill(); q.communicate(); r = subprocess.run([*H, 'run', p, '-'], stdin=open(d + '/large', 'rb'), capture_output=True); n += 1; assert r.returncode == 2 and b'at most' in r.stderr, r
+        os.remove(d + '/large')
+    # A server that may start commands still can after it has run a program that may not.
+    asks = [{'jsonrpc': '2.0', 'id': i, 'method': 'tools/call', 'params': {'name': k, 'arguments': a}} for i, (k, a) in enumerate((('cmd', {'input': ONE}), ('run', {'program': 'fn main() { return 7 }'}), ('cmd', {'input': ONE})))]
+    said = go('mcp', text('fn main(a) { w = bytes(len(a) + 8) paste(w, 0, a) paste(w, len(a) + 1, "version") o = command(w, "") return o[0 : len(o) - 1] }', 'cmd.txt'), '--allow', 'commands', stdin=b''.join(json.dumps(q).encode() + b'\n' for q in asks))
+    assert [json.loads(l)['result']['content'][0]['text'] for l in said.splitlines()] == ['0.4.0\n', '7', '0.4.0\n'], said
+    assert 'has this name already' in go('mcp', text('fn main() { return 1 }', 'show.txt'), status=2)
     # Hexadecimal, programs that are none, texts with other line ends, and machine code for other hosts.
     assert go('run', text('48423033 000000 01 8110 11 ff'), '=abcd') == b'4\n' and go('code', P + 'words.hb')[:1] == b'\xe9'
     for t in ('HB03', 'HB02' + '\0' * 9, 'HB0'): assert 'does not start with HB03' in go('run', '=' + t if '\0' not in t else text(t), status=1) and 'HB03' in go('serve', text(t), status=1)

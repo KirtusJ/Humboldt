@@ -1,0 +1,152 @@
+# Files: look through folders, open, copy, rename and remove what is in them.
+use os, gui, browse, desk, files, words
+const S_B = 0
+const S_FIELD = 1       # for a new name
+const S_ASKS = 2        # 0 nothing, 1 a new folder, 2 a new text, 3 another name, 4 really remove?
+const S_COPIED = 3      # what Ctrl+C took: a path in a sheet, or nil
+const S_LONG = 4
+const S_SAYS = 5        # something went wrong
+data PLACES = "/\0Everything\0/notes\0Notes\0/programs\0Programs\0/pictures\0Pictures\0/settings\0Settings\0/system\0System\0"
+
+fn main(first) {
+    g = ui("Files", 820, 500, 0)
+    s = list(8)
+    if kind(first) != 2 { first = "/" }
+    s[S_B] = browser(first)
+    s[S_FIELD] = line_of("", 200)
+    s[S_ASKS] = 0
+    s[S_COPIED] = bytes(300)
+    s[S_LONG] = 0
+    s[S_SAYS] = ""
+    while step(g, EVER) { picture(g, s) }
+}
+fn picture(g, s) {
+    if g[G_EVENT] == E_FOCUS and g[G_FOCUS] { again_(s[S_B]) }
+    clear(g)
+    c = g[G_C]
+    b = s[S_B]
+    face(g, SANS | 15 << 8)
+    places(g, c, b)
+    # where we are, and what can be done here
+    if link(g, box(170, 10, 34, 32), "\xe2\x86\x90") { up_from(b) again(g) }
+    face(g, BOLD | 15 << 8)
+    left(c, box(212, 10, 10, 32), fitting(c, browsed(b), g[G_WIDE] - 560), tint(g, T_INK))
+    face(g, SANS | 14 << 8)
+    x = g[G_WIDE] - 340
+    ours = starts(browsed(b), "/system")
+    if not ours {
+        if button(g, box(x, 10, 92, 32), "New folder") { ask_for(g, s, 1, "") }
+        if button(g, box(x + 98, 10, 76, 32), "New text") { ask_for(g, s, 2, ".txt") }
+        if b[B_CHOSEN] >= 0 {
+            if button(g, box(x + 180, 10, 70, 32), "Rename") { ask_for(g, s, 3, chosen_name(b)) }
+            if button(g, box(x + 256, 10, 72, 32), "Remove") { ask_for(g, s, 4, "") }
+        }
+    }
+    fill(c, box(161, 51, g[G_WIDE], 1), tint(g, T_LINE))
+    low = 0
+    if s[S_ASKS] != 0 or len(s[S_SAYS]) > 0 { low = 52 }
+    if s[S_ASKS] == 0 { g[G_FIELD] = 0 }
+    if browsing(g, b, box(168, 58, g[G_WIDE] - 176, g[G_HIGH] - 64 - low)) { open_it(g, s) }
+    if low { question(g, s, box(161, g[G_HIGH] - 52, g[G_WIDE] - 161, 52)) }
+    shortcuts(g, s, ours)
+    show(g)
+}
+fn places(g, c, b) {
+    fill(c, box(0, 0, 160, g[G_HIGH]), tint(g, T_SHADE))
+    fill(c, box(160, 0, 1, g[G_HIGH]), tint(g, T_LINE))
+    at = 0
+    for i in 0 .. 6 {
+        e = find(PLACES, 0, at)
+        n = find(PLACES, 0, e + 1)
+        r = box(8, 10 + i * 34, 144, 32)
+        here = browsed(b) == PLACES[at : e]
+        if here { pill(c, r, tint(g, T_CHOSEN), 6) } else if hot(g, r) { pill(c, r, mix(tint(g, T_SHADE), tint(g, T_INK), 16), 6) }
+        left(c, box(20, 10 + i * 34, 10, 32), PLACES[e + 1 : n], tint(g, T_INK))
+        if clicked(g, r) { browse(b, PLACES[at : e]) again(g) }
+        at = n + 1
+    }
+}
+fn ask_for(g, s, what_, t) {
+    s[S_ASKS] = what_
+    s[S_SAYS] = ""
+    line_set(s[S_FIELD], t)
+    # the name without its end is chosen
+    s[S_FIELD][L_FROM] = 0
+    k = len(t)
+    while k > 0 { k -= 1 if t[k] == '.' { s[S_FIELD][L_AT] = k break } }
+    g[G_FIELD] = s[S_FIELD]
+    again(g)
+}
+fn question(g, s, r) {
+    c = g[G_C]
+    fill(c, r, tint(g, T_SHADE))
+    fill(c, box(bx(r), by(r), bw(r), 1), tint(g, T_LINE))
+    k = s[S_ASKS]
+    if k == 0 { left(c, inner(r, 12), s[S_SAYS], tint(g, T_CORAL)) if button(g, box(bx(r) + bw(r) - 90, by(r) + 10, 80, 32), "All right") { s[S_SAYS] = "" again(g) } return 0 }
+    x = bx(r) + bw(r)
+    if key(g, K_ESC) or button(g, box(x - 90, by(r) + 10, 80, 32), "Leave it") { s[S_ASKS] = 0 g[G_FIELD] = 0 again(g) return 0 }
+    if k == 4 {
+        n = chosen_name(s[S_B])
+        if kind(n) == 0 { s[S_ASKS] = 0 return 0 }
+        t = join3("Remove ", n, "? It cannot be brought back.")
+        if chosen_folder(s[S_B]) { t = join3("Remove ", n, " and everything in it?") }
+        left(c, inner(r, 12), fitting(c, t, bw(r) - 210), tint(g, T_INK))
+        if button_(g, box(x - 176, by(r) + 10, 80, 32), "Remove", tint(g, T_CORAL) | 0xffffff << 32) or key(g, K_ENTER) { done(g, s, ask(FILES | REMOVE << 8, chosen_path(s[S_B]), 1, nil)) }
+        return 0
+    }
+    go = field(g, box(bx(r) + 12, by(r) + 10, bw(r) - 206, 32), s[S_FIELD], "a name")
+    if main_button(g, box(x - 176, by(r) + 10, 80, 32), "Do it") or go { named(g, s, k) }
+}
+fn named(g, s, k) {
+    n = line_text(s[S_FIELD])
+    if len(n) == 0 { return 0 }
+    b = s[S_B]
+    p = inside_of(browsed(b), n)
+    if find(n, '/', 0) < len(n) { s[S_SAYS] = "A name cannot have / in it" s[S_ASKS] = 0 again(g) return 0 }
+    if k != 3 or p != chosen_path(b) { if kind(ask(FILES | FACTS << 8, p, nil, nil)) == 2 { s[S_SAYS] = "There is something with this name already" s[S_ASKS] = 0 g[G_FIELD] = 0 again(g) return 0 } }
+    if k == 1 { r = ask(FILES | FOLDER << 8, p, nil, nil) }
+    if k == 2 { r = write(p, "") }
+    if k == 3 { r = ask(FILES | RENAME << 8, chosen_path(b), p, nil) }
+    m = copied(n)
+    done(g, s, r)
+    choose(b, m)
+}
+fn done(g, s, r) {
+    s[S_ASKS] = 0
+    g[G_FIELD] = 0
+    s[S_SAYS] = ""
+    if kind(r) == 0 { s[S_SAYS] = "That did not work" }
+    again_(s[S_B])
+    again(g)
+}
+fn open_it(g, s) {
+    p = chosen_path(s[S_B])
+    if kind(ask(DESK | OPENS << 8, p, nil, nil)) == 0 { s[S_SAYS] = "No program knows this kind of file" again(g) }
+}
+fn shortcuts(g, s, ours) {
+    b = s[S_B]
+    if s[S_ASKS] != 0 { return 0 }
+    if command(g, 'c') and b[B_CHOSEN] >= 0 and not chosen_folder(b) { p = chosen_path(b) if len(p) < 300 { paste(s[S_COPIED], 0, p) s[S_LONG] = len(p) } }
+    if command(g, 'v') and s[S_LONG] > 0 and not ours { insert_copy(g, s, b) }
+    if key(g, K_DELETE) and b[B_CHOSEN] >= 0 and not ours { ask_for(g, s, 4, "") }
+    if key(g, 60) and b[B_CHOSEN] >= 0 and not ours { ask_for(g, s, 3, chosen_name(b)) }
+}
+fn insert_copy(g, s, b) {
+    p = s[S_COPIED][0 : s[S_LONG]]
+    d = read(p)
+    if kind(d) == 0 { s[S_SAYS] = "It is not there any more" again(g) return 0 }
+    n = last_of(p)
+    k = 1
+    # a free name
+    t = n
+    while kind(ask(FILES | FACTS << 8, inside_of(browsed(b), t), nil, nil)) == 2 { k += 1 t = numbered(n, k) }
+    r = write(inside_of(browsed(b), t), d)
+    done(g, s, r)
+    choose(b, t)
+}
+fn numbered(n, k) {
+    i = len(n)
+    while i > 0 { i -= 1 if n[i] == '.' { break } }
+    if i == 0 { i = len(n) }
+    return join4(n[0 : i], " ", decimal(k), n[i : len(n)])
+}

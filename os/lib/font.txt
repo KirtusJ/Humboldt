@@ -1,0 +1,351 @@
+# Letters from TrueType outlines. A font of one size is a sheet that programs share. Letters are drawn into it when they
+# are first needed.
+#   0 size, 4 how far letters reach up, 8 height of a line, 12 where the next letter goes, 16 its number
+#   64 for each character below 0x3000, at 4 places within a point, where its letter is, or 0. u32
+# A letter: 0 how far it moves on in 1/64 points, 2 where it starts + 256, 4 how far it reaches up + 256, 6 width,
+#   8 height, all u16. 10 how much of each point it covers, 0 to 255
+const F_TABLE = 64
+const F_ALL = 196672        # 64 + 0x3000 * 16
+const F_SIZE = 1200000
+
+# What is known of a font
+const F_FILE = 0
+const F_GLYF = 1
+const F_LOCA = 2
+const F_CMAP = 3
+const F_HMTX = 4
+const F_WIDE = 5            # how many letters have a width of their own
+const F_LONG = 6            # places in LOCA have 4 bytes
+const F_X = 7               # 1/256 points for each unit of the outline, << 16
+const F_Y = 8
+const F_SHEET = 9
+const F_POINTS = 10         # x, y, 1 if on the line, 1 if last of its line: 16 bytes each
+const F_N = 11              # how many
+const F_COVER = 12
+const F_ROW = 13            # numbers in a row of COVER
+const F_FIXED = 14          # all letters have the same width
+
+fn font(file, size, sheet) {
+    f = list(15)
+    f[F_FILE] = file
+    head = font_part(file, "head")
+    hhea = font_part(file, "hhea")
+    os2 = font_part(file, "OS/2")
+    f[F_GLYF] = font_part(file, "glyf")
+    f[F_LOCA] = font_part(file, "loca")
+    f[F_HMTX] = font_part(file, "hmtx")
+    f[F_CMAP] = font_letters(file, font_part(file, "cmap"))
+    f[F_WIDE] = get2b(file, hhea + 34)
+    f[F_LONG] = get2b(file, head + 50)
+    units = get2b(file, head + 18)
+    f[F_X] = (size << 24) / units
+    # Small letters end where a point ends. That makes them sharp.
+    x = get2b(file, os2 + 86)
+    f[F_Y] = f[F_X]
+    if x > 0 { h = (x * f[F_X] >> 16) + 128 >> 8 if h > 0 { f[F_Y] = (h << 24) / x } }
+    f[F_SHEET] = sheet
+    f[F_POINTS] = bytes(16 * 1200)
+    f[F_COVER] = bytes(200000)
+    f[F_FIXED] = get4b(file, font_part(file, "post") + 12) != 0
+    set4(sheet, 0, size)
+    up = short(file, hhea + 4)
+    down = 0 - short(file, hhea + 6)
+    set4(sheet, 4, (up * f[F_Y] >> 16) + 128 >> 8)
+    set4(sheet, 8, ((up + down) * f[F_Y] >> 16) + 128 >> 8)
+    set4(sheet, 12, F_ALL)
+    return f
+}
+fn short(b, i) { v = get2b(b, i) return v - (v >> 15 << 16) }
+fn font_part(file, name) {
+    for i in 0 .. get2b(file, 4) { if file[12 + i * 16 : 16 + i * 16] == name { return get4b(file, 20 + i * 16) } }
+    return 0
+}
+# The table that says which letter a character has
+fn font_letters(file, at) {
+    for i in 0 .. get2b(file, at + 2) {
+        o = at + get4b(file, at + 8 + i * 8)
+        if get2b(file, o) == 4 { return o }
+    }
+    return 0
+}
+fn font_index(f, c) {
+    b = f[F_FILE]
+    at = f[F_CMAP]
+    n = get2b(b, at + 6)
+    i = 0
+    while i < n { if get2b(b, at + 14 + i) >= c { break } i += 2 }
+    if i == n { return 0 }
+    first = get2b(b, at + 16 + n + i)
+    if c < first { return 0 }
+    delta = get2b(b, at + 16 + n * 2 + i)
+    o = at + 16 + n * 3 + i
+    r = get2b(b, o)
+    if r == 0 { return c + delta & 0xffff }
+    g = get2b(b, o + r + (c - first) * 2)
+    if g == 0 { return 0 }
+    return g + delta & 0xffff
+}
+
+# Draws character c, moved by v quarters of a point, into the sheet. Returns where it is.
+fn letter(f, c, v) {
+    s = f[F_SHEET]
+    g = font_index(f, c)
+    at = get4(s, 12)
+    if at + 10 > len(s) { return 0 }
+    i = g
+    if i >= f[F_WIDE] { i = f[F_WIDE] - 1 }
+    w = get2b(f[F_FILE], f[F_HMTX] + i * 4) * f[F_X] >> 18
+    if f[F_FIXED] { w = w + 32 & -64 }
+    f[F_N] = 0
+    outline(f, g, 1 << 16, 0)
+    n = 10
+    set2(s, at + 2, 256)
+    set2(s, at + 4, 256)
+    set2(s, at + 6, 0)
+    set2(s, at + 8, 0)
+    if f[F_N] > 2 { n = 10 + draw_letter(f, s[at : len(s)], v) }
+    set2(s, at, w)
+    set4(s, 12, at + n)
+    set4(s, F_TABLE + c * 16 + v * 4, at)
+    return at
+}
+# Adds the points of letter g, times m / 65536, moved by `by`: x in the low half, y in the high one, in units.
+fn outline(f, g, m, by) {
+    b = f[F_FILE]
+    if f[F_LONG] { a = get4b(b, f[F_LOCA] + g * 4) e = get4b(b, f[F_LOCA] + g * 4 + 4) }
+    else { a = get2b(b, f[F_LOCA] + g * 2) * 2 e = get2b(b, f[F_LOCA] + g * 2 + 2) * 2 }
+    if e <= a { return 0 }
+    a += f[F_GLYF]
+    n = short(b, a)
+    if n < 0 { return parts(f, a + 10, m, by) }
+    points(f, a + 10, n, list3(m, by, 0))
+}
+fn list3(a, b, c) { l = list(3) l[0] = a l[1] = b l[2] = c return l }
+# A letter made of others, like é
+fn parts(f, at, m, by) {
+    b = f[F_FILE]
+    loop {
+        flags = get2b(b, at)
+        g = get2b(b, at + 2)
+        at += 4
+        if flags & 1 { x = short(b, at) y = short(b, at + 2) at += 4 }
+        else { x = b[at] y = b[at + 1] if x > 127 { x -= 256 } if y > 127 { y -= 256 } at += 2 }
+        k = m
+        if flags & 8 { k = short(b, at) * 4 at += 2 }
+        if flags & 0x40 { k = short(b, at) * 4 at += 4 }
+        if flags & 0x80 { at += 8 }
+        outline(f, g, k, (sar(by << 32, 32) + x & 0xffffffff) | sar(by, 32) + y << 32)
+        if flags & 0x20 == 0 { return 0 }
+    }
+}
+fn points(f, at, n, how) {
+    b = f[F_FILE]
+    p = f[F_POINTS]
+    o = f[F_N] * 16
+    count_ = get2b(b, at + n * 2 - 2) + 1
+    if f[F_N] + count_ > 1190 { return 0 }
+    # the last point of each line
+    for i in 0 .. n { set4(p, o + get2b(b, at + i * 2) * 16 + 12, 1) }
+    at += n * 2
+    at += 2 + get2b(b, at)
+    # flags, kept in place 8 for now
+    i = 0
+    while i < count_ {
+        k = b[at]
+        at += 1
+        r = 1
+        if k & 8 { r = b[at] + 1 at += 1 }
+        while r > 0 { if i < count_ { set4(p, o + i * 16 + 8, k) } i += 1 r -= 1 }
+    }
+    m = how[0]
+    by = how[1]
+    at = places(f, list3(at, o, count_), 0x1002, list3(m * f[F_X] >> 16, sar(by << 32, 32), 0))
+    places(f, list3(at, o, count_), 0x2004 | 4 << 32, list3(m * f[F_Y] >> 16, sar(by, 32), 0))
+    for i in 0 .. count_ { set4(p, o + i * 16 + 8, get4(p, o + i * 16 + 8) & 1) }
+    f[F_N] = f[F_N] + count_
+}
+# The x or y of all points. a: where to read, where to write, how many. w: flags for short and same, and 4 for y
+fn places(f, a, w, how) {
+    p = f[F_POINTS]
+    o = a[1] + (w >> 32)
+    v = how[1]
+    for i in 0 .. a[2] {
+        v += place(f[F_FILE], a, get4(p, o + 8 - (w >> 32)), w)
+        set4(p, o, sar(v * how[0], 16) & 0xffffffff)
+        o += 16
+    }
+    return a[0]
+}
+# How far the next one is. k: its flags
+fn place(b, a, k, w) {
+    at = a[0]
+    if k & w & 15 {
+        a[0] = at + 1
+        if k & w >> 8 & 0xff { return b[at] }
+        return 0 - b[at]
+    }
+    if k & w >> 8 & 0xff { return 0 }
+    a[0] = at + 2
+    return short(b, at)
+}
+fn signed(b, i) { v = get4(b, i) return v - (v >> 31 << 32) }
+
+# Draws the points as a letter at the start of s, moved by v quarters. Returns how many bytes that took.
+fn draw_letter(f, s, v) {
+    p = f[F_POINTS]
+    l = 0x7fffffff
+    r = -0x7fffffff
+    t = l
+    b = r
+    for i in 0 .. f[F_N] {
+        x = signed(p, i * 16) + v * 64
+        y = signed(p, i * 16 + 4)
+        if x < l { l = x } if x > r { r = x } if y < t { t = y } if y > b { b = y }
+    }
+    # in whole points
+    l = sar(l, 8)
+    r = sar(r + 255, 8)
+    b = sar(b + 255, 8)
+    t = sar(t, 8)
+    w = r - l
+    h = b - t
+    if w < 1 or h < 1 or w > 250 or h > 250 or 10 + w * h > len(s) { return 0 }
+    f[F_ROW] = w + 2
+    c = f[F_COVER]
+    paste(c, 0, bytes((w + 2) * h * 4))
+    edges(f, l * 256 - v * 64, b * 256)
+    set2(s, 2, l + 256)
+    set2(s, 4, b + 256)
+    set2(s, 6, w)
+    set2(s, 8, h)
+    at = 10
+    for y in 0 .. h {
+        i = y * (w + 2) * 4
+        a = 0
+        for x in 0 .. w {
+            a += signed(c, i)
+            i += 4
+            k = a
+            if k < 0 { k = 0 - k }
+            k = k >> 8
+            if k > 255 { k = 255 }
+            s[at] = k
+            at += 1
+        }
+    }
+    return w * h
+}
+# All lines of the outline. left and top belong to the corner of the picture.
+fn edges(f, left, top) {
+    p = f[F_POINTS]
+    i = 0
+    while i < f[F_N] {
+        e = i
+        while get4(p, e * 16 + 12) == 0 { e += 1 }
+        round(f, i, e, left & 0xffffffff | top << 32)
+        i = e + 1
+    }
+    # the marks of the last points are used up
+    paste(p, 0, bytes(f[F_N] * 16))
+}
+# One closed line, from point i to e. Between two points beside the line lies one on it. A place here is x | y << 32.
+fn round(f, i, e, corner) {
+    p = f[F_POINTS]
+    if e - i < 2 { return 0 }
+    # start on the line
+    s = i
+    while s < e and get4(p, s * 16 + 8) == 0 { s += 1 }
+    first = spot(p, s, corner)
+    if get4(p, s * 16 + 8) == 0 { first = middle(first, spot(p, i, corner)) }
+    a = first
+    held = -1
+    k = 1
+    n = e - i + 1
+    while k <= n {
+        j = (s - i + k) % n + i
+        b = spot(p, j, corner)
+        k += 1
+        if get4(p, j * 16 + 8) {
+            if held >= 0 { bend(f, a, held, b) } else { edge(f, a, b) }
+            held = -1
+            a = b
+            continue
+        }
+        if held >= 0 { c = middle(held, b) bend(f, a, held, c) a = c }
+        held = b
+    }
+    if held >= 0 { bend(f, a, held, first) }
+}
+fn spot(p, j, corner) { return signed(p, j * 16) - sar(corner << 32, 32) | sar(corner, 32) - signed(p, j * 16 + 4) << 32 }
+fn middle(a, b) { return ((a & 0xffffffff) + (b & 0xffffffff)) / 2 | (a >> 32) + (b >> 32) >> 1 << 32 }
+# A curve from a to c that leans toward b, as short lines
+fn bend(f, a, b, c) {
+    d = off(a & 0xffffffff, b & 0xffffffff, c & 0xffffffff) + off(a >> 32, b >> 32, c >> 32)
+    n = 1
+    while n * n * 120 < d { n += 1 }
+    p = a
+    for i in 1 .. n {
+        e = along(a, b, c, i | n << 32)
+        edge(f, p, e)
+        p = e
+    }
+    edge(f, p, c)
+}
+fn off(a, b, c) { d = a - 2 * b + c if d < 0 { return 0 - d } return d }
+# The place after i of n parts of the curve
+fn along(a, b, c, w) {
+    i = w & 0xffffffff
+    n = w >> 32
+    j = n - i
+    x = ((a & 0xffffffff) * j * j + 2 * (b & 0xffffffff) * i * j + (c & 0xffffffff) * i * i) / (n * n)
+    return x | ((a >> 32) * j * j + 2 * (b >> 32) * i * j + (c >> 32) * i * i) / (n * n) << 32
+}
+# One straight line: what lies right of it counts as covered, or no longer. x and y are not below 0 here.
+fn edge(f, a, b) {
+    if a >> 32 == b >> 32 { return 0 }
+    way = 1
+    if a >> 32 > b >> 32 { c = a a = b b = c way = -1 }
+    x0 = a & 0xffffffff
+    y0 = a >> 32
+    x1 = b & 0xffffffff
+    y1 = b >> 32
+    y = y0
+    x = x0
+    row = f[F_ROW] * 4
+    while y < y1 {
+        z = (y >> 8) + 1 << 8
+        if z > y1 { z = y1 }
+        e = x0 + (x1 - x0) * (z - y0) / (y1 - y0)
+        if x >> 8 == e >> 8 {
+            # within one point
+            i = (y >> 8) * row + (x >> 8) * 4
+            m = (x & 255) + (e & 255)
+            cover(f, i, (z - y) * way, m)
+        } else { slanted(f, (y >> 8) * row, x | e << 32, (z - y) * way) }
+        x = e
+        y = z
+    }
+}
+# m: twice how far right the line is in its point
+fn cover(f, i, d, m) {
+    c = f[F_COVER]
+    set4(c, i, signed(c, i) + d * (512 - m) / 2 & 0xffffffff)
+    set4(c, i + 4, signed(c, i + 4) + d * m / 2 & 0xffffffff)
+}
+# Through several points of one row
+fn slanted(f, i, xs, d) {
+    a = xs & 0xffffffff
+    b = xs >> 32
+    if a > b { c = a a = b b = c }
+    all = b - a
+    done = 0
+    x = a
+    while x < b {
+        z = (x >> 8) + 1 << 8
+        if z > b { z = b }
+        k = d * (z - a) / all
+        cover(f, i + (x >> 8) * 4, k - done, (x & 255) + (x & 255) + z - x)
+        done = k
+        x = z
+    }
+}

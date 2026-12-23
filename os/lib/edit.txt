@@ -1,0 +1,413 @@
+# Text in many lines that can be changed. The text is one piece of memory. What is changed is written down, so that it can
+# be taken back.
+use gui, words
+const E_TEXT = 0
+const E_LONG = 1
+const E_AT = 2          # where the next letter goes
+const E_FROM = 3        # the other end of what is chosen
+const E_TOP = 4         # where the first line starts that is to be seen
+const E_LEFT = 5        # so many columns are left of the window
+const E_WANT = 6        # the column the arrows up and down try to keep, or -1
+const E_PAST = 7        # what was changed: place, how many bytes went, how many came, both, and the size of all that
+const E_PASTS = 8       # how much of it is used
+const E_NEXTS = 9       # how much there was before steps were taken back
+const E_CHANGED = 10    # since it was saved
+const E_CELL = 11       # width of a letter
+const E_COLOURS = 12    # 1: colour it as a program
+const E_FOLLOW = 13     # the window has to show E_AT
+const E_JOINS = 14      # letters typed one after the other are one change
+const E_HIGH = 15       # rows in the window
+const PASTS = 2000000
+const HEIGHT = 20
+
+fn editor(g, s) {
+    e = list(16)
+    for i in 0 .. 16 { e[i] = 0 }
+    face(g, MONO | 14 << 8)
+    e[E_CELL] = width(g[G_C], "mmmmmmmmmm") / 10
+    e[E_TEXT] = sheet(len(s) * 2 + 4000000)
+    paste(e[E_TEXT], 0, s)
+    e[E_LONG] = len(s)
+    e[E_WANT] = -1
+    e[E_PAST] = sheet(PASTS)
+    return e
+}
+fn all_text(e) { return e[E_TEXT][0 : e[E_LONG]] }
+fn from_(e) { return smaller(e[E_AT], e[E_FROM]) }
+fn to_(e) { return larger(e[E_AT], e[E_FROM]) }
+fn line_start(t, i) { while i > 0 { if t[i - 1] == '\n' { return i } i -= 1 } return 0 }
+fn line_end(t, i) { return smaller(find(t, '\n', i), len(t)) }
+
+# ---- Changing
+# The bytes from a to b become s.
+fn change(e, a, b, s) {
+    n = b - a + len(s)
+    if e[E_LONG] + len(s) > len(e[E_TEXT]) { return 0 }
+    p = e[E_PAST]
+    k = e[E_PASTS]
+    if n + 32 < PASTS / 2 {
+        if k + n + 32 > PASTS { forget_half(e) k = e[E_PASTS] }
+        joined = 0
+        if e[E_JOINS] == 1 and a == b and len(s) == 1 and k > 0 {
+            # one more letter behind the last ones
+            o = k - get8(p, k - 8)
+            if get8(p, o) + get8(p, o + 16) == a and get8(p, o + 8) == 0 {
+                set8(p, o + 16, get8(p, o + 16) + 1)
+                p[k - 8] = s[0]
+                set8(p, k - 7, get8(p, o + 16) + 32)
+                e[E_PASTS] = k + 1
+                joined = 1
+            }
+        }
+        if not joined {
+            set8(p, k, a)
+            set8(p, k + 8, b - a)
+            set8(p, k + 16, len(s))
+            paste(p, k + 24, e[E_TEXT][a : b])
+            paste(p, k + 24 + b - a, s)
+            set8(p, k + 24 + n, n + 32)
+            e[E_PASTS] = k + n + 32
+        }
+        e[E_NEXTS] = e[E_PASTS]
+    } else { e[E_PASTS] = 0 e[E_NEXTS] = 0 }
+    e[E_JOINS] = a == b and len(s) == 1
+    put_in(e, a, b, s)
+    return 1
+}
+fn put_in(e, a, b, s) {
+    t = e[E_TEXT]
+    paste(t, a + len(s), t[b : e[E_LONG]])
+    paste(t, a, s)
+    e[E_LONG] = e[E_LONG] - b + a + len(s)
+    e[E_AT] = a + len(s)
+    e[E_FROM] = e[E_AT]
+    if e[E_TOP] > e[E_LONG] or e[E_TOP] > a { e[E_TOP] = line_start(t, smaller(a, e[E_LONG])) }
+    e[E_CHANGED] = 1
+    e[E_WANT] = -1
+    e[E_FOLLOW] = 1
+}
+fn forget_half(e) {
+    p = e[E_PAST]
+    n = e[E_PASTS]
+    # from the end back to about the middle
+    k = n
+    while k > PASTS / 2 { k -= get8(p, k - 8) }
+    paste(p, 0, p[k : n])
+    e[E_PASTS] = n - k
+}
+fn undo(e) {
+    p = e[E_PAST]
+    k = e[E_PASTS]
+    if k == 0 { return 0 }
+    o = k - get8(p, k - 8)
+    a = get8(p, o)
+    went = get8(p, o + 8)
+    put_in(e, a, a + get8(p, o + 16), p[o + 24 : o + 24 + went])
+    e[E_PASTS] = o
+    e[E_JOINS] = 0
+}
+fn redo(e) {
+    p = e[E_PAST]
+    k = e[E_PASTS]
+    if k >= e[E_NEXTS] { return 0 }
+    a = get8(p, k)
+    went = get8(p, k + 8)
+    n = get8(p, k + 16)
+    put_in(e, a, a + went, p[k + 24 + went : k + 24 + went + n])
+    e[E_PASTS] = k + 32 + went + n
+    e[E_JOINS] = 0
+}
+fn insert_(e, s) { return change(e, from_(e), to_(e), s) }
+
+# ---- Columns. A tab goes to the next multiple of 4.
+fn column(t, from, to) {
+    n = 0
+    while from < to {
+        b = t[from]
+        if b == 9 { n = n / 4 * 4 + 4 } else if b & 0xc0 != 0x80 { n += 1 }
+        from += 1
+    }
+    return n
+}
+# The place in the line from `from` on that is nearest to column c
+fn at_column(t, from, c) {
+    end = line_end(t, from)
+    n = 0
+    while from < end {
+        w = 1
+        if t[from] == 9 { w = n / 4 * 4 + 4 - n }
+        if n + w > c { if (n + w - c) * 2 <= w { from += character(t, from) >> 32 } return from }
+        n += w
+        from += character(t, from) >> 32
+    }
+    return end
+}
+
+# ---- Keys. 1 if this one was for the text
+fn edit_keys(g, e) {
+    if g[G_EVENT] != E_KEY { return 0 }
+    k = g[G_KEY]
+    h = g[G_KEYS]
+    t = all_text(e)
+    at = e[E_AT]
+    go = moved_by(e, t, k, h)
+    if go >= 0 {
+        if k != K_UP and k != K_DOWN and k != K_PAGEUP and k != K_PAGEDOWN { e[E_WANT] = -1 }
+        # without shift, what was chosen is left at its end
+        if h & SHIFT == 0 and at != e[E_FROM] and h & CTRL == 0 { if k == K_LEFT { go = from_(e) } if k == K_RIGHT { go = to_(e) } }
+        e[E_AT] = go
+        if h & SHIFT == 0 { e[E_FROM] = go }
+        e[E_FOLLOW] = 1
+        e[E_JOINS] = 0
+        return 1
+    }
+    if command(g, 'a') { e[E_FROM] = 0 e[E_AT] = len(t) return 1 }
+    if command(g, 'z') { if h & SHIFT { redo(e) } else { undo(e) } return 1 }
+    if command(g, 'y') { redo(e) return 1 }
+    if command(g, 'c') or command(g, 'x') {
+        if at == e[E_FROM] { return 1 }
+        ask(SCREEN | COPY << 8, t[from_(e) : to_(e)], nil, nil)
+        if command(g, 'x') { insert_(e, "") }
+        return 1
+    }
+    if command(g, 'v') { insert_(e, ask(SCREEN | PASTE << 8, nil, nil, nil)) return 1 }
+    if k == K_BACK {
+        if at == e[E_FROM] and at > 0 {
+            e[E_FROM] = before(t, at)
+            if h & CTRL { e[E_FROM] = word_back(t, at) }
+            # spaces at the start of a line go four at a time
+            a = line_start(t, at)
+            if at - a >= 4 and (at - a) % 4 == 0 and count(t[a : at], ' ') == at - a { e[E_FROM] = at - 4 }
+        }
+        insert_(e, "")
+        return 1
+    }
+    if k == K_DELETE { if at == e[E_FROM] and at < len(t) { e[E_FROM] = at + (character(t, at) >> 32) } insert_(e, "") return 1 }
+    if k == K_ENTER or k == 156 { return new_line(e, t) }
+    if k == K_TAB { return tab(e, t, h & SHIFT) }
+    v = g[G_CHAR]
+    if v >= 32 and h & (CTRL | SUPER) == 0 {
+        if v == '}' and at == e[E_FROM] {
+            # the end of a block stands below its start
+            a = line_start(t, at)
+            if at - a >= 4 and count(t[a : at], ' ') == at - a { e[E_FROM] = at - 4 }
+        }
+        insert_(e, utf8(v))
+        return 1
+    }
+    return 0
+}
+fn new_line(e, t) {
+    # as far to the right as the last one, and further after {
+    a = line_start(t, from_(e))
+    n = a
+    while n < from_(e) { if t[n] != ' ' { break } n += 1 }
+    n -= a
+    k = from_(e)
+    if k > 0 { if t[k - 1] == '{' { n += 4 } }
+    o = bytes(n + 1)
+    for i in 0 .. n { o[i + 1] = ' ' }
+    o[0] = '\n'
+    insert_(e, o)
+    return 1
+}
+fn tab(e, t, back) {
+    a = line_start(t, from_(e))
+    b = to_(e)
+    if find(t, '\n', from_(e)) >= b and not back { insert_(e, "    "[0 : 4 - column(t, a, from_(e)) % 4]) return 1 }
+    # several lines
+    s = t[a : line_end(t, b)]
+    o = bytes(len(s) + (count(s, '\n') + 1) * 4)
+    n = 0
+    at = 0
+    while at <= len(s) {
+        l = find(s, '\n', at)
+        if back { k = at while k < at + 4 and k < l { if s[k] != ' ' { break } k += 1 } at = k } else if l > at { paste(o, n, "    ") n += 4 }
+        paste(o, n, s[at : l])
+        n += l - at
+        if l < len(s) { o[n] = '\n' n += 1 }
+        at = l + 1
+    }
+    change(e, a, a + len(s), o[0 : n])
+    e[E_FROM] = a
+    return 1
+}
+# Where a key leads, or -1
+fn moved_by(e, t, k, h) {
+    at = e[E_AT]
+    if k == K_LEFT { if at == 0 { return 0 } if h & CTRL { return word_back(t, at) } return before(t, at) }
+    if k == K_RIGHT { if at == len(t) { return at } if h & CTRL { return word_on(t, at) } return at + (character(t, at) >> 32) }
+    a = line_start(t, at)
+    if k == K_HOME {
+        if h & CTRL { return 0 }
+        # first to the first letter, then to the start
+        i = a
+        while i < len(t) { if t[i] != ' ' { break } i += 1 }
+        if at == i { return a }
+        return i
+    }
+    if k == K_END { if h & CTRL { return len(t) } return line_end(t, at) }
+    n = 0
+    if k == K_UP { n = -1 } if k == K_DOWN { n = 1 }
+    if k == K_PAGEUP { n = 0 - larger(e[E_HIGH] - 2, 1) } if k == K_PAGEDOWN { n = larger(e[E_HIGH] - 2, 1) }
+    if n == 0 { return -1 }
+    if e[E_WANT] < 0 { e[E_WANT] = column(t, a, at) }
+    if n < 0 {
+        if a == 0 { return 0 }
+        while n < 0 and a > 0 { a = line_start(t, a - 1) n += 1 }
+    } else {
+        while n > 0 { b = line_end(t, a) if b == len(t) { if n == 1 or a == line_start(t, at) { return b } break } a = b + 1 n -= 1 }
+    }
+    return at_column(t, a, e[E_WANT])
+}
+fn wordy(c) { return c >= '0' and c <= '9' or c >= 'a' and c <= 'z' or c >= 'A' and c <= 'Z' or c == '_' or c > 127 }
+fn word_back(t, i) { while i > 0 { if wordy(t[i - 1]) { break } i -= 1 } while i > 0 { if not wordy(t[i - 1]) { break } i -= 1 } return i }
+fn word_on(t, i) { while i < len(t) { if not wordy(t[i]) { break } i += 1 } while i < len(t) { if wordy(t[i]) { break } i += 1 } return i }
+
+# ---- Drawing in box b
+const SIDE = 52         # for the numbers of the lines
+fn editing(g, e, b) {
+    face(g, MONO | 14 << 8)
+    c = g[G_C]
+    rows = bh(b) / HEIGHT
+    e[E_HIGH] = rows
+    t = all_text(e)
+    r = box(bx(b) + SIDE, by(b), bw(b) - SIDE - 14, bh(b))
+    mouse(g, e, r, t)
+    if e[E_FOLLOW] { e[E_FOLLOW] = 0 follow(e, t, rows, bw(r) / e[E_CELL] - 2) }
+    roll(e, t, wheel(g, b) * 3)
+    first = count(t[0 : e[E_TOP]], '\n')
+    all = first + count(t[e[E_TOP] : len(t)], '\n') + 1
+    n = scroll(g, b, first, all + rows / 2 | rows << 32)
+    if n != first { e[E_TOP] = line_number(t, n) }
+    k = c[C_CLIP]
+    drawn_lines(g, e, b, n)
+    c[C_CLIP] = k
+}
+# n lines further down, or up
+fn roll(e, t, n) {
+    while n > 0 { x = line_end(t, e[E_TOP]) if x < len(t) { e[E_TOP] = x + 1 } n -= 1 }
+    while n < 0 { if e[E_TOP] > 0 { e[E_TOP] = line_start(t, e[E_TOP] - 1) } n += 1 }
+}
+fn drawn_lines(g, e, b, n) {
+    c = g[G_C]
+    k = common(c[C_CLIP], b)
+    r = common(k, box(bx(b) + SIDE, by(b), bw(b) - SIDE - 14, bh(b)))
+    t = all_text(e)
+    at = e[E_TOP]
+    y = by(b)
+    while y < by(b) + bh(b) {
+        end = line_end(t, at)
+        n += 1
+        c[C_CLIP] = k
+        d = decimal(n)
+        text(c, xy(bx(b) + 42 - len(d) * e[E_CELL], y + 15), d, mix(tint(g, T_FIELD), tint(g, T_FAINT), 170))
+        c[C_CLIP] = r
+        if r != 0 { draw_line(g, e, box(bx(b) + SIDE, y, bw(b) - SIDE - 14, HEIGHT), at | end << 32) }
+        if end == len(t) { break }
+        at = end + 1
+        y += HEIGHT
+    }
+}
+# Where line n starts
+fn line_number(t, n) { at = 0 while n > 0 { at = find(t, '\n', at) + 1 n -= 1 } return smaller(at, len(t)) }
+fn follow(e, t, rows, cols) {
+    a = line_start(t, e[E_AT])
+    if a < e[E_TOP] { e[E_TOP] = a }
+    # not too far down
+    n = 0
+    k = a
+    while k > e[E_TOP] and n < rows { k = line_start(t, k - 1) n += 1 }
+    if n >= rows - 1 { k = a for i in 0 .. rows - 2 { if k > 0 { k = line_start(t, k - 1) } } if k > e[E_TOP] { e[E_TOP] = k } }
+    x = column(t, a, e[E_AT])
+    if x < e[E_LEFT] { e[E_LEFT] = larger(0, x - 10) }
+    if x > e[E_LEFT] + cols { e[E_LEFT] = x - cols + 10 }
+}
+fn mouse(g, e, r, t) {
+    if not pressed(g, r) and not (held(g, r) and g[G_EVENT] == E_MOVE) { return 0 }
+    y = (g[G_Y] - by(r)) / HEIGHT
+    at = e[E_TOP]
+    while y > 0 { b = line_end(t, at) if b == len(t) { break } at = b + 1 y -= 1 }
+    if g[G_Y] < by(r) and at > 0 { at = line_start(t, at - 1) }
+    i = at_column(t, at, larger(0, (g[G_X] - bx(r) + e[E_CELL] / 2) / e[E_CELL] + e[E_LEFT]))
+    e[E_AT] = i
+    e[E_WANT] = -1
+    e[E_JOINS] = 0
+    if pressed(g, r) {
+        g[G_FIELD] = 0
+        if g[G_KEYS] & SHIFT == 0 { e[E_FROM] = i }
+        if g[G_BUTTON] == 17 { a = i while a > 0 { if not wordy(t[a - 1]) { break } a -= 1 } while i < len(t) { if not wordy(t[i]) { break } i += 1 } e[E_FROM] = a e[E_AT] = i }
+    } else { e[E_FOLLOW] = 1 }
+}
+# One line, w: where it starts | where it ends << 32
+fn draw_line(g, e, b, w) {
+    t = e[E_TEXT]
+    a = w & 0xffffffff
+    end = w >> 32
+    c = g[G_C]
+    x = bx(b) - e[E_LEFT] * e[E_CELL]
+    i = larger(from_(e), a)
+    k = smaller(to_(e), end)
+    if from_(e) != to_(e) and i <= end and to_(e) >= a and i <= k {
+        l = column(t, a, i)
+        n = column(t, a, k) - l
+        if to_(e) > end { n += 1 }
+        fill(c, box(x + l * e[E_CELL], by(b), n * e[E_CELL], HEIGHT), tint(g, T_CHOSEN))
+    }
+    if e[E_COLOURS] { coloured(g, e, xy(x, by(b) + 15), w) } else { plain_run(c, box(x, by(b) + 15, e[E_CELL], 0), t[a : end], tint(g, T_INK)) }
+    if e[E_AT] >= a and e[E_AT] <= end and g[G_FOCUS] and g[G_FIELD] == 0 { fill(c, box(x + column(t, a, e[E_AT]) * e[E_CELL], by(b) + 1, 2, HEIGHT - 2), tint(g, T_SEA)) }
+}
+# at: a place, and in its width how wide a letter is
+fn plain_run(c, at, s, k) {
+    cell = bw(at)
+    # tabs move on, and nothing is drawn far outside
+    n = 0
+    i = 0
+    while i < len(s) {
+        if s[i] == 9 { n = n / 4 * 4 + 4 i += 1 continue }
+        j = find(s, 9, i)
+        m = letters_in(s[i : j])
+        x = bx(at) + n * cell
+        if x < bx(c[C_CLIP]) + bw(c[C_CLIP]) { text(c, xy(larger(x, -30000), by(at)), s[i : smaller(j, i + 4000)], k) }
+        n += m
+        i = j
+    }
+}
+fn letters_in(s) { n = 0 for i in 0 .. len(s) { if s[i] & 0xc0 != 0x80 { n += 1 } } return n }
+data KEYWORDS = " fn if else while loop for in break continue return const data use keep state and or not nil "
+fn coloured(g, e, at, w) {
+    t = e[E_TEXT]
+    i = w & 0xffffffff
+    end = w >> 32
+    n = 0
+    while i < end {
+        b = t[i]
+        k = i + 1
+        ink_ = tint(g, T_INK)
+        if b == '#' { k = end ink_ = tint(g, T_MOSS) }
+        else if b == '"' or b == 39 {
+            while k < end { if t[k] == b { k += 1 break } if t[k] == 92 { k += 1 } k += 1 }
+            k = smaller(k, end)
+            ink_ = tint(g, T_CORAL)
+        } else if b >= '0' and b <= '9' { while k < end { if not wordy(t[k]) { break } k += 1 } ink_ = tint(g, T_OCHRE) }
+        else if wordy(b) {
+            while k < end { if not wordy(t[k]) { break } k += 1 }
+            if k - i < 9 { if where_is(KEYWORDS, join3(" ", t[i : k], " "), 0, 0) >= 0 { ink_ = tint(g, T_SEA) } }
+        } else { while k < end { c = t[k] if wordy(c) or c == '#' or c == '"' or c == 39 { break } k += 1 } }
+        plain_run(g[G_C], box(bx(at) + n * e[E_CELL], by(at), e[E_CELL], 0), t[i : k], ink_)
+        n += column(t, i, k)
+        i = k
+    }
+}
+# Goes to the next place where w is, behind what is chosen, or from the start on again. 0 if it is nowhere.
+fn seek(e, w) {
+    t = all_text(e)
+    i = where_is(t, w, to_(e), 1)
+    if i < 0 { i = where_is(t, w, 0, 1) }
+    if i < 0 { return 0 }
+    e[E_FROM] = i
+    e[E_AT] = i + len(w)
+    e[E_FOLLOW] = 1
+    e[E_JOINS] = 0
+    return 1
+}

@@ -1,0 +1,1067 @@
+# The network: ARP, IPv4, ICMP, UDP, DHCP, DNS and TCP. Server 3. Addresses and numbers are integers, high byte first
+# in packets.
+use os, net, words
+const N_MAC = 0
+const N_IP = 1
+const N_MASK = 2
+const N_WAY = 3         # the way out
+const N_NAMES = 4       # who knows names
+const N_ARP = 5         # 32 x 24 bytes: address, card, when it was heard
+const N_HELD = 6        # 8 packets that wait for a card address: 1640 bytes each: address, length, when, packet
+const N_T = 7           # connections: 64 x 256 bytes
+const N_BUF = 8         # their memory: a list
+const N_IN = 9          # bytes received
+const N_OUT = 10
+const N_DHCP = 11       # 0 looking, 1 asked for one, 2 has one
+const N_DHCPTIME = 12   # when to do something about it
+const N_DHCPID = 13
+const N_SERVER = 14
+const N_ASKS = 15       # 16 names that are looked for: 512 bytes each
+const N_KNOWN = 16      # 32 names: 160 bytes each: address, until when, name
+const N_ID = 17
+const N_LEASE = 18
+const N_BYTES = 19      # "\xff\xff\xff\xff\xff\xff"
+const N_PINGS = 20      # 8 x 32 bytes: token, until, number, when
+
+# A connection
+const C_STATE = 0
+const C_OWNER = 8
+const C_PORT = 16       # ours
+const C_IP = 24
+const C_THEIRS = 32     # their port
+const C_UNA = 40        # first byte they have not confirmed
+const C_NXT = 48        # next one to send
+const C_WND = 56        # how much they take
+const C_RCV = 64        # next one we expect
+const C_FIN = 72        # they have sent everything
+const C_TXAT = 80       # where in the memory C_UNA is
+const C_TXN = 88        # how much is there
+const C_RXAT = 96
+const C_RXN = 104
+const C_RTO = 112       # how long to wait for a confirmation
+const C_TIMER = 120     # until when, or 0
+const C_TRIES = 128
+const C_SRTT = 136
+const C_RTTSEQ = 144    # the byte whose way is measured, and when it left
+const C_RTTAT = 152
+const C_CWND = 160      # how much is allowed on the way
+const C_SLOW = 168      # above this it grows slowly
+const C_DUPS = 176
+const C_SHIFT = 184     # their window counts in 1 << this
+const C_CLOSING = 192   # 1 we want to end, 2 our end is sent
+const C_READER = 200    # tokens of those who wait, and until when
+const C_READTIME = 208
+const C_WRITER = 216
+const C_MSS = 224
+const C_ACK = 232       # a confirmation is due
+const C_LISTENER = 240  # the number + 1 of who listens, for a connection nobody has taken yet
+const C_SACK = 248      # they understand which pieces came although something before them is missing
+const C_PIECES = 256    # up to 4 of those: first place | place behind it << 32, the newest first
+const C_MAX = 288       # the highest C_NXT ever, also when we went back
+const C_MEND = 296      # after a loss: up to here everything was sent before it was noticed, or 0
+const C_STAMPS = 304    # each packet carries a time, and brings one back
+const C_THEIRTIME = 312 # the one they sent last
+
+const FREE = 0
+const ASKING = 1        # we sent the first packet
+const OPEN_ = 2
+const ANSWERED = 3      # they sent the first packet, and we answered
+const LISTENS = 4
+const DONE = 5          # both sides are done; kept for a while
+const RX = 262144
+const TX = 131072
+const REC = 320
+const F_FIN = 1
+const F_SYN = 2
+const F_RST = 4
+const F_PSH = 8
+const F_ACK = 16
+
+fn main() {
+    s = list(24)
+    n = 0
+    while not host(5, 26, CARD) and n < 150 { sleep(20000000) n += 1 }
+    m = ask(CARD | 1 << 8, nil, nil, nil)
+    if kind(m) != 2 { return 0 }
+    s[N_MAC] = m
+    s[N_IP] = 0 s[N_MASK] = 0 s[N_WAY] = 0 s[N_NAMES] = 0
+    s[N_ARP] = bytes(32 * 24)
+    s[N_HELD] = bytes(8 * 1640)
+    s[N_T] = bytes(64 * REC)
+    s[N_BUF] = list(64)
+    s[N_IN] = 0 s[N_OUT] = 0
+    s[N_DHCP] = 0
+    s[N_DHCPTIME] = 0
+    s[N_DHCPID] = get4(random(4), 0)
+    s[N_SERVER] = 0
+    s[N_LEASE] = 0
+    s[N_ASKS] = bytes(16 * 512)
+    s[N_KNOWN] = bytes(32 * 160)
+    s[N_PINGS] = bytes(8 * 32)
+    s[N_ID] = 1
+    serve(NET)
+    loop { turn(s) }
+}
+fn turn(s) {
+    t = now()
+    timers(s, t)
+    m = wait(t + 50000000)
+    if kind(m) == 0 { return 0 }
+    w = what(m)
+    if w == -1 { return packets(s) }
+    if w == -2 { return gone(s, arg(m, 0)) }
+    answer(s, m, w)
+}
+fn packets(s) {
+    loop {
+        b = ask(CARD | 3 << 8, nil, nil, nil)
+        if kind(b) != 2 { return 0 }
+        if len(b) == 0 { return 0 }
+        at = 0
+        while at < len(b) {
+            n = get2(b, at)
+            s[N_IN] = s[N_IN] + n
+            packet(s, b[at + 2 : at + 2 + n])
+            at += 2 + n
+        }
+        for c in 0 .. 64 { if get8(s[N_T], c * REC) != FREE { after_packets(s, c) } }
+    }
+}
+fn passed(a, b) { return (a - b & 0xffffffff) < 0x80000000 }
+
+# ---- Packets. Ethernet: 6 bytes to, 6 from, 2 what
+fn packet(s, p) {
+    if len(p) < 34 { return 0 }
+    k = get2b(p, 12)
+    if k == 0x0806 { return arp_in(s, p) }
+    if k != 0x0800 or p[14] != 0x45 { return 0 }
+    n = get2b(p, 16)
+    if n < 20 or 14 + n > len(p) or get2b(p, 20) & 0x3fff != 0 { return 0 }
+    to = get4b(p, 30)
+    if sum(p[14 : 34], 0) != 0xffff { return 0 }
+    if to != s[N_IP] and to != 0xffffffff and s[N_IP] != 0 { return 0 }
+    d = p[34 : 14 + n]
+    from = get4b(p, 26)
+    if p[23] == 6 { return tcp_in(s, d, from) }
+    if p[23] == 17 { return udp_in(s, d, from) }
+    if p[23] == 1 { return icmp_in(s, d, from) }
+}
+# The sum of all pairs of bytes, as the packets want it. It does not matter which byte is the high one.
+fn sum(b, v) {
+    n = len(b) & -4
+    i = 0
+    while i < n { v += get4(b, i) i += 4 }
+    if len(b) & 2 { v += get2(b, i) i += 2 }
+    if len(b) & 1 { v += b[i] }
+    while v >> 16 != 0 { v = (v & 0xffff) + (v >> 16) }
+    return v
+}
+# The same with addresses and length, as TCP and UDP want it
+fn whole_sum(b, a, c, k) {
+    h = bytes(12)
+    set4b(h, 0, a)
+    set4b(h, 4, c)
+    h[9] = k
+    set2b(h, 10, len(b))
+    return sum(b, sum(h, 0))
+}
+# d goes to address `to`. It is a packet with 34 bytes left free in front.
+fn ip_out(s, p, to, k) {
+    set2b(p, 12, 0x0800)
+    paste(p, 6, s[N_MAC])
+    p[14] = 0x45
+    p[15] = 0
+    set2b(p, 16, len(p) - 14)
+    s[N_ID] = s[N_ID] + 1
+    set2b(p, 18, s[N_ID] & 0xffff)
+    set2b(p, 20, 0x4000)
+    p[22] = 64
+    p[23] = k
+    set2(p, 24, 0)
+    set4b(p, 26, s[N_IP])
+    set4b(p, 30, to)
+    set2(p, 24, sum(p[14 : 34], 0) ^ 0xffff)
+    if to == 0xffffffff { paste(p, 0, "\xff\xff\xff\xff\xff\xff") return send_raw(s, p) }
+    # who gets it: they, or the way out
+    if to & s[N_MASK] != s[N_IP] & s[N_MASK] { to = s[N_WAY] }
+    a = s[N_ARP]
+    for i in 0 .. 32 { if get8(a, i * 24) == to and to != 0 { paste(p, 0, a[i * 24 + 8 : i * 24 + 14]) return send_raw(s, p) } }
+    if to == 0 { return 0 }
+    # it waits until that is known
+    h = s[N_HELD]
+    old = 0
+    for i in 0 .. 8 { if get8(h, i * 1640 + 16) < get8(h, old * 1640 + 16) { old = i } }
+    o = old * 1640
+    set8(h, o, to)
+    set8(h, o + 8, len(p))
+    set8(h, o + 16, now())
+    paste(h, o + 24, p)
+    arp_ask(s, to)
+}
+fn send_raw(s, p) { s[N_OUT] = s[N_OUT] + len(p) return ask(CARD | 2 << 8, p, nil, nil) }
+fn arp_packet(s, how, to, card) {
+    p = bytes(42)
+    paste(p, 0, card)
+    paste(p, 6, s[N_MAC])
+    paste(p, 12, "\x08\x06\0\x01\x08\0\x06\x04\0")
+    p[21] = how
+    paste(p, 22, s[N_MAC])
+    set4b(p, 28, s[N_IP])
+    if how == 2 { paste(p, 32, card) }
+    set4b(p, 38, to)
+    send_raw(s, p)
+}
+fn arp_ask(s, to) { arp_packet(s, 1, to, "\xff\xff\xff\xff\xff\xff") }
+fn arp_in(s, p) {
+    if len(p) < 42 or s[N_IP] == 0 { return 0 }
+    from = get4b(p, 28)
+    mine = get4b(p, 38) == s[N_IP]
+    a = s[N_ARP]
+    # remembered if it is for us or known already
+    at = -1
+    old = 0
+    for i in 0 .. 32 { if get8(a, i * 24) == from { at = i } if get8(a, i * 24 + 16) < get8(a, old * 24 + 16) { old = i } }
+    if at < 0 and mine { at = old }
+    if at >= 0 and from != 0 {
+        set8(a, at * 24, from)
+        paste(a, at * 24 + 8, p[22 : 28])
+        set8(a, at * 24 + 16, now())
+    }
+    if p[21] == 1 and mine { arp_packet(s, 2, from, p[22 : 28]) }
+    # packets that waited for it
+    h = s[N_HELD]
+    for i in 0 .. 8 {
+        o = i * 1640
+        if get8(h, o) == from and from != 0 and mine {
+            q = h[o + 24 : o + 24 + get8(h, o + 8)]
+            paste(q, 0, p[22 : 28])
+            set8(h, o, 0)
+            set8(h, o + 16, 0)
+            send_raw(s, q)
+        }
+    }
+}
+fn icmp_in(s, d, from) {
+    if len(d) < 8 { return 0 }
+    if sum(d, 0) != 0xffff { return 0 }
+    if d[0] == 8 {
+        if len(d) > 1480 { return 0 }
+        p = bytes(34 + len(d))
+        paste(p, 34, d)
+        p[34] = 0
+        set2(p, 36, 0)
+        set2(p, 36, sum(p[34 : len(p)], 0) ^ 0xffff)
+        return ip_out(s, p, from, 1)
+    }
+    if d[0] == 0 {
+        t = s[N_PINGS]
+        for i in 0 .. 8 { if get8(t, i * 32) != 0 and get8(t, i * 32 + 16) == get4(d, 4) { host(5, 3, get8(t, i * 32), now() - get8(t, i * 32 + 24)) set8(t, i * 32, 0) } }
+    }
+}
+fn ping_out(s, to, id) {
+    p = bytes(34 + 40)
+    p[34] = 8
+    set4(p, 38, id)
+    set2(p, 36, sum(p[34 : len(p)], 0) ^ 0xffff)
+    ip_out(s, p, to, 1)
+}
+
+# ---- UDP
+fn udp_out(s, d, to, ports) {
+    # ports: ours | theirs << 16
+    p = bytes(42 + len(d))
+    set2b(p, 34, ports & 0xffff)
+    set2b(p, 36, ports >> 16)
+    set2b(p, 38, 8 + len(d))
+    paste(p, 42, d)
+    v = whole_sum(p[34 : len(p)], s[N_IP], to, 17) ^ 0xffff
+    if v == 0 { v = 0xffff }
+    set2(p, 40, v)
+    ip_out(s, p, to, 17)
+}
+fn udp_in(s, d, from) {
+    if len(d) < 8 { return 0 }
+    n = get2b(d, 4)
+    if n < 8 or n > len(d) { return 0 }
+    d = d[0 : n]
+    if get2(d, 6) != 0 and s[N_IP] != 0 { if whole_sum(d, from, s[N_IP], 17) != 0xffff { return 0 } }
+    if get2b(d, 0) == 67 and get2b(d, 2) == 68 { return dhcp_in(s, d[8 : n]) }
+    if get2b(d, 0) == 53 and from == s[N_NAMES] { return names_in(s, d[8 : n], get2b(d, 2)) }
+}
+
+# ---- DHCP: who am I?
+fn dhcp_out(s, how) {
+    p = bytes(300)
+    p[0] = 1 p[1] = 1 p[2] = 6
+    set4b(p, 4, s[N_DHCPID])
+    p[10] = 0x80
+    paste(p, 28, s[N_MAC])
+    paste(p, 236, "\x63\x82\x53\x63\x35\x01")
+    p[242] = how
+    at = 243
+    if how == 3 {
+        p[at] = 50 p[at + 1] = 4 set4b(p, at + 2, s[N_LEASE])
+        p[at + 6] = 54 p[at + 7] = 4 set4b(p, at + 8, s[N_SERVER])
+        at += 12
+    }
+    paste(p, at, "\x37\x03\x01\x03\x06\xff")
+    old = s[N_IP]
+    s[N_IP] = 0
+    udp_out(s, p, 0xffffffff, 68 | 67 << 16)
+    s[N_IP] = old
+}
+fn dhcp_in(s, d) {
+    if len(d) < 244 { return 0 }
+    if d[0] != 2 or get4b(d, 4) != s[N_DHCPID] or d[28 : 34] != s[N_MAC] { return 0 }
+    o = bytes(40)
+    at = 240
+    while at + 1 < len(d) {
+        k = d[at]
+        if k == 255 { break }
+        if k == 0 { at += 1 continue }
+        n = d[at + 1]
+        if at + 2 + n > len(d) { break }
+        if k == 53 and n > 0 { set8(o, 0, d[at + 2]) }
+        if n >= 4 {
+            v = get4b(d, at + 2)
+            if k == 1 { set8(o, 8, v) } if k == 3 { set8(o, 16, v) } if k == 6 { set8(o, 24, v) } if k == 54 { s[N_SERVER] = v } if k == 51 { set8(o, 32, v) }
+        }
+        at += 2 + n
+    }
+    k = get8(o, 0)
+    if k == 2 and s[N_DHCP] == 0 { s[N_LEASE] = get4b(d, 16) s[N_DHCP] = 1 s[N_DHCPTIME] = now() + 2 * SECOND return dhcp_out(s, 3) }
+    if k == 5 and s[N_DHCP] == 1 or k == 5 and s[N_DHCP] == 2 {
+        new = s[N_IP] != get4b(d, 16)
+        s[N_IP] = get4b(d, 16)
+        s[N_MASK] = get8(o, 8)
+        s[N_WAY] = get8(o, 16)
+        s[N_NAMES] = get8(o, 24)
+        s[N_DHCP] = 2
+        l = get8(o, 32)
+        if l < 60 { l = 60 }
+        if l > 86400 { l = 86400 }
+        s[N_DHCPTIME] = now() + l * SECOND / 2
+        if new { log("network address ") log(decimal(d[16])) log(".") log(decimal(d[17])) log(".") log(decimal(d[18])) log(".") log(decimal(d[19])) log("\n") }
+    }
+    if k == 6 { s[N_DHCP] = 0 s[N_IP] = 0 s[N_DHCPTIME] = now() + SECOND }
+}
+
+# ---- Names. An entry of N_ASKS: 0 token, 8 until, 16 when to ask again, 24 number, 32 our port, 40 the port to connect to
+# or 0, 48 how often it was asked, 56 length of the name, 64 the name
+fn name_question(s, i) {
+    t = s[N_ASKS]
+    r = i * 512
+    n = t[r + 64 : r + 64 + get8(t, r + 56)]
+    d = bytes(18 + len(n))
+    set2b(d, 0, get8(t, r + 24))
+    d[2] = 1
+    d[5] = 1
+    # each part has its length in front
+    at = 12
+    a = 0
+    while a < len(n) { e = find(n, '.', a) d[at] = e - a paste(d, at + 1, n[a : e]) at += 1 + e - a a = e + 1 }
+    paste(d, at, "\0\0\x01\0\x01")
+    udp_out(s, d[0 : at + 5], s[N_NAMES], get8(t, r + 32) | 53 << 16)
+    set8(t, r + 48, get8(t, r + 48) + 1)
+    set8(t, r + 16, now() + 1500000000)
+}
+fn names_in(s, d, port) {
+    if len(d) < 12 { return 0 }
+    t = s[N_ASKS]
+    i = 0
+    while i < 16 { if get8(t, i * 512) != 0 and get8(t, i * 512 + 24) == get2b(d, 0) and get8(t, i * 512 + 32) == port { break } i += 1 }
+    if i == 16 or d[2] & 0x80 == 0 { return 0 }
+    at = 12
+    for k in 0 .. get2b(d, 4) { at = past_name(d, at) + 4 }
+    ip = 0
+    ttl = 60
+    for k in 0 .. get2b(d, 6) {
+        at = past_name(d, at)
+        if at + 10 > len(d) { break }
+        n = get2b(d, at + 8)
+        if at + 10 + n > len(d) { break }
+        if get2b(d, at) == 1 and n == 4 and ip == 0 { ip = get4b(d, at + 10) ttl = get4b(d, at + 4) }
+        at += 10 + n
+    }
+    r = i * 512
+    if ip != 0 {
+        # remembered
+        o = s[N_KNOWN]
+        old = 0
+        for k in 0 .. 32 { if get8(o, k * 160 + 8) < get8(o, old * 160 + 8) { old = k } }
+        n = t[r + 64 : r + 64 + get8(t, r + 56)]
+        if len(n) < 140 { paste(o, old * 160, bytes(160)) set8(o, old * 160, ip) set8(o, old * 160 + 8, now() + smaller_(larger_(ttl, 30), 3600) * SECOND) paste(o, old * 160 + 16, n) }
+    }
+    resolved(s, i, ip)
+}
+fn past_name(d, at) {
+    while at < len(d) {
+        n = d[at]
+        if n == 0 { return at + 1 }
+        if n >= 0xc0 { return at + 2 }
+        at += 1 + n
+    }
+    return at
+}
+# The name of question i has address ip, or 0
+fn resolved(s, i, ip) {
+    t = s[N_ASKS]
+    r = i * 512
+    token = get8(t, r)
+    set8(t, r, 0)
+    port = get8(t, r + 40)
+    if ip == 0 { return host(5, 3, token, nil) }
+    if port == 1 << 20 { return ping_start(s, token, ip, get8(t, r + 8)) }
+    if port > 0 { return tcp_connect(s, token, ip | port << 32, get8(t, r + 8)) }
+    b = bytes(4)
+    set4b(b, 0, ip)
+    host(5, 3, token, b)
+}
+fn ping_start(s, token, ip, until) {
+    t = s[N_PINGS]
+    for i in 0 .. 8 { if get8(t, i * 32) == 0 {
+        id = get4(random(4), 0)
+        set8(t, i * 32, token)
+        set8(t, i * 32 + 8, until)
+        set8(t, i * 32 + 16, id)
+        set8(t, i * 32 + 24, now())
+        return ping_out(s, ip, id)
+    } }
+    host(5, 3, token, nil)
+}
+# An address like 10.0.2.2, or -1
+fn plain_address(n) {
+    v = 0
+    k = 0
+    a = 0
+    parts_ = 0
+    for i in 0 .. len(n) + 1 {
+        if i == len(n) { c = '.' } else { c = n[i] }
+        if c == '.' { if k == 0 or a > 255 { return -1 } v = v << 8 | a a = 0 k = 0 parts_ += 1 continue }
+        if c < '0' or c > '9' or k > 2 { return -1 }
+        a = a * 10 + c - '0'
+        k += 1
+    }
+    if parts_ != 4 { return -1 }
+    return v
+}
+# Names the person gave to addresses: lines like `192.168.1.5 printer` in /settings/names
+fn own_names(n) {
+    d = read("/settings/names")
+    if kind(d) != 2 { return -1 }
+    at = 0
+    while at < len(d) {
+        e = find(d, '\n', at)
+        i = find(d, ' ', at)
+        if i < e { if trim(d[i : e]) == n { return plain_address(trim(d[at : i])) } }
+        at = e + 1
+    }
+    return -1
+}
+# Looks for the address of a name, and does what `port` says with it.
+fn look_up(s, m, n, w) {
+    # w: a list of port, until
+    token = get8(m, 0)
+    ip = plain_address(n)
+    if ip < 0 { ip = own_names(n) }
+    if ip < 0 {
+        o = s[N_KNOWN]
+        for k in 0 .. 32 { if get8(o, k * 160 + 8) > now() { if o[k * 160 + 16 : find(o, 0, k * 160 + 16)] == n { ip = get8(o, k * 160) } } }
+    }
+    t = s[N_ASKS]
+    i = 0
+    while i < 16 { if get8(t, i * 512) == 0 { break } i += 1 }
+    if i == 16 or len(n) == 0 or len(n) > 250 { return reply(m, nil) }
+    for a in 0 .. len(n) { if n[a] <= ' ' or n[a] > 126 { return reply(m, nil) } }
+    a = 0
+    while a < len(n) { e = find(n, '.', a) if e - a > 63 or e == a { return reply(m, nil) } a = e + 1 }
+    r = i * 512
+    set8(t, r, token)
+    set8(t, r + 8, w[1])
+    set8(t, r + 40, w[0])
+    if ip >= 0 { return resolved(s, i, ip) }
+    q = random(4)
+    set8(t, r + 24, get2(q, 0))
+    set8(t, r + 32, 20000 + get2(q, 2) % 40000)
+    set8(t, r + 48, 0)
+    set8(t, r + 56, len(n))
+    paste(t, r + 64, n)
+    if s[N_NAMES] != 0 { return name_question(s, i) }
+    set8(t, r + 16, now() + 300000000)
+}
+
+# ---- What programs ask
+fn answer(s, m, w) {
+    a = arg(m, 0)
+    if w == STATE {
+        o = bytes(34)
+        paste(o, 0, s[N_MAC])
+        set4b(o, 6, s[N_IP])
+        set4b(o, 10, s[N_WAY])
+        set4b(o, 14, s[N_NAMES])
+        set8(o, 18, s[N_IN])
+        set8(o, 26, s[N_OUT])
+        return reply(m, o)
+    }
+    if w == CONNECT { if kind(a) != 2 or int(m, 1) < 1 or int(m, 1) > 65535 { return reply(m, nil) } return look_up(s, m, a, two(int(m, 1), int(m, 2))) }
+    if w == RESOLVE { if kind(a) != 2 { return reply(m, nil) } return look_up(s, m, a, two(0, now() + 5 * SECOND)) }
+    if w == PING { if kind(a) != 2 { return reply(m, nil) } return look_up(s, m, a, two(1 << 20, int(m, 1))) }
+    if w == LISTEN { return reply(m, listen(s, m, int(m, 0))) }
+    if kind(a) != 1 { return reply(m, nil) }
+    if a < 0 or a > 63 { return reply(m, nil) }
+    t = s[N_T]
+    r = a * REC
+    if get8(t, r) == FREE or get8(t, r + C_OWNER) != get8(m, 0) { return reply(m, nil) }
+    if w == ACCEPT { return accept(s, m, a) }
+    if get8(t, r) == LISTENS { if w == CLOSE_ { set8(t, r, FREE) } return reply(m, nil) }
+    if w == SEND { return give_out(s, m, a) }
+    if w == RECEIVE {
+        set8(t, r + C_READER, get8(m, 0))
+        set8(t, r + C_READTIME, int(m, 1))
+        return feed(s, a)
+    }
+    if w == CLOSE_ {
+        reply(m, 1)
+        return leave_(s, a)
+    }
+    return reply(m, nil)
+}
+fn leave_(s, c) {
+    t = s[N_T]
+    r = c * REC
+    set8(t, r + C_OWNER, 0)
+    # what came and was not read is lost, and they should know
+    if get8(t, r) != OPEN_ or get8(t, r + C_RXN) > 0 { if get8(t, r) != DONE { segment(s, c, F_RST | F_ACK, 0) } return over(s, c) }
+    if get8(t, r + C_CLOSING) == 0 { set8(t, r + C_CLOSING, 1) }
+    push_out(s, c)
+}
+fn gone(s, m) {
+    t = s[N_T]
+    for c in 0 .. 64 { if get8(t, c * REC) != FREE { if m >> (get8(t, c * REC + C_OWNER) & 255) & 1 and get8(t, c * REC + C_OWNER) != 0 {
+        if get8(t, c * REC) == LISTENS { set8(t, c * REC, FREE) } else { leave_(s, c) }
+    } } }
+    o = s[N_ASKS]
+    for i in 0 .. 16 { if get8(o, i * 512) != 0 { if m >> (get8(o, i * 512) & 255) & 1 { set8(o, i * 512, 0) } } }
+}
+fn listen(s, m, port) {
+    if port < 1 or port > 65535 { return nil }
+    t = s[N_T]
+    for c in 0 .. 64 { if get8(t, c * REC) == LISTENS and get8(t, c * REC + C_PORT) == port { return nil } }
+    c = free_place(s)
+    if c < 0 { return nil }
+    set8(t, c * REC, LISTENS)
+    set8(t, c * REC + C_OWNER, get8(m, 0))
+    set8(t, c * REC + C_PORT, port)
+    return c
+}
+fn accept(s, m, a) {
+    t = s[N_T]
+    for c in 0 .. 64 {
+        r = c * REC
+        if get8(t, r) == OPEN_ and get8(t, r + C_LISTENER) == a + 1 {
+            set8(t, r + C_LISTENER, 0)
+            set8(t, r + C_OWNER, get8(m, 0))
+            return reply(m, c)
+        }
+    }
+    set8(t, a * REC + C_READER, get8(m, 0))
+    set8(t, a * REC + C_READTIME, int(m, 1))
+}
+
+# ---- TCP
+fn free_place(s) {
+    t = s[N_T]
+    for c in 0 .. 64 { if get8(t, c * REC) == FREE { paste(t, c * REC, bytes(REC)) return c } }
+    return -1
+}
+fn begin_(s, w) {
+    # w: address | port << 32 of theirs
+    c = free_place(s)
+    if c < 0 { return -1 }
+    if kind(s[N_BUF][c]) == 0 { b = sheet(RX + TX) if kind(b) == 0 { return -1 } s[N_BUF][c] = b }
+    t = s[N_T]
+    r = c * REC
+    set8(t, r + C_IP, w & 0xffffffff)
+    set8(t, r + C_THEIRS, w >> 32)
+    q = get4(random(4), 0)
+    set8(t, r + C_UNA, q)
+    set8(t, r + C_NXT, q)
+    set8(t, r + C_MAX, q)
+    set8(t, r + C_RTO, SECOND)
+    set8(t, r + C_MSS, 1460)
+    set8(t, r + C_CWND, 14600)
+    set8(t, r + C_SLOW, 1 << 30)
+    set8(t, r + C_WND, 1460)
+    return c
+}
+fn tcp_connect(s, token, w, until) {
+    c = begin_(s, w)
+    if c < 0 { return host(5, 3, token, nil) }
+    t = s[N_T]
+    r = c * REC
+    set8(t, r + C_OWNER, token)
+    p = 20000 + get2(random(2), 0) % 40000
+    for i in 0 .. 64 { if get8(t, i * REC + C_PORT) == p { p += 101 } }
+    set8(t, r + C_PORT, p)
+    set8(t, r + C_READER, token)
+    set8(t, r + C_READTIME, until)
+    set8(t, r, ASKING)
+    segment(s, c, F_SYN, 0)
+    set8(t, r + C_NXT, get8(t, r + C_NXT) + 1 & 0xffffffff)
+    set8(t, r + C_TIMER, now() + SECOND)
+}
+# Sends n bytes from C_NXT on, with these flags.
+fn segment(s, c, f, n) {
+    t = s[N_T]
+    r = c * REC
+    o = 20
+    if f & F_SYN { o = 44 } else if get8(t, r + C_STAMPS) { o = 32 }
+    # which pieces are here already
+    k = o
+    if n == 0 and f == F_ACK and get8(t, r + C_SACK) and get8(t, r + C_PIECES) != 0 { o += 4 while k < 56 { if get8(t, r + C_PIECES + (o - k - 4)) == 0 or o - k > 27 { break } o += 8 } }
+    p = bytes(34 + o + n)
+    set2b(p, 34, get8(t, r + C_PORT))
+    set2b(p, 36, get8(t, r + C_THEIRS))
+    set4b(p, 38, get8(t, r + C_NXT))
+    if f & F_ACK { set4b(p, 42, get8(t, r + C_RCV)) }
+    p[46] = o << 2
+    p[47] = f
+    v = RX - get8(t, r + C_RXN)
+    if f & F_SYN { v = 65535 paste(p, 54, "\x02\x04\x05\xb4\x01\x03\x03\x03\x01\x01\x04\x02\x01\x01\x08\x0a") } else if get8(t, r + C_SHIFT) >= 0 { v = v >> 3 }
+    if v > 65535 { v = 65535 }
+    set2b(p, 48, v)
+    if f & F_SYN or get8(t, r + C_STAMPS) {
+        # the last 12 bytes of the first packet, the first 12 of all others
+        i = 54
+        if f & F_SYN { i = 66 }
+        set4b(p, i, 0x0101080a)
+        set4b(p, i + 4, now() / 1000000 & 0xffffffff)
+        set4b(p, i + 8, get8(t, r + C_THEIRTIME))
+    }
+    if o > k { pieces_out(p[k + 34 : o + 34], t, r + C_PIECES) }
+    if n > 0 {
+        # the bytes behind those they have not confirmed
+        b = s[N_BUF][c]
+        i = (get8(t, r + C_TXAT) + (get8(t, r + C_NXT) - get8(t, r + C_UNA) & 0xffffffff)) % TX
+        k = smaller_(n, TX - i)
+        paste(p, 34 + o, b[RX + i : RX + i + k])
+        if k < n { paste(p, 34 + o + k, b[RX : RX + n - k]) }
+    }
+    set2(p, 50, whole_sum(p[34 : len(p)], s[N_IP], get8(t, r + C_IP), 6) ^ 0xffff)
+    set8(t, r + C_ACK, 0)
+    ip_out(s, p, get8(t, r + C_IP), 6)
+}
+fn pieces_out(p, t, r) {
+    set4b(p, 0, 0x01010500 | len(p) - 2)
+    for k in 0 .. len(p) / 8 { set4b(p, 4 + k * 8, get8(t, r + k * 8) & 0xffffffff) set4b(p, 8 + k * 8, get8(t, r + k * 8) >> 32) }
+}
+# The time in the options of packet d, whose head has h bytes, or -1
+fn stamp_in(d, h) {
+    if h < 32 { return -1 }
+    if get4b(d, 20) == 0x0101080a { return get4b(d, 24) }
+    i = 20
+    while i < h {
+        k = d[i]
+        if k == 0 { return -1 }
+        if k == 1 { i += 1 continue }
+        if i + 1 >= h { return -1 }
+        n = d[i + 1]
+        if n < 2 or i + n > h { return -1 }
+        if k == 8 and n == 10 { return get4b(d, i + 2) }
+        i += n
+    }
+    return -1
+}
+# C_NXT goes to v.
+fn next_is(t, r, v) {
+    set8(t, r + C_NXT, v)
+    if passed(v, get8(t, r + C_MAX)) { set8(t, r + C_MAX, v) }
+}
+# Sends as much as is there and allowed.
+fn push_out(s, c) {
+    t = s[N_T]
+    r = c * REC
+    if get8(t, r) != OPEN_ { return 0 }
+    loop {
+        out_ = get8(t, r + C_NXT) - get8(t, r + C_UNA) & 0xffffffff
+        if get8(t, r + C_CLOSING) == 2 { return 0 }
+        n = get8(t, r + C_TXN) - out_
+        k = smaller_(get8(t, r + C_WND), get8(t, r + C_CWND)) - out_
+        k = smaller_(smaller_(n, k), get8(t, r + C_MSS) - get8(t, r + C_STAMPS) * 12)
+        if n > 0 and k <= 0 {
+            # a closed window is looked at again from time to time
+            if get8(t, r + C_TIMER) == 0 { set8(t, r + C_TIMER, now() + get8(t, r + C_RTO)) }
+            return 0
+        }
+        if n == 0 {
+            if get8(t, r + C_CLOSING) == 1 {
+                segment(s, c, F_FIN | F_ACK, 0)
+                next_is(t, r, get8(t, r + C_NXT) + 1 & 0xffffffff)
+                set8(t, r + C_CLOSING, 2)
+                set8(t, r + C_TIMER, now() + get8(t, r + C_RTO))
+            }
+            return 0
+        }
+        if get8(t, r + C_RTTAT) == 0 { set8(t, r + C_RTTAT, now()) set8(t, r + C_RTTSEQ, get8(t, r + C_NXT) + k & 0xffffffff) }
+        segment(s, c, F_ACK | F_PSH, k)
+        next_is(t, r, get8(t, r + C_NXT) + k & 0xffffffff)
+        if get8(t, r + C_TIMER) == 0 { set8(t, r + C_TIMER, now() + get8(t, r + C_RTO)) }
+    }
+}
+fn give_out(s, m, c) {
+    t = s[N_T]
+    r = c * REC
+    b = arg(m, 1)
+    if kind(b) != 2 or get8(t, r) != OPEN_ or get8(t, r + C_CLOSING) != 0 { return reply(m, nil) }
+    n = smaller_(len(b), TX - get8(t, r + C_TXN))
+    if n == 0 { if len(b) == 0 { return reply(m, 0) } set8(t, r + C_WRITER, get8(m, 0)) return 0 }
+    i = (get8(t, r + C_TXAT) + get8(t, r + C_TXN)) % TX
+    k = smaller_(n, TX - i)
+    o = s[N_BUF][c]
+    paste(o, RX + i, b[0 : k])
+    if k < n { paste(o, RX, b[k : n]) }
+    set8(t, r + C_TXN, get8(t, r + C_TXN) + n)
+    push_out(s, c)
+    return reply(m, n)
+}
+# Somebody who waits to read gets what is there.
+fn feed(s, c) {
+    t = s[N_T]
+    r = c * REC
+    token = get8(t, r + C_READER)
+    if token == 0 or get8(t, r) == ASKING { return 0 }
+    n = get8(t, r + C_RXN)
+    if n > 0 {
+        i = get8(t, r + C_RXAT)
+        k = smaller_(smaller_(n, RX - i), 65536)
+        was = RX - n
+        set8(t, r + C_READER, 0)
+        host(5, 3, token, s[N_BUF][c][i : i + k])
+        set8(t, r + C_RXAT, (i + k) % RX)
+        set8(t, r + C_RXN, n - k)
+        # there is room again after there was almost none
+        if was < RX / 2 and was + k >= RX / 2 and get8(t, r) == OPEN_ { segment(s, c, F_ACK, 0) }
+        return 0
+    }
+    if get8(t, r + C_FIN) or get8(t, r) != OPEN_ { set8(t, r + C_READER, 0) return host(5, 3, token, "") }
+    if get8(t, r + C_READTIME) == 0 { set8(t, r + C_READER, 0) host(5, 3, token, nil) }
+}
+# The connection is over. If somebody still has its number it stays, so that they can read the rest.
+fn over(s, c) {
+    t = s[N_T]
+    r = c * REC
+    k = get8(t, r)
+    token = get8(t, r + C_READER)
+    if token != 0 and k == ASKING { set8(t, r + C_READER, 0) host(5, 3, token, nil) set8(t, r + C_OWNER, 0) }
+    set8(t, r + C_TIMER, 0)
+    set8(t, r, DONE)
+    feed(s, c)
+    token = get8(t, r + C_WRITER)
+    if token != 0 { set8(t, r + C_WRITER, 0) host(5, 3, token, nil) }
+    if get8(t, r + C_OWNER) == 0 { set8(t, r, FREE) set8(t, r + C_PORT, 0) if c > 7 { drop(s[N_BUF][c]) s[N_BUF][c] = nil } }
+}
+fn refuse_(s, d, from) {
+    # nobody is there: say so
+    if d[13] & F_RST { return 0 }
+    p = bytes(54)
+    set2b(p, 34, get2b(d, 2))
+    set2b(p, 36, get2b(d, 0))
+    p[46] = 80
+    p[47] = F_RST | F_ACK
+    if d[13] & F_ACK { set4b(p, 38, get4b(d, 8)) }
+    n = len(d) - (d[12] >> 4) * 4 + (d[13] & F_SYN) / 2 + (d[13] & F_FIN)
+    set4b(p, 42, get4b(d, 4) + n & 0xffffffff)
+    set2(p, 50, whole_sum(p[34 : 54], s[N_IP], from, 6) ^ 0xffff)
+    ip_out(s, p, from, 6)
+}
+fn tcp_in(s, d, from) {
+    if len(d) < 20 { return 0 }
+    h = (d[12] >> 4) * 4
+    if h < 20 or h > len(d) { return 0 }
+    if whole_sum(d, from, s[N_IP], 6) != 0xffff { return 0 }
+    t = s[N_T]
+    listener = -1
+    for c in 0 .. 64 {
+        r = c * REC
+        if get8(t, r + C_PORT) != get2b(d, 2) { continue }
+        k = get8(t, r)
+        if k == LISTENS { listener = c } else if k != FREE and get8(t, r + C_IP) == from and get8(t, r + C_THEIRS) == get2b(d, 0) { return tcp_known(s, c, d, h) }
+    }
+    if listener < 0 or d[13] & (F_SYN | F_ACK | F_RST) != F_SYN { return refuse_(s, d, from) }
+    # a new one. Not more than 16 that nobody has taken
+    n = 0
+    for c in 0 .. 64 { if get8(t, c * REC) != FREE and get8(t, c * REC + C_LISTENER) == listener + 1 { n += 1 } }
+    if n > 15 { return 0 }
+    c = begin_(s, from | get2b(d, 0) << 32)
+    if c < 0 { return 0 }
+    r = c * REC
+    set8(t, r, ANSWERED)
+    set8(t, r + C_PORT, get2b(d, 2))
+    set8(t, r + C_LISTENER, listener + 1)
+    first_words(t, r, d, h)
+    segment(s, c, F_SYN | F_ACK, 0)
+    set8(t, r + C_NXT, get8(t, r + C_NXT) + 1 & 0xffffffff)
+    set8(t, r + C_TIMER, now() + SECOND)
+}
+# What the first packet says about them
+fn first_words(t, r, d, h) {
+    set8(t, r + C_RCV, get4b(d, 4) + 1 & 0xffffffff)
+    set8(t, r + C_WND, get2b(d, 14))
+    set8(t, r + C_SHIFT, -1)
+    i = stamp_in(d, h)
+    if i >= 0 { set8(t, r + C_STAMPS, 1) set8(t, r + C_THEIRTIME, i) }
+    i = 20
+    set8(t, r + C_MSS, 536)
+    while i < h {
+        k = d[i]
+        if k == 0 { break }
+        if k == 1 { i += 1 continue }
+        if i + 1 >= h { break }
+        n = d[i + 1]
+        if n < 2 or i + n > h { break }
+        if k == 2 and n == 4 { set8(t, r + C_MSS, larger_(100, smaller_(get2b(d, i + 2), 1460))) }
+        if k == 4 and n == 2 { set8(t, r + C_SACK, 1) }
+        if k == 3 and n == 3 { set8(t, r + C_SHIFT, smaller_(d[i + 2], 14)) }
+        i += n
+    }
+}
+fn tcp_known(s, c, d, h) {
+    t = s[N_T]
+    r = c * REC
+    f = d[13]
+    k = get8(t, r)
+    seq = get4b(d, 4)
+    ack = get4b(d, 8)
+    if k == ASKING {
+        good = f & F_ACK and ack == get8(t, r + C_NXT)
+        if f & F_RST { if good { over(s, c) } return 0 }
+        if f & F_SYN == 0 or not good { return 0 }
+        first_words(t, r, d, h)
+        set8(t, r + C_UNA, ack)
+        set8(t, r, OPEN_)
+        set8(t, r + C_TIMER, 0)
+        set8(t, r + C_TRIES, 0)
+        segment(s, c, F_ACK, 0)
+        token = get8(t, r + C_READER)
+        set8(t, r + C_READER, 0)
+        return host(5, 3, token, c)
+    }
+    if f & F_RST {
+        # only if it is about the next byte, or anybody could end it
+        if seq == get8(t, r + C_RCV) { set8(t, r + C_CLOSING, 2) set8(t, r + C_FIN, 1) over(s, c) }
+        return 0
+    }
+    if f & F_SYN { set8(t, r + C_ACK, 1) if k == ANSWERED and seq + 1 & 0xffffffff == get8(t, r + C_RCV) { set8(t, r + C_NXT, get8(t, r + C_UNA)) segment(s, c, F_SYN | F_ACK, 0) set8(t, r + C_NXT, get8(t, r + C_UNA) + 1 & 0xffffffff) } return 0 }
+    if f & F_ACK == 0 { return 0 }
+    if get8(t, r + C_STAMPS) and passed(get8(t, r + C_RCV), seq) { n = stamp_in(d, h) if n >= 0 and passed(n, get8(t, r + C_THEIRTIME)) { set8(t, r + C_THEIRTIME, n) } }
+    confirmed(s, c, d, ack)
+    if get8(t, r) == DONE or get8(t, r) == FREE { return 0 }
+    if k == ANSWERED {
+        if ack != get8(t, r + C_NXT) { return 0 }
+        set8(t, r, OPEN_)
+        l = (get8(t, r + C_LISTENER) - 1) * REC
+        token = get8(t, l + C_READER)
+        if l >= 0 and token != 0 { set8(t, l + C_READER, 0) set8(t, r + C_LISTENER, 0) set8(t, r + C_OWNER, token) host(5, 3, token, c) }
+    }
+    n = len(d) - h
+    if n > 0 or f & F_FIN { came(s, c, d[h : len(d)], seq | (f & F_FIN) << 32) }
+}
+fn confirmed(s, c, d, ack) {
+    t = s[N_T]
+    r = c * REC
+    una = get8(t, r + C_UNA)
+    # they may confirm more than what we have sent again
+    if passed(get8(t, r + C_NXT), get8(t, r + C_MAX)) { set8(t, r + C_MAX, get8(t, r + C_NXT)) }
+    out_ = get8(t, r + C_MAX) - una & 0xffffffff
+    n = ack - una & 0xffffffff
+    w = get2b(d, 14)
+    if get8(t, r + C_SHIFT) > 0 { w = w << get8(t, r + C_SHIFT) }
+    if n > out_ { set8(t, r + C_ACK, 1) return 0 }
+    same = w == get8(t, r + C_WND)
+    set8(t, r + C_WND, w)
+    if n == 0 {
+        # they say the same again: something is missing there
+        if out_ > 0 and same and len(d) == (d[12] >> 4) * 4 {
+            u = get8(t, r + C_DUPS) + 1
+            set8(t, r + C_DUPS, u)
+            if u == 3 and get8(t, r + C_MEND) == 0 {
+                set8(t, r + C_MEND, get8(t, r + C_MAX) | 1 << 32)
+                set8(t, r + C_SLOW, larger_(out_ / 2, 2920))
+                set8(t, r + C_CWND, get8(t, r + C_SLOW))
+                again_from(s, c)
+            }
+        }
+        return 0
+    }
+    set8(t, r + C_DUPS, 0)
+    set8(t, r + C_UNA, ack)
+    if passed(ack, get8(t, r + C_NXT)) { set8(t, r + C_NXT, ack) }
+    # the first packet and the last count one more than there are bytes
+    k = smaller_(n, get8(t, r + C_TXN))
+    set8(t, r + C_TXN, get8(t, r + C_TXN) - k)
+    set8(t, r + C_TXAT, (get8(t, r + C_TXAT) + k) % TX)
+    if get8(t, r + C_RTTAT) != 0 and passed(ack, get8(t, r + C_RTTSEQ)) {
+        v = now() - get8(t, r + C_RTTAT)
+        if get8(t, r + C_TRIES) == 0 {
+            a = get8(t, r + C_SRTT)
+            if a == 0 { a = v } else { a = (a * 7 + v) / 8 }
+            set8(t, r + C_SRTT, a)
+            set8(t, r + C_RTO, larger_(200000000, smaller_(a * 3, 5 * SECOND)))
+        }
+        set8(t, r + C_RTTAT, 0)
+    }
+    # they answer again: no longer the long pauses of before
+    if get8(t, r + C_TRIES) > 0 and get8(t, r + C_SRTT) > 0 { set8(t, r + C_RTO, larger_(200000000, smaller_(get8(t, r + C_SRTT) * 3, 5 * SECOND))) }
+    set8(t, r + C_TRIES, 0)
+    w = get8(t, r + C_CWND)
+    m = get8(t, r + C_MSS)
+    if w < get8(t, r + C_SLOW) { w += m } else { w += m * m / w + 1 }
+    set8(t, r + C_CWND, smaller_(w, 1 << 24))
+    if n == out_ {
+        set8(t, r + C_TIMER, 0)
+        if get8(t, r + C_CLOSING) == 2 and get8(t, r + C_FIN) { return over(s, c) }
+    } else { set8(t, r + C_TIMER, now() + get8(t, r + C_RTO)) }
+    # Something else of what was sent before that loss is missing too.
+    m = get8(t, r + C_MEND)
+    if m != 0 { if passed(ack, m & 0xffffffff) { set8(t, r + C_MEND, 0) } else { again_from(s, c) } }
+    push_out(s, c)
+    token = get8(t, r + C_WRITER)
+    if token != 0 and get8(t, r + C_TXN) < TX / 2 { set8(t, r + C_WRITER, 0) host(5, 3, token, 0) }
+}
+# The first packet they did not confirm goes once more.
+fn again_from(s, c) {
+    t = s[N_T]
+    r = c * REC
+    n = get8(t, r + C_NXT)
+    set8(t, r + C_NXT, get8(t, r + C_UNA))
+    k = smaller_(get8(t, r + C_TXN), get8(t, r + C_MSS) - get8(t, r + C_STAMPS) * 12)
+    set8(t, r + C_RTTAT, 0)
+    if k > 0 { segment(s, c, F_ACK | F_PSH, k) } else if get8(t, r + C_CLOSING) == 2 { segment(s, c, F_FIN | F_ACK, 0) }
+    set8(t, r + C_NXT, n)
+}
+# Bytes d from place w & 0xffffffff in what they send. w >> 32: 1 it is the end
+fn came(s, c, d, w) {
+    t = s[N_T]
+    r = c * REC
+    set8(t, r + C_ACK, 1)
+    rcv = get8(t, r + C_RCV)
+    off = (w & 0xffffffff) - rcv & 0xffffffff
+    if off >= 0x80000000 {
+        # some of it is known already
+        k = 0x100000000 - off
+        if k > len(d) or k == len(d) and w >> 32 == 0 { return 0 }
+        d = d[k : len(d)]
+        off = 0
+    }
+    if get8(t, r + C_FIN) { return 0 }
+    have = get8(t, r + C_RXN)
+    room = RX - have
+    if off + len(d) > room { return 0 }
+    # into the ring, also if something before it is missing
+    b = s[N_BUF][c]
+    i = (get8(t, r + C_RXAT) + have + off) % RX
+    k = smaller_(len(d), RX - i)
+    paste(b, i, d[0 : k])
+    if k < len(d) { paste(b, 0, d[k : len(d)]) }
+    n = len(d)
+    if off > 0 {
+        piece_in(t, r + C_PIECES, rcv, off | off + n << 32)
+        segment(s, c, F_ACK, 0)
+        return 0
+    }
+    n = joined(t, r + C_PIECES, rcv, n)
+    set8(t, r + C_RXN, have + n)
+    rcv = rcv + n & 0xffffffff
+    if w >> 32 and n == len(d) { rcv = rcv + 1 & 0xffffffff set8(t, r + C_FIN, 1) }
+    set8(t, r + C_RCV, rcv)
+}
+# One more piece, w: from | to << 32, counted from rcv. It becomes one with those it touches, and stands first.
+fn piece_in(t, r, rcv, w) {
+    a = w & 0xffffffff
+    e = w >> 32
+    n = 1
+    o = bytes(48)
+    for k in 0 .. 4 {
+        g = get8(t, r + k * 8)
+        if g == 0 { break }
+        x = (g & 0xffffffff) - rcv & 0xffffffff
+        y = (g >> 32) - rcv & 0xffffffff
+        if x <= e and y >= a { a = smaller_(a, x) e = larger_(e, y) } else { set8(o, n * 8, g) n += 1 }
+    }
+    set8(o, 0, a + rcv & 0xffffffff | (e + rcv & 0xffffffff) << 32)
+    # the oldest is forgotten if there are too many. It will come again.
+    paste(t, r, o[0 : 32])
+}
+# The first n bytes from rcv are there now. How many are there together with the pieces that follow without a gap?
+fn joined(t, r, rcv, n) {
+    if get8(t, r) == 0 { return n }
+    for i in 0 .. 4 { for k in 0 .. 4 { g = get8(t, r + k * 8) if g != 0 { if (g & 0xffffffff) - rcv & 0xffffffff <= n { n = larger_(n, (g >> 32) - rcv & 0xffffffff) } } } }
+    o = bytes(32)
+    j = 0
+    for k in 0 .. 4 { g = get8(t, r + k * 8) if g != 0 { if (g & 0xffffffff) - rcv & 0xffffffff > n { set8(o, j, g) j += 8 } } }
+    paste(t, r, o)
+    return n
+}
+fn after_packets(s, c) {
+    t = s[N_T]
+    r = c * REC
+    if get8(t, r + C_ACK) and get8(t, r) == OPEN_ { segment(s, c, F_ACK, 0) }
+    feed(s, c)
+    if get8(t, r + C_FIN) and get8(t, r) == OPEN_ and get8(t, r + C_CLOSING) == 2 and get8(t, r + C_UNA) == get8(t, r + C_NXT) { over(s, c) }
+}
+
+# ---- Time
+fn timers(s, t) {
+    if t >= s[N_DHCPTIME] {
+        if s[N_DHCP] == 2 { s[N_LEASE] = s[N_IP] s[N_DHCPTIME] = t + 30 * SECOND dhcp_out(s, 3) } else { s[N_DHCP] = 0 s[N_DHCPTIME] = t + 3 * SECOND dhcp_out(s, 1) }
+    }
+    o = s[N_ASKS]
+    for i in 0 .. 16 {
+        r = i * 512
+        if get8(o, r) == 0 { continue }
+        if get8(o, r + 48) > 4 or get8(o, r + 8) > 0 and t > get8(o, r + 8) { resolved(s, i, 0) continue }
+        if t >= get8(o, r + 16) and s[N_NAMES] != 0 { name_question(s, i) }
+    }
+    o = s[N_PINGS]
+    for i in 0 .. 8 { if get8(o, i * 32) != 0 and t > get8(o, i * 32 + 8) { host(5, 3, get8(o, i * 32), nil) set8(o, i * 32, 0) } }
+    for c in 0 .. 64 { if get8(s[N_T], c * REC) != FREE { connection_time(s, c, t) } }
+}
+fn connection_time(s, c, t) {
+    o = s[N_T]
+    r = c * REC
+    k = get8(o, r)
+    # somebody waited long enough
+    token = get8(o, r + C_READER)
+    u = get8(o, r + C_READTIME)
+    if token != 0 and u > 0 and t > u {
+        if k == ASKING { return over(s, c) }
+        set8(o, r + C_READER, 0)
+        host(5, 3, token, nil)
+    }
+    if get8(o, r + C_TIMER) == 0 or t < get8(o, r + C_TIMER) { return 0 }
+    n = get8(o, r + C_TRIES) + 1
+    set8(o, r + C_TRIES, n)
+    if n > 8 { segment(s, c, F_RST | F_ACK, 0) return over(s, c) }
+    w = smaller_(get8(o, r + C_RTO) * 2, 20 * SECOND)
+    set8(o, r + C_RTO, w)
+    set8(o, r + C_TIMER, t + w)
+    if k == ASKING or k == ANSWERED {
+        f = F_SYN
+        if k == ANSWERED { f = F_SYN | F_ACK }
+        set8(o, r + C_NXT, get8(o, r + C_UNA))
+        segment(s, c, f, 0)
+        set8(o, r + C_NXT, get8(o, r + C_UNA) + 1 & 0xffffffff)
+        return 0
+    }
+    if k != OPEN_ { set8(o, r + C_TIMER, 0) return 0 }
+    if get8(o, r + C_UNA) == get8(o, r + C_NXT) {
+        # their window is closed: one byte to see whether it still is
+        if get8(o, r + C_TXN) > 0 { if get8(o, r + C_WND) == 0 { set8(o, r + C_WND, 1) } set8(o, r + C_TIMER, 0) return push_out(s, c) }
+        set8(o, r + C_TIMER, 0)
+        return 0
+    }
+    set8(o, r + C_SLOW, larger_((get8(o, r + C_NXT) - get8(o, r + C_UNA) & 0xffffffff) / 2, 2920))
+    set8(o, r + C_CWND, get8(o, r + C_MSS))
+    # everything behind it is sent again too, as far as it is allowed
+    if get8(o, r + C_CLOSING) != 2 { set8(o, r + C_MEND, 0) set8(o, r + C_NXT, get8(o, r + C_UNA)) set8(o, r + C_RTTAT, 0) set8(o, r + C_TIMER, 0) push_out(s, c) set8(o, r + C_TIMER, t + w) } else { again_from(s, c) }
+}

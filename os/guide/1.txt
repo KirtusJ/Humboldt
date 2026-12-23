@@ -1,0 +1,56 @@
+# Humboldt OS
+
+An operating system made of small programs in one language, Humboldt. Under them lies a gate in assembler, of 11 KB. All else, from the kernel to the letters on this page, is a Humboldt program.
+
+## The desk
+
+The penguin in the upper left corner opens the list of programs. Type a few letters and press Enter to start one. Windows are moved by their title and made larger or smaller at their edges. At the top edge of the screen a window fills it, and at the left or right edge it takes one half.
+
+## Keys
+
+Super | open the list of programs
+Super + T  E  W | terminal, files, web
+Super + L | light or dark
+Super + arrows | fill the screen, take a half, hide
+Alt + Tab | the window before this one
+Alt + F4 | close a window
+Ctrl + C  X  V | copy, cut, insert
+Ctrl + Z  Y | take back, do again
+Ctrl + S  F  R | in Text: save, find, run
+
+Super is the key with a window or a command sign on it. With Super held down, a window can be moved from anywhere inside it.
+
+## Files
+
+Your files lie in folders such as /notes and /programs. The folder /system holds what the machine was started with. It cannot be changed, only copied from.
+
+A file is always whole. If the power fails while something is saved, there is either the old file or the new one.
+
+A stick or a second disk with a FAT file system appears under /disks as soon as it is there. Files on it can be opened, saved, copied and thrown away as anywhere else. Take a stick out once the lights rest: on FAT, a file that is half written is half there.
+
+## The web
+
+Web shows pages as text with headings, lists, tables, pictures and forms. It does not run programs from pages, so a page that is nothing but a program stays empty. Every address with https is checked against the same list of authorities that Firefox uses. A connection that cannot be checked is not opened, and there is no button to do it anyway.
+
+In the terminal, get ADDRESS FILE fetches one file, ping NAME asks whether a computer answers, and net shows the address of this one.
+
+## What a program may do
+
+A program starts with nothing but its inputs. The list of programs says what each one gets beyond that, in /system/apps.txt. Text, for example, can touch only the file it was opened with, or one that you choose in the window of the desk. The desk looks through your folders, and Text does not. Before a file is replaced, the desk asks.
+
+If a part of the system stops or hangs, such as the network, it is started again. What was under way with it is lost, and the rest goes on.
+
+## Change the system
+
+The whole system can be changed from within. Copy its sources, change them, and build:
+
+    cp /system /mine
+    build /mine
+    boot /new.efi
+    restart
+
+build takes less than a minute. boot puts the new system on the disk and keeps the one before it. If the new one does not start, choose the file BEFORE.EFI in the menu of the firmware.
+
+## What is missing
+
+There is no sound, no wireless network, no sleep and no encryption of the disk. The system uses one processor core. It was tested in emulated computers only, so on a real one it may well lack a driver.

@@ -1,0 +1,46 @@
+# Write a program
+
+Open Text, write this, and save it as /programs/first.txt:
+
+    fn main() {
+        put("Hello\n")
+        return 0
+    }
+
+Press Run. The compiler turns the text into a program, the translator turns that into machine code, and the receiver checks the machine code before it runs. If you wrote something wrong, the terminal shows the line.
+
+## With a window
+
+/programs/hello.txt has a window and a button. A program with a window draws all of it again after each event, and asks each button in the same moment whether it was clicked. The library gui has what it needs. Its text is /system/lib/gui.txt.
+
+    use gui
+    fn main() {
+        g = ui("Counting", 300, 120, 0)
+        s = list(1)
+        s[0] = 0
+        while step(g, EVER) { picture(g, s) }
+    }
+    fn picture(g, s) {
+        clear(g)
+        if button(g, box(20, 20, 120, 34), "One more") { s[0] = s[0] + 1 again(g) }
+        text(g[G_C], xy(170, 42), decimal(s[0]), tint(g, T_INK))
+        show(g)
+    }
+
+Start it with
+
+    run counting.txt --allow windows
+
+## What you allow
+
+    run prog.txt notes.txt =hello      two inputs: a file and a text
+    --read /notes                      it can read files there
+    --write /notes                     and write them
+    --allow time random                the clock, random numbers
+    --allow windows files net          windows, all files, the network
+    --steps 1000000                    it stops after so many steps
+    --output result.txt                what it writes goes to a file
+
+## The language on one page
+
+The next part is the page that comes with the language.

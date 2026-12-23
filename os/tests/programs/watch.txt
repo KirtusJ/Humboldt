@@ -1,0 +1,18 @@
+# Says every 15 seconds who waits for whom
+use os, words
+fn main() {
+    loop {
+        sleep(15 * SECOND)
+        t = host(5, 11)
+        log("[")
+        for i in 1 .. 63 {
+            r = i * 512
+            if get8(t, r) == 0 { continue }
+            n = t[r + 192 : r + 224]
+            log(n[0 : find(n, 0, 0)]) log(decimal(i)) log(":") log(decimal(get8(t, r)))
+            if get8(t, r) == 3 { log(">") log(decimal(get8(t, r + 176))) log("/") log(hex_text(get8(t, r + 136), 8)) }
+            log(" ")
+        }
+        log("]\n")
+    }
+}

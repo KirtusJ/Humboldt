@@ -1,0 +1,86 @@
+# The first process. It starts all others, starts those again that stopped, and knows how late it is.
+use os, devices, words
+const ALL = 0xffffff      # all powers and all servers
+const NAME_ = 0
+const RIGHTS_ = 1
+const MEMORY_ = 2
+const LEVEL_ = 3
+const NUMBER_ = 4       # of the process
+const TIMES_ = 5        # so many times it was started
+fn main() {
+    clock_set()
+    l = list(11)
+    l[0] = service("screen", ALL | DEVICES | SERVES | SEES, 1 << 30, 1)
+    l[1] = service("keys", ALL | DEVICES, 1 << 24, 0)
+    l[2] = service("disk", ALL | DEVICES | SERVES, 1 << 26, 0)
+    l[3] = service("files", ALL | SERVES, 1 << 30, 1)
+    l[4] = service("card", ALL | DEVICES | SERVES, 1 << 26, 0)
+    l[5] = service("net", ALL | SERVES, 1 << 28, 1)
+    l[6] = service("usb", ALL | DEVICES | SERVES, 1 << 26, 0)
+    l[7] = service("fat", ALL | SERVES, 1 << 28, 1)
+    l[8] = service("maker", ALL | SERVES | STARTS, 1 << 30, 2)
+    l[9] = service("desk", ALLRIGHTS - DEVICES, 1 << 28, 1)
+    for i in 0 .. 10 { launch(l[i]) }
+    loop {
+        m = wait(now() + 5 * SECOND)
+        if kind(m) == 0 { hung(l) continue }
+        if what(m) == -2 { for i in 0 .. 10 { if arg(m, 0) >> (l[i][NUMBER_] & 63) & 1 { once_more(l[i]) } } }
+    }
+}
+# A service that computes for half a minute and hears nobody meanwhile is stopped, and with that started again.
+fn hung(l) {
+    t = host(5, 11)
+    for i in 0 .. 9 { p = l[i][NUMBER_] if p > 0 { if get8(t, (p & 63) * 512 + 232) > 30 * SECOND { log(l[i][NAME_]) log(" does not answer\n") host(5, 8, p) } } }
+}
+fn service(name, rights, memory, level) {
+    s = list(6)
+    s[NAME_] = name
+    s[RIGHTS_] = rights
+    s[MEMORY_] = memory
+    s[LEVEL_] = level
+    s[TIMES_] = 0
+    return s
+}
+fn launch(s) {
+    o = options(s[NAME_], s[RIGHTS_], s[MEMORY_], none())
+    set4(o, 24, s[LEVEL_])
+    set4(o, 28, 1)
+    if s[NAME_] == "desk" { while not host(5, 26, SCREEN) { sleep(20000000) } }
+    s[NUMBER_] = begin(s[NAME_], o)
+    s[TIMES_] = s[TIMES_] + 1
+}
+# Something that all others need has stopped. It gets a few more chances. A program without a device for it ends by itself
+# and is not missed.
+fn once_more(s) {
+    r = host(5, 9, s[NUMBER_])
+    s[NUMBER_] = 0
+    if kind(r) == 2 { if get8(r, 0) == 0 { return 0 } }
+    if s[TIMES_] > 8 { log(s[NAME_]) log(" stopped too often\n") return 0 }
+    sleep(100000000)
+    log(s[NAME_]) log(" is started again\n")
+    launch(s)
+}
+
+# ---- The clock in the chipset. It is taken to be in universal time.
+fn cmos(i) { port_out(0x70, i) return port_in(0x71) }
+fn clock_set() {
+    n = 0
+    while cmos(10) & 128 == 0 and n < 100000 { n += 1 }
+    while cmos(10) & 128 != 0 and n < 200000 { n += 1 }
+    b = cmos(11)
+    s = plain(cmos(0), b)
+    m = plain(cmos(2), b)
+    v = cmos(4)
+    h = plain(v & 127, b)
+    if b & 2 == 0 { h = h % 12 if v & 128 { h += 12 } }
+    d = plain(cmos(7), b)
+    o = plain(cmos(8), b)
+    y = plain(cmos(9), b) + 2000
+    host(5, 21, (days(y, o, d) * 86400 + h * 3600 + m * 60 + s) * 1000)
+}
+fn plain(v, b) { if b & 4 { return v } return (v >> 4) * 10 + (v & 15) }
+# Days from 1970 to this date
+fn days(y, m, d) {
+    if m < 3 { y -= 1 m += 12 }
+    return 365 * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + d - 1 - 719468
+}

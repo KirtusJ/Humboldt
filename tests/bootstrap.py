@@ -31,7 +31,7 @@ for e in sys.argv[1:]:
         r = run(open(d + '/first', 'rb').read(), load('make.hn'))
         if r[:len(load('make.hb'))] != load('make.hb'): sys.exit(f'{e}: the second compiler leads to another make.hb')
         parts = []
-        for name, setup in (('eh02', b'\0\1\0'), ('humboldt', b'\xff\x82\0'), ('x64', b'\0\2\0'), ('make', b'\0\1\0')):
+        for name, setup in (('eh02', b'\0\1\0'), ('humboldt', b'\xff\x82\0'), ('x64', b'\0\2\0'), ('make', b'\0\x82\0')):
             b = make(name); parts += [run(load('x64.hb'), b, setup), b]
         parts += [load('page.txt'), load('help.txt')]
         archive = struct.pack('<I', len(parts)) + b''.join(struct.pack('<I', len(b)) + b for b in parts); build = make('build')

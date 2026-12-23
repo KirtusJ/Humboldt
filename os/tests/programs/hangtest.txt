@@ -1,0 +1,3 @@
+# In place of the network: hears one message and then loops for ever, to see whether it is replaced
+use os
+fn main() { serve(NET) wait(now() + 3 * SECOND) loop { } }

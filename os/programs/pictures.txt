@@ -1,0 +1,76 @@
+# Pictures: look at one. PNG, JPEG, BMP, PPM and icons.
+use os, gui, picture, desk, words, files
+const S_P = 0
+const S_NAME = 1
+const S_SCALE = 2       # percent, or 0: as large as the window
+const S_X = 3
+const S_Y = 4
+const S_SAYS = 5
+fn main(name) {
+    g = ui("Pictures", 720, 520, 0)
+    s = list(8)
+    s[S_P] = nil
+    s[S_SCALE] = 0
+    s[S_X] = 0
+    s[S_Y] = 0
+    s[S_SAYS] = "Open a picture"
+    if kind(name) == 2 { look(g, s, name) }
+    while step(g, EVER) { view(g, s) }
+}
+fn look(g, s, name) {
+    d = read(name)
+    s[S_SAYS] = "This cannot be read"
+    if kind(d) != 2 { return 0 }
+    ask(SCREEN | TITLE << 8, g[G_WINDOW], name, nil)
+    if kind(s[S_P]) == 3 { drop(s[S_P][C_BUF]) }
+    s[S_P] = nil
+    p = picture_of(d, tint(g, T_PAPER))
+    s[S_SAYS] = "This kind of picture is not known here"
+    if kind(p) != 3 { return 0 }
+    # kept outside of what is released
+    b = sheet(len(p[C_BUF]))
+    if kind(b) == 0 { s[S_SAYS] = "This picture is too large" return 0 }
+    paste(b, 0, p[C_BUF])
+    s[S_P] = canvas(b, bw(p[C_SIZE]), bw(p[C_SIZE]), bh(p[C_SIZE]))
+    s[S_SCALE] = 0
+}
+fn view(g, s) {
+    blank(g, mix(tint(g, T_PAPER), tint(g, T_INK), 24))
+    c = g[G_C]
+    r = box(0, 46, g[G_WIDE], g[G_HIGH] - 46)
+    p = s[S_P]
+    if kind(p) == 3 {
+        w = bw(p[C_SIZE])
+        h = bh(p[C_SIZE])
+        k = s[S_SCALE]
+        if k == 0 { k = smaller(smaller((bw(r) - 20) * 100 / w, (bh(r) - 20) * 100 / h), 100) k = larger(k, 1) }
+        z = wheel(g, r)
+        if z != 0 { k = larger(5, smaller(800, k - z * larger(k / 8, 2))) s[S_SCALE] = k }
+        a = larger(w * k / 100, 1)
+        b = larger(h * k / 100, 1)
+        if held(g, r) and g[G_EVENT] == E_MOVE { s[S_X] = s[S_X] + g[G_X] - g[23] s[S_Y] = s[S_Y] + g[G_Y] - g[22] }
+        g[23] = g[G_X]
+        g[22] = g[G_Y]
+        if a <= bw(r) { s[S_X] = 0 }
+        if b <= bh(r) { s[S_Y] = 0 }
+        s[S_X] = larger(smaller(s[S_X], larger(0, (a - bw(r)) / 2)), 0 - larger(0, (a - bw(r)) / 2))
+        s[S_Y] = larger(smaller(s[S_Y], larger(0, (b - bh(r)) / 2)), 0 - larger(0, (b - bh(r)) / 2))
+        o = c[C_CLIP]
+        c[C_CLIP] = r
+        scaled(c, p, box((bw(r) - a) / 2 + s[S_X], 46 + (bh(r) - b) / 2 + s[S_Y], a, b))
+        c[C_CLIP] = o
+    } else { centred(c, r, s[S_SAYS], tint(g, T_FAINT)) }
+    bar(g, s, p, c)
+    show(g)
+}
+fn bar(g, s, p, c) {
+    fill(c, box(0, 0, g[G_WIDE], 45), tint(g, T_SHADE))
+    fill(c, box(0, 45, g[G_WIDE], 1), tint(g, T_LINE))
+    face(g, SANS | 14 << 8)
+    if button(g, box(10, 8, 64, 30), "Open") or command(g, 'o') { n = ask(DESK | CHOOSE << 8, 0, "/pictures/", nil) if kind(n) == 2 { look(g, s, n) } again(g) }
+    if kind(p) != 3 { return 0 }
+    if button(g, box(82, 8, 60, 30), "Fit") { s[S_SCALE] = 0 again(g) }
+    if button(g, box(148, 8, 60, 30), "100%") { s[S_SCALE] = 100 again(g) }
+    t = join4(decimal(bw(p[C_SIZE])), " \xc3\x97 ", decimal(bh(p[C_SIZE])), "")
+    text(c, xy(g[G_WIDE] - 14 - width(c, t), 28), t, tint(g, T_FAINT))
+}

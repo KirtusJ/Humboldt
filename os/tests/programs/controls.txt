@@ -1,0 +1,25 @@
+use gui
+fn main() {
+    g = ui("A sample", 460, 320, 0)
+    s = list(4)
+    s[0] = line_of("Alexander", 200)
+    s[1] = 0
+    s[2] = 1
+    s[3] = 0
+    while step(g, EVER) { picture(g, s) }
+}
+fn picture(g, s) {
+    clear(g)
+    c = g[G_C]
+    face(g, SERIF | 28 << 8)
+    text(c, xy(24, 44), "Controls", tint(g, T_SEA))
+    face(g, SANS | 15 << 8)
+    if field(g, box(24, 64, 240, 32), s[0], "a name") { log(line_text(s[0])) }
+    if button(g, box(24, 112, 100, 32), "Count") { s[1] = s[1] + 1 again(g) }
+    if main_button(g, box(136, 112, 128, 32), "Dark or light") { t = ask(SCREEN | THEME << 8, nil, nil, nil) ask(SCREEN | THEME << 8, t[0] == 0xf0, nil, nil) }
+    left(c, box(280, 112, 100, 32), decimal(s[1]), tint(g, T_INK))
+    if toggle(g, box(24, 160, 40, 30), s[2]) { s[2] = not s[2] again(g) }
+    r = choice(g, box(24, 208, 300, 32), "Sea\0Forest\0Snow\0", s[3])
+    if r >= 0 { s[3] = r again(g) }
+    show(g)
+}

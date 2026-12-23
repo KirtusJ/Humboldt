@@ -1,0 +1,15 @@
+# All primes below 100, or below another number: run primes.txt =2000
+fn main(n) {
+    if kind(n) == 0 { n = "100" }
+    n = number(n)
+    if n < 2 or n > 10000000 { put("Give a number from 2 to 10000000, like =200\n") return 1 }
+    sieve = bytes(n)
+    for i in 2 .. n {
+        if sieve[i] { continue }
+        put(decimal(i), " ")
+        k = i * i
+        while k < n { sieve[k] = 1 k += i }
+    }
+    put("\n")
+    return 0
+}

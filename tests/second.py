@@ -187,10 +187,12 @@ class Machine:
                     s.mem[o.at + j] = v
                 else:
                     if type(v) in (Bytes, List) and v.store is None and v.at > o.at:
+                        first = s.top
                         for z in reversed(range(len(s.stack))):
                             s.spend(1)
                             if s.stack[z] <= o.at: break
-                            if s.stack[z] <= v.at: s.stack[z] = s.top
+                            if s.stack[z] <= v.at: s.stack[z] = first
+                            else: first = s.stack[z]
                     s.kinds[o.at][j] = v
             elif b in (0xa2, 0xa3):
                 o, v = obj(y), num(c); j = num(x) if b == 0xa3 else 0; s.spend(1); inside(o.n, j, 0)

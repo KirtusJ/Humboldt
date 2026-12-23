@@ -1,0 +1,1087 @@
+# The screen: windows, pointer and keyboard. Programs draw into sheets of their own, and this puts them together.
+use os, draw, font, screen
+const S_CANVAS = 0      # everything is put together here first
+const S_FRONT = 1       # what can be seen
+const S_WIN = 2         # 32 windows, 128 bytes each
+const S_SHEETS = 3
+const S_TITLES = 4      # 48 bytes each
+const S_ORDER = 5       # from behind to front, one byte each
+const S_N = 6           # numbers, see below
+const S_EVENTS = 7      # 64 events for each process, and 16 bytes: how many came, how many went
+const S_WAITS = 8       # for each process: token, until
+const S_FONTS = 9       # up to 32: what lib/font.txt knows of them
+const S_COLOURS = 10
+const S_DAMAGE = 11     # 16 boxes
+const S_POINTERS = 12   # shapes, 32 x 32 points of 2 bytes: outline, inside
+const S_SHADOW = 13     # how dark it is at a distance, by its square
+const S_CLIP = 14       # what was copied: a list of sheet, length
+const S_LAYOUT = 15     # characters of the keys
+const S_WAITERS = 16    # tokens that wait until all is to be seen
+const S_FACES = 17      # font files
+
+const WIN = 128
+const W_USED = 0
+const W_OWNER = 8
+const W_FLAGS = 16
+const W_BOX = 24        # of what the program draws
+const W_STATE = 32      # 1 hidden, 2 large
+const W_OLD = 40        # its box before that
+const W_POINTER = 48
+const BAR = 34          # height of a title
+const ROUND = 9
+
+const N_X = 0           # the pointer
+const N_Y = 8
+const N_BUTTONS = 16
+const N_KEYS = 24       # shift and the like
+const N_FOCUS = 32
+const N_HELD = 40       # the window that gets the mouse while a button is down, or -1
+const N_OVER = 48       # the window under the pointer
+const N_DAMAGED = 56    # how many boxes
+const N_DRAG = 64       # 0 no, 1 move, or edges << 1
+const N_DRAGX = 72      # where it began
+const N_DRAGY = 80
+const N_DRAGBOX = 88
+const N_LASTCLICK = 96
+const N_LASTX = 104
+const N_FLASH = 112     # when everything was put on the screen last
+const N_HOT = 120       # button of a title under the pointer: window << 8 | 1 to 3
+const N_WAITERS = 128
+const N_SHAPE = 136
+const N_THEME = 144
+const N_WIDE = 152
+const N_HIGH = 160
+const N_SWAP = 168      # red comes first on this screen
+const N_ALONE = 176     # the key for the menu is down and nothing else was pressed
+const N_CAPS = 184
+
+data LIGHT = f0 f7 fa 00 dc e9 ef 00 b8 ca d3 00 2f 2b 1d 00 7c 7a 6c 00 7a 61 17 00 ff ff ff 00 e6 e2 cc 00 ff ff ff 00 4a 7a 4f 00 24 7f b9 00 35 4b b3 00 2c 26 14 00 ea f2 f5 00 00 00 00 00 00 00 00 00
+data DARK = 20 1d 15 00 2b 27 1d 00 46 40 32 00 d8 e4 e9 00 a3 a1 93 00 be a6 4f 00 18 15 0c 00 4f 45 23 00 19 16 0f 00 80 b5 8d 00 51 a6 dd 00 5f 7a e0 00 18 15 0e 00 ea f2 f5 00 00 00 00 00 00 00 00 00
+# Keys 0 to 57, without and with shift
+data US = "\0\0\x31234567890-=\0\0qwertyuiop[]\0\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 "
+data USUP = "\0\0!@#$%^&*()_+\0\0QWERTYUIOP{}\0\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 "
+data UK = "\0\0\x31234567890-=\0\0qwertyuiop[]\0\0asdfghjkl;'`\0#zxcvbnm,./\0*\0 "
+data UKUP = "\0\0!\"\xa3$%^&*()_+\0\0QWERTYUIOP{}\0\0ASDFGHJKL:@\xac\0~ZXCVBNM<>?\0*\0 "
+data DE = "\0\0\x31234567890\xdf\xb4\0\0qwertzuiop\xfc+\0\0asdfghjkl\xf6\xe4^\0#yxcvbnm,.-\0*\0 "
+data DEUP = "\0\0!\"\xa7$%&/()=?`\0\0QWERTZUIOP\xdc*\0\0ASDFGHJKL\xd6\xc4\xb0\0'YXCVBNM;:_\0*\0 "
+
+fn main() {
+    s = list(20)
+    begin_screen(s)
+    serve(SCREEN)
+    loop { turn(s) }
+}
+fn num(s, i) { return get8(s[S_N], i) }
+fn put_num(s, i, v) { set8(s[S_N], i, v) }
+fn fact(i) { return host(5, 20, i) }
+fn begin_screen(s) {
+    w = fact(1) & 0xffffffff
+    h = fact(1) >> 32
+    wide = fact(2) & 0xffffffff
+    back = sheet(w * h * 4)
+    c = canvas(back, w, w, h)
+    s[S_CANVAS] = c
+    s[S_FRONT] = canvas(host(5, 17, fact(0), wide * h * 4, 5), wide, w, h)
+    s[S_WIN] = bytes(32 * WIN)
+    s[S_SHEETS] = list(32)
+    s[S_TITLES] = bytes(32 * 48)
+    s[S_ORDER] = bytes(33)
+    s[S_N] = bytes(256)
+    s[S_EVENTS] = bytes(64 * 528)
+    s[S_WAITS] = bytes(64 * 16)
+    s[S_FONTS] = list(32)
+    c[C_MORE] = s[S_FONTS]
+    s[S_COLOURS] = LIGHT
+    s[S_DAMAGE] = bytes(16 * 8)
+    s[S_WAITERS] = bytes(64 * 8)
+    s[S_CLIP] = list(2)
+    s[S_LAYOUT] = bytes(4 * 64)
+    put_num(s, N_WIDE, w)
+    put_num(s, N_HIGH, h)
+    put_num(s, N_SWAP, fact(2) >> 32 == 0)
+    put_num(s, N_X, w / 2)
+    put_num(s, N_Y, h / 2)
+    put_num(s, N_FOCUS, -1)
+    put_num(s, N_HELD, -1)
+    put_num(s, N_OVER, -1)
+    layout(s, 0)
+    f = list(4)
+    for i in 0 .. 4 { f[i] = host(5, 12, face(i), 0) }
+    s[S_FACES] = f
+    shadow(s)
+    shapes(s)
+    use_font(s, 1 | 14 << 8)
+    fill(c, c[C_SIZE], 0x14262c)
+    spoil(s, c[C_SIZE])
+}
+fn face(i) {
+    if i == 0 { return "sans" }
+    if i == 1 { return "bold" }
+    if i == 2 { return "mono" }
+    return "serif"
+}
+fn colour(s, i) { return get4(s[S_COLOURS], i * 4) }
+
+# ---- One message, or time to show what has changed
+fn turn(s) {
+    until = 0
+    if num(s, N_DAMAGED) == 0 and num(s, N_WAITERS) == 0 { until = soonest(s) }
+    m = wait(until)
+    if kind(m) == 0 {
+        flush(s)
+        late(s)
+        return 0
+    }
+    w = what(m)
+    if w == -2 { return gone(s, arg(m, 0)) }
+    if w < 0 { return 0 }
+    answer(s, m, w)
+}
+fn soonest(s) {
+    t = -1
+    w = s[S_WAITS]
+    for i in 0 .. 64 { if get8(w, i * 16) != 0 { u = get8(w, i * 16 + 8) if u > 0 { if t < 0 or u < t { t = u } } } }
+    return t
+}
+# Those who waited for an event until now get nil.
+fn late(s) {
+    t = now()
+    w = s[S_WAITS]
+    for i in 0 .. 64 { if get8(w, i * 16) != 0 { u = get8(w, i * 16 + 8) if u >= 0 and u <= t { host(5, 3, get8(w, i * 16), nil) set8(w, i * 16, 0) } } }
+}
+fn answer(s, m, w) {
+    a = arg(m, 0)
+    b = arg(m, 1)
+    if w == EVENT { return event(s, m, a) }
+    if w == INPUT {
+        reply(m, 1)
+        if get8(m, 56) & DEVICES { came(s, a, b) }
+        return 0
+    }
+    if w == OPEN { return reply(m, open(s, m)) }
+    boss = get8(m, 56) & SEES != 0
+    if w == COPY or w == PASTE {
+        # Only the program the person is using
+        i = num(s, N_FOCUS)
+        if not boss { if i < 0 { return reply(m, "") } if get8(s[S_WIN], i * WIN + W_OWNER) != get8(m, 0) { return reply(m, "") } }
+        if w == COPY { return reply(m, clip_in(s, a)) }
+    }
+    if w == PASTE {
+        l = s[S_CLIP]
+        if kind(l[0]) == 0 { return reply(m, "") }
+        return reply(m, l[0][0 : l[1]])
+    }
+    if w == FONT { return lend_font(s, m, a) }
+    if w == LETTER {
+        a = int(m, 0)
+        b = int(m, 1)
+        f = s[S_FONTS][a & 31]
+        if kind(f) != 3 or b < 0 or b >> 2 >= 0x3000 { return reply(m, nil) }
+        return reply(m, letter(f, b >> 2, b & 3))
+    }
+    if w == THEME { if not boss or kind(a) != 1 { a = nil } return theme(s, m, a) }
+    if w == WINDOWS { if not boss { return reply(m, nil) } return reply(m, windows(s)) }
+    if w == WIDTH { return reply(m, num(s, N_WIDE) | num(s, N_HIGH) << 16) }
+    if w == LAYOUT { if boss and kind(a) == 1 { layout(s, a) } return reply(m, 1) }
+    if w == COPYOF { if boss { return lend_to_read(m, s[S_CANVAS][C_BUF]) } return reply(m, nil) }
+    # The rest is about a window of whoever asks, or of anybody for those who see all.
+    if kind(a) != 1 { return reply(m, nil) }
+    if a < 0 or a > 31 { return reply(m, nil) }
+    r = a * WIN
+    if get8(s[S_WIN], r + W_USED) == 0 { return reply(m, nil) }
+    if get8(s[S_WIN], r + W_OWNER) != get8(m, 0) and not boss { return reply(m, nil) }
+    if w == SHOW { return show(s, m, a) }
+    if w == PICTURE { return lend(m, s[S_SHEETS][a]) }
+    if w == CLOSE { close(s, a) return reply(m, 1) }
+    if w == TITLE { name(s, a, b) spoil(s, outer(s, a)) return reply(m, 1) }
+    if w == POINTER { set8(s[S_WIN], r + W_POINTER, int(m, 1) & 1) reshape(s) return reply(m, 1) }
+    if w == PLACE { place_window(s, a, b, int(m, 2)) return reply(m, 1) }
+    return reply(m, nil)
+}
+
+# ---- Windows
+fn wbox(s, i) { return get8(s[S_WIN], i * WIN + W_BOX) }
+fn flags(s, i) { return get8(s[S_WIN], i * WIN + W_FLAGS) }
+fn hidden(s, i) { return get8(s[S_WIN], i * WIN + W_STATE) & 1 }
+# With its frame
+fn body(s, i) {
+    b = wbox(s, i)
+    if flags(s, i) & ROUND_ { return inner(b, -1) }
+    if flags(s, i) & BARE { return b }
+    return box(bx(b) - 1, by(b) - BAR, bw(b) + 2, bh(b) + BAR + 1)
+}
+# With its shadow
+fn outer(s, i) {
+    b = body(s, i)
+    if flags(s, i) & (BARE | ROUND_) == BARE { return b }
+    return box(bx(b) - 24, by(b) - 18, bw(b) + 48, bh(b) + 48)
+}
+fn open(s, m) {
+    v = arg(m, 0)
+    if kind(v) != 1 { return nil }
+    # A window that hides the bar, or looks like it, is not for everybody.
+    t = s[S_WIN]
+    i = 0
+    if get8(m, 56) & SEES == 0 {
+        v = v & -1 - ((ABOVE | BELOW) << 32)
+        # and the last six are for the desk
+        n = 0
+        for k in 0 .. 32 { n += get8(t, k * WIN) != 0 }
+        if n > 25 { return nil }
+    }
+    while i < 32 { if get8(t, i * WIN) == 0 { break } i += 1 }
+    if i == 32 { return nil }
+    wide = num(s, N_WIDE)
+    high = num(s, N_HIGH)
+    b = sheet(wide * high * 4)
+    if kind(b) == 0 { return nil }
+    # paper, until its program has drawn something
+    n = colour(s, T_PAPER)
+    if v >> 32 & BELOW { n = 0x14262c }
+    set8(b, 0, n | n << 32)
+    n = 8
+    while n < len(b) { paste(b, n, b[0 : smaller(n, len(b) - n)]) n += n }
+    s[S_SHEETS][i] = b
+    r = i * WIN
+    paste(t, r, bytes(WIN))
+    set8(t, r, 1)
+    set8(t, r + W_OWNER, get8(m, 0))
+    set8(t, r + W_FLAGS, v >> 32 & 255)
+    w = smaller(larger(v & 0xffff, 40), wide)
+    h = smaller(larger(v >> 16 & 0xffff, 1), high)
+    p = arg(m, 2)
+    if kind(p) != 1 { p = somewhere(s, w, h) }
+    set8(t, r + W_BOX, on_screen(s, box(bx(p), by(p), w, h), flags(s, i)))
+    name(s, i, arg(m, 1))
+    insert(s, i)
+    # what the desk only shows for a moment does not take the keys
+    if v >> 32 & BELOW == 0 and v >> 32 & (ABOVE | POPUP) != ABOVE { focus(s, i) }
+    spoil(s, outer(s, i))
+    changed(s)
+    return i
+}
+# A place for a new window: a little further than the last one
+fn somewhere(s, w, h) {
+    k = num(s, N_FLASH) >> 8 & 0
+    for i in 0 .. 32 { if get8(s[S_WIN], i * WIN) != 0 { if flags(s, i) & BARE == 0 { k += 1 } } }
+    x = (num(s, N_WIDE) - w) / 2 + k % 5 * 36 - 60
+    y = (num(s, N_HIGH) - h) / 2 + k % 4 * 32 - 20
+    if x + w > num(s, N_WIDE) - 8 { x = num(s, N_WIDE) - 8 - w }
+    if y + h > num(s, N_HIGH) - 8 { y = num(s, N_HIGH) - 8 - h }
+    return box(larger(x, 4), larger(y, BAR + 34), 0, 0)
+}
+fn name(s, i, b) {
+    if kind(b) != 2 { b = "" }
+    paste(s[S_TITLES], i * 48, bytes(48))
+    if len(b) > 47 { b = b[0 : 47] }
+    paste(s[S_TITLES], i * 48, b)
+    changed(s)
+}
+fn title(s, i) { t = s[S_TITLES] return t[i * 48 : find(t, 0, i * 48)] }
+# Its place in the order: above those of its kind and those below
+fn insert(s, i) {
+    o = s[S_ORDER]
+    n = o[32]
+    at = n
+    while at > 0 { if rank(s, o[at - 1]) <= rank(s, i) { break } o[at] = o[at - 1] at -= 1 }
+    o[at] = i
+    o[32] = n + 1
+}
+fn rank(s, i) {
+    f = flags(s, i)
+    if f & BELOW { return 0 }
+    if f & POPUP { return 3 }
+    if f & ABOVE { return 2 }
+    return 1
+}
+fn take_out(s, i) {
+    o = s[S_ORDER]
+    n = o[32]
+    k = find(o, i, 0)
+    if k >= n { return 0 }
+    while k < n - 1 { o[k] = o[k + 1] k += 1 }
+    o[32] = n - 1
+}
+fn focus(s, i) {
+    o = num(s, N_FOCUS)
+    if o == i { return 0 }
+    put_num(s, N_FOCUS, i)
+    if o >= 0 { post(s, o, E_FOCUS) spoil(s, body(s, o)) }
+    if i >= 0 {
+        post(s, i, E_FOCUS | 1 << 40)
+        take_out(s, i)
+        insert(s, i)
+        set8(s[S_WIN], i * WIN + W_STATE, get8(s[S_WIN], i * WIN + W_STATE) & -2)
+        spoil(s, outer(s, i))
+    }
+    changed(s)
+}
+# The frontmost window that can have the keys, other than i
+fn next_front(s, i) {
+    o = s[S_ORDER]
+    n = o[32]
+    while n > 0 {
+        n -= 1
+        k = o[n]
+        if k != i and not hidden(s, k) and flags(s, k) & (BELOW | ABOVE) == 0 { return k }
+    }
+    return -1
+}
+fn close(s, i) {
+    spoil(s, outer(s, i))
+    take_out(s, i)
+    set8(s[S_WIN], i * WIN, 0)
+    drop(s[S_SHEETS][i])
+    s[S_SHEETS][i] = nil
+    if num(s, N_HELD) == i { put_num(s, N_HELD, -1) put_num(s, N_DRAG, 0) }
+    if num(s, N_OVER) == i { put_num(s, N_OVER, -1) }
+    if num(s, N_FOCUS) == i { put_num(s, N_FOCUS, -1) focus(s, next_front(s, i)) }
+    changed(s)
+}
+# Processes ended: mask m. Their windows go too.
+fn gone(s, m) {
+    for i in 0 .. 32 { if get8(s[S_WIN], i * WIN) != 0 { if m >> (get8(s[S_WIN], i * WIN + W_OWNER) & 255) & 1 { close(s, i) } } }
+    for p in 0 .. 64 { if m >> p & 1 {
+        set8(s[S_WAITS], p * 16, 0)
+        set8(s[S_WAITS], p * 16 + 8, 0)
+        set8(s[S_EVENTS], p * 528, 0)
+        set8(s[S_EVENTS], p * 528 + 8, 0)
+    } }
+}
+fn place_window(s, i, b, how) {
+    r = i * WIN
+    t = s[S_WIN]
+    spoil(s, outer(s, i))
+    if how == HIDE {
+        set8(t, r + W_STATE, get8(t, r + W_STATE) | 1)
+        if num(s, N_FOCUS) == i { put_num(s, N_FOCUS, -1) focus(s, next_front(s, i)) }
+        changed(s)
+        return 0
+    }
+    if how == RAISE {
+        if num(s, N_FOCUS) == i and not hidden(s, i) { return place_window(s, i, 0, HIDE) }
+        focus(s, i)
+        return 0
+    }
+    if how == LARGE { return enlarge(s, i) }
+    if how == ASKCLOSE { return post(s, i, E_CLOSE) }
+    if kind(b) != 1 { return 0 }
+    resize(s, i, b)
+}
+# Box b, no larger than the screen, and with some of it on it
+fn on_screen(s, b, f) {
+    least = 1
+    # round corners need some height
+    if f & (BARE | ROUND_) != BARE { least = 24 }
+    w = smaller(larger(bw(b), 40), num(s, N_WIDE))
+    h = smaller(larger(bh(b), least), num(s, N_HIGH))
+    return box(larger(50 - w, smaller(bx(b), num(s, N_WIDE) - 50)), larger(0, smaller(by(b), num(s, N_HIGH) - 10)), w, h)
+}
+fn resize(s, i, b) {
+    o = wbox(s, i)
+    b = on_screen(s, b, flags(s, i))
+    if b == o { return 0 }
+    spoil(s, outer(s, i))
+    set8(s[S_WIN], i * WIN + W_BOX, b)
+    spoil(s, outer(s, i))
+    if bw(b) != bw(o) or bh(b) != bh(o) { post(s, i, E_SIZE | bw(b) << 8 | bh(b) << 24) }
+}
+# The part of the screen the bar at the top leaves
+fn usable(s) {
+    y = 0
+    for i in 0 .. 32 { if get8(s[S_WIN], i * WIN) != 0 { if flags(s, i) & (ABOVE | POPUP) == ABOVE { b = wbox(s, i) if by(b) == 0 { y = larger(y, bh(b)) } } } }
+    return box(0, y, num(s, N_WIDE), num(s, N_HIGH) - y)
+}
+fn enlarge(s, i) {
+    t = s[S_WIN]
+    r = i * WIN
+    if flags(s, i) & FIXED { return 0 }
+    if get8(t, r + W_STATE) & 2 {
+        set8(t, r + W_STATE, get8(t, r + W_STATE) & -3)
+        return resize(s, i, get8(t, r + W_OLD))
+    }
+    set8(t, r + W_OLD, wbox(s, i))
+    set8(t, r + W_STATE, get8(t, r + W_STATE) | 2)
+    b = usable(s)
+    resize(s, i, box(0, by(b) + BAR, bw(b), bh(b) - BAR))
+}
+fn windows(s) {
+    o = bytes(32 * 64)
+    n = 0
+    for i in 0 .. 32 {
+        if get8(s[S_WIN], i * WIN) == 0 { continue }
+        if flags(s, i) & BARE { continue }
+        o[n] = i
+        o[n + 1] = flags(s, i)
+        o[n + 2] = hidden(s, i) | (num(s, N_FOCUS) == i) << 1
+        set4(o, n + 4, get8(s[S_WIN], i * WIN + W_OWNER) & 255)
+        paste(o, n + 8, title(s, i))
+        n += 64
+    }
+    return o[0 : n]
+}
+# The program behind all others shows the list of windows. It hears of changes.
+fn changed(s) { to_desk(s, E_WINDOWS) }
+fn to_desk(s, e) { o = s[S_ORDER] if o[32] > 0 { if flags(s, o[0]) & BELOW { post(s, o[0], e) } } }
+fn show(s, m, i) {
+    b = arg(m, 1)
+    w = wbox(s, i)
+    if kind(b) != 1 { b = box(0, 0, bw(w), bh(w)) }
+    if not hidden(s, i) { spoil(s, moved(common(b, box(0, 0, bw(w), bh(w))), bx(w), by(w))) }
+    if int(m, 2) == 1 {
+        n = num(s, N_WAITERS)
+        set8(s[S_WAITERS], n * 8, get8(m, 0))
+        put_num(s, N_WAITERS, n + 1)
+        return 0
+    }
+    return reply(m, 1)
+}
+fn clip_in(s, a) {
+    if kind(a) != 2 { return nil }
+    l = s[S_CLIP]
+    if kind(l[0]) == 2 { drop(l[0]) }
+    l[0] = nil
+    if len(a) == 0 { return 1 }
+    b = sheet(len(a))
+    if kind(b) == 0 { return nil }
+    paste(b, 0, a)
+    l[0] = b
+    l[1] = len(a)
+    return 1
+}
+fn theme(s, m, a) {
+    if kind(a) == 1 { if a != num(s, N_THEME) {
+        put_num(s, N_THEME, a)
+        if a == 1 { s[S_COLOURS] = DARK } else { s[S_COLOURS] = LIGHT }
+        for i in 0 .. 32 { if get8(s[S_WIN], i * WIN) != 0 { post(s, i, E_THEME) } }
+        spoil(s, s[S_CANVAS][C_SIZE])
+    } }
+    return reply(m, s[S_COLOURS])
+}
+
+# ---- Fonts
+# The place of font a (which | size << 8) in the list
+fn use_font(s, a) {
+    l = s[S_FONTS]
+    size = a >> 8 & 255
+    if size < 6 { size = 6 }
+    if size > 120 { size = 120 }
+    which = a & 3
+    for i in 0 .. 32 {
+        if kind(l[i]) == 0 { break }
+        if l[i][F_FILE] == s[S_FACES][which] { if get4(l[i][F_SHEET], 0) == size { return i } }
+    }
+    if i == 31 { return 0 }
+    b = sheet(F_SIZE)
+    l[i] = font(s[S_FACES][which], size, b)
+    set4(b, 16, i)
+    s[S_CANVAS][C_FONTS][i] = b
+    return i
+}
+fn lend_font(s, m, a) {
+    if kind(a) != 1 { return reply(m, nil) }
+    return lend_to_read(m, s[S_FONTS][use_font(s, a)][F_SHEET])
+}
+fn missing(c, i, v) { return letter(c[C_MORE][i], v >> 2, v & 3) }
+
+# ---- Events
+# Event e for window i goes to its program, or waits there.
+fn post(s, i, e) {
+    if i < 0 { return 0 }
+    e = e | i << 56
+    p = get8(s[S_WIN], i * WIN + W_OWNER) & 255
+    w = s[S_WAITS]
+    if get8(w, p * 16) != 0 {
+        host(5, 3, get8(w, p * 16), e)
+        set8(w, p * 16, 0)
+        return 0
+    }
+    q = s[S_EVENTS]
+    r = p * 528
+    came_ = get8(q, r)
+    went = get8(q, r + 8)
+    # Some want to be told that there is something, and ask then.
+    if came_ == went and get8(w, p * 16 + 8) == -2 { host(5, 25, get8(s[S_WIN], i * WIN + W_OWNER), 1) }
+    if came_ > went {
+        # only the last of several movements or sizes counts
+        l = get8(q, r + 16 + (came_ - 1) % 64 * 8)
+        if l & 255 == e & 255 and l >> 56 == e >> 56 and (e & 255 == E_MOVE or e & 255 == E_SIZE or e & 255 == E_WINDOWS) {
+            set8(q, r + 16 + (came_ - 1) % 64 * 8, e)
+            return 0
+        }
+        if came_ - went == 64 { return 0 }
+    }
+    set8(q, r + 16 + came_ % 64 * 8, e)
+    set8(q, r, came_ + 1)
+}
+fn event(s, m, until) {
+    p = get8(m, 0) & 255
+    q = s[S_EVENTS]
+    r = p * 528
+    went = get8(q, r + 8)
+    if int(m, 0) == -2 {
+        set8(s[S_WAITS], p * 16 + 8, -2)
+        if get8(q, r) > went { host(5, 25, get8(m, 0), 1) }
+        return reply(m, nil)
+    }
+    if get8(q, r) > went {
+        set8(q, r + 8, went + 1)
+        return reply(m, get8(q, r + 16 + went % 64 * 8))
+    }
+    if kind(until) != 1 { until = -1 }
+    if until == 0 { return reply(m, nil) }
+    set8(s[S_WAITS], p * 16, get8(m, 0))
+    set8(s[S_WAITS], p * 16 + 8, until)
+}
+
+# ---- What the drivers tell. 1: a key, b: its number | 256 if it goes up. 2: the mouse moved, b: x | y << 16 | wheel << 32,
+# each + 0x8000, | buttons << 48. 3: the same, but x and y are places on a surface 32768 wide and high
+fn came(s, a, b) {
+    if kind(b) != 1 { return 0 }
+    if a == 1 { return key(s, b & 255, b >> 8 & 1) }
+    x = num(s, N_X)
+    y = num(s, N_Y)
+    if a == 2 { x += (b & 0xffff) - 0x8000 y += (b >> 16 & 0xffff) - 0x8000 }
+    else { x = (b & 0xffff) * num(s, N_WIDE) >> 15 y = (b >> 16 & 0xffff) * num(s, N_HIGH) >> 15 }
+    x = larger(0, smaller(x, num(s, N_WIDE) - 1))
+    y = larger(0, smaller(y, num(s, N_HIGH) - 1))
+    if x != num(s, N_X) or y != num(s, N_Y) { move_pointer(s, x, y) moved_to(s) }
+    old = num(s, N_BUTTONS)
+    n = b >> 48 & 7
+    put_num(s, N_BUTTONS, n)
+    for i in 0 .. 3 { if (old ^ n) >> i & 1 { if n >> i & 1 { press(s, i + 1) } else { lift(s, i + 1) } } }
+    w = (b >> 32 & 0xffff) - 0x8000
+    if w != 0 { i = num(s, N_OVER) if i >= 0 { post(s, i, at_pointer(s, i, E_WHEEL) | larger(1, smaller(255, 128 + w)) << 40) } }
+}
+fn at_pointer(s, i, e) {
+    b = wbox(s, i)
+    return e | (num(s, N_X) - bx(b) & 0xffff) << 8 | (num(s, N_Y) - by(b) & 0xffff) << 24 | num(s, N_KEYS) << 48
+}
+fn pointer_box(s) { return box(num(s, N_X) - 12, num(s, N_Y) - 12, 32, 32) }
+fn move_pointer(s, x, y) {
+    a = pointer_box(s)
+    put_num(s, N_X, x)
+    put_num(s, N_Y, y)
+    b = pointer_box(s)
+    if common(a, b) != 0 { present(s, around(a, b)) } else { present(s, a) present(s, b) }
+}
+# The window under the pointer, or -1
+fn window_at(s) {
+    o = s[S_ORDER]
+    n = o[32]
+    while n > 0 {
+        n -= 1
+        b = body(s, o[n])
+        # the edge can be taken a little outside
+        if flags(s, o[n]) & (BARE | FIXED) == 0 { b = inner(b, -4) }
+        if not hidden(s, o[n]) and within(b, num(s, N_X), num(s, N_Y)) { return o[n] }
+    }
+    return -1
+}
+fn moved_to(s) {
+    if num(s, N_DRAG) != 0 { return drag(s) }
+    i = num(s, N_HELD)
+    if i >= 0 { return post(s, i, at_pointer(s, i, E_MOVE | num(s, N_BUTTONS) << 40)) }
+    i = window_at(s)
+    o = num(s, N_OVER)
+    if o != i {
+        put_num(s, N_OVER, i)
+        if o >= 0 { post(s, o, E_LEAVE) }
+    }
+    hot(s, i)
+    reshape(s)
+    if i >= 0 { if within(wbox(s, i), num(s, N_X), num(s, N_Y)) { post(s, i, at_pointer(s, i, E_MOVE)) } }
+}
+# Which part of its frame is under the pointer? 0 none, 1 the title, 2 4 8 16 left, right, top, bottom, 32 64 96 its buttons
+fn part_at(s, i) {
+    if flags(s, i) & BARE { return 0 }
+    x = num(s, N_X)
+    y = num(s, N_Y)
+    b = body(s, i)
+    w = wbox(s, i)
+    if within(w, x, y) and (flags(s, i) & FIXED or within(inner(w, 3), x, y)) { return 0 }
+    e = 0
+    if flags(s, i) & FIXED == 0 and get8(s[S_WIN], i * WIN + W_STATE) & 2 == 0 {
+        if x < bx(b) + 5 { e = 2 }
+        if x >= bx(b) + bw(b) - 5 { e = 4 }
+        if y < by(b) + 4 { e = e | 8 }
+        if y >= by(b) + bh(b) - 5 { e = e | 16 }
+        # corners are larger than edges
+        if e & 24 { if x < bx(b) + 16 { e = e | 2 } if x >= bx(b) + bw(b) - 16 { e = e | 4 } }
+        if e & 6 { if y >= by(b) + bh(b) - 16 { e = e | 16 } }
+    }
+    if e != 0 { return e }
+    k = (bx(b) + bw(b) - 6 - x) / 30
+    if y < by(b) + BAR and x < bx(b) + bw(b) - 6 and k < 3 { return 32 * (k + 1) }
+    return 1
+}
+fn hot(s, i) {
+    h = 0
+    if i >= 0 { p = part_at(s, i) if p >= 32 { h = i << 8 | p >> 5 } }
+    o = num(s, N_HOT)
+    if h == o { return 0 }
+    put_num(s, N_HOT, h)
+    for k in 0 .. 2 {
+        if o != 0 { if get8(s[S_WIN], (o >> 8) * WIN) != 0 { b = body(s, o >> 8) spoil(s, box(bx(b) + bw(b) - 100, by(b), 98, BAR)) } }
+        o = h
+    }
+}
+fn press(s, button) {
+    i = window_at(s)
+    # A click elsewhere ends menus.
+    for k in 0 .. 32 { if k != i { if get8(s[S_WIN], k * WIN) != 0 { if flags(s, k) & POPUP { post(s, k, E_CLOSE) } } } }
+    if i < 0 { return 0 }
+    if flags(s, i) & (BELOW | ABOVE) == 0 or flags(s, i) & POPUP { focus(s, i) }
+    t = now()
+    twice = t - num(s, N_LASTCLICK) < 400000000 and num(s, N_LASTX) == (num(s, N_X) >> 2 | num(s, N_Y) >> 2 << 16)
+    put_num(s, N_LASTX, num(s, N_X) >> 2 | num(s, N_Y) >> 2 << 16)
+    put_num(s, N_LASTCLICK, t)
+    if twice { put_num(s, N_LASTCLICK, 0) }
+    p = part_at(s, i)
+    # With the key for the menu a window can be moved anywhere.
+    if num(s, N_KEYS) & SUPER and flags(s, i) & BARE == 0 { p = 1 put_num(s, N_ALONE, 0) twice = 0 }
+    if p == 0 {
+        put_num(s, N_HELD, i)
+        return post(s, i, at_pointer(s, i, E_DOWN) | (button | twice << 4) << 40)
+    }
+    if button != 1 or p >= 32 { return 0 }
+    if p == 1 and twice { return enlarge(s, i) }
+    put_num(s, N_HELD, i)
+    put_num(s, N_DRAG, p)
+    put_num(s, N_DRAGX, num(s, N_X))
+    put_num(s, N_DRAGY, num(s, N_Y))
+    put_num(s, N_DRAGBOX, wbox(s, i))
+}
+fn lift(s, button) {
+    i = num(s, N_HELD)
+    d = num(s, N_DRAG)
+    if num(s, N_BUTTONS) == 0 { put_num(s, N_HELD, -1) put_num(s, N_DRAG, 0) }
+    if d != 0 {
+        # at the edges of the screen a window fills it, or half of it
+        if d == 1 and i >= 0 { snap(s, i) }
+        moved_to(s)
+        return 0
+    }
+    if i >= 0 { post(s, i, at_pointer(s, i, E_UP) | button << 40) moved_to(s) return 0 }
+    i = window_at(s)
+    if i < 0 or button != 1 { return 0 }
+    p = part_at(s, i) >> 5
+    if p == 1 { post(s, i, E_CLOSE) }
+    if p == 2 { enlarge(s, i) }
+    if p == 3 { place_window(s, i, 0, HIDE) }
+}
+fn drag(s) {
+    i = num(s, N_HELD)
+    if i < 0 { return 0 }
+    d = num(s, N_DRAG)
+    dx = num(s, N_X) - num(s, N_DRAGX)
+    dy = num(s, N_Y) - num(s, N_DRAGY)
+    b = num(s, N_DRAGBOX)
+    t = s[S_WIN]
+    if d == 1 {
+        if get8(t, i * WIN + W_STATE) & 2 {
+            if larger(dx, 0 - dx) + larger(dy, 0 - dy) < 8 { return 0 }
+            # A large window becomes small again when it is moved.
+            o = get8(t, i * WIN + W_OLD)
+            enlarge(s, i)
+            b = box(num(s, N_X) - bw(o) / 2, by(b), bw(o), bh(o))
+            put_num(s, N_DRAGBOX, b)
+            put_num(s, N_DRAGX, num(s, N_X))
+            dx = 0
+        }
+        return resize(s, i, box(bx(b) + dx, larger(by(b) + dy, by(usable(s)) + BAR), bw(b), bh(b)))
+    }
+    resize(s, i, stretched(b, d, dx, dy))
+}
+fn stretched(b, d, dx, dy) {
+    x = bx(b) y = by(b) w = bw(b) h = bh(b)
+    if d & 2 { dx = smaller(dx, w - 160) x += dx w -= dx }
+    if d & 4 { w = larger(w + dx, 160) }
+    if d & 8 { dy = smaller(dy, h - 80) y += dy h -= dy }
+    if d & 16 { h = larger(h + dy, 80) }
+    return box(x, y, w, h)
+}
+fn snap(s, i) {
+    if flags(s, i) & FIXED { return 0 }
+    x = num(s, N_X)
+    y = num(s, N_Y)
+    b = usable(s)
+    if y <= by(b) + 2 and num(s, N_DRAGY) - y > 8 { return enlarge(s, i) }
+    if x < 3 { half(s, i, 0) }
+    if x > num(s, N_WIDE) - 4 { half(s, i, 1) }
+}
+fn half(s, i, side) {
+    if flags(s, i) & FIXED { return 0 }
+    t = s[S_WIN]
+    b = usable(s)
+    if get8(t, i * WIN + W_STATE) & 2 == 0 { set8(t, i * WIN + W_OLD, wbox(s, i)) }
+    set8(t, i * WIN + W_STATE, get8(t, i * WIN + W_STATE) | 2)
+    resize(s, i, box(side * (bw(b) / 2) + 1, by(b) + BAR, bw(b) / 2 - 2, bh(b) - BAR - 1))
+}
+
+# ---- Keys
+fn layout(s, i) {
+    o = s[S_LAYOUT]
+    a = US b = USUP
+    if i == 1 { a = UK b = UKUP }
+    if i == 2 { a = DE b = DEUP }
+    paste(o, 0, bytes(256))
+    paste(o, 0, a)
+    paste(o, 64, b)
+    if i == 2 { o[128 + 16] = '@' o[128 + 8] = '{' o[128 + 9] = '[' o[128 + 10] = ']' o[128 + 11] = '}' o[128 + 12] = '\\' o[128 + 27] = '~' o[86] = '<' o[150] = '|' }
+}
+fn key(s, k, up_) {
+    b = 0
+    if k == 42 or k == 54 { b = SHIFT }
+    if k == 29 or k == 157 { b = CTRL }
+    if k == 56 { b = ALT }
+    if k == 184 { b = 16 }
+    if k == 219 or k == 220 { b = SUPER }
+    h = num(s, N_KEYS)
+    if b != 0 {
+        if up_ { h = h & -1 - b } else { h = h | b }
+        put_num(s, N_KEYS, h)
+        if b == SUPER {
+            if up_ and num(s, N_ALONE) { to_desk(s, E_LAUNCH) }
+            put_num(s, N_ALONE, not up_)
+        }
+        return 0
+    }
+    if up_ { return 0 }
+    put_num(s, N_ALONE, 0)
+    if k == 58 { put_num(s, N_CAPS, not num(s, N_CAPS)) return 0 }
+    i = num(s, N_FOCUS)
+    if h & ALT and k == K_TAB { return another(s) }
+    if h & ALT and k == 62 { if i >= 0 { post(s, i, E_CLOSE) } return 0 }
+    if h & SUPER and i >= 0 {
+        if k == K_UP { return enlarge(s, i) }
+        if k == K_LEFT { return half(s, i, 0) }
+        if k == K_RIGHT { return half(s, i, 1) }
+        if k == K_DOWN { return place_window(s, i, 0, HIDE) }
+    }
+    if h & SUPER { return to_desk(s, E_LAUNCH | k << 8) }
+    if i < 0 { return to_desk(s, E_KEY | k << 8 | typed(s, k, h) << 16 | (h & 15) << 48) }
+    post(s, i, E_KEY | k << 8 | typed(s, k, h) << 16 | (h & 15) << 48)
+}
+# The character of key k
+fn typed(s, k, h) {
+    o = s[S_LAYOUT]
+    if k == K_ENTER or k == 156 { return 10 }
+    if k == K_TAB { return 9 }
+    if k == K_BACK { return 8 }
+    if k == K_ESC { return 27 }
+    if k == 181 { return '/' }
+    if k > 63 {
+        # the block of numbers
+        if k >= 71 and k <= 83 { return "789-456+1230."[k - 71] }
+        if k == 86 { return o[22 + 64] }
+        return 0
+    }
+    if h & 16 and o[128 + k] != 0 { return o[128 + k] }
+    c = o[k]
+    up_ = h & SHIFT
+    if num(s, N_CAPS) { if c >= 'a' and c <= 'z' or c >= 0xe0 { up_ = not up_ } }
+    if up_ { return o[64 + k] }
+    return c
+}
+# The window that was in front before this one comes to the front.
+fn another(s) {
+    o = s[S_ORDER]
+    for n in 0 .. o[32] {
+        k = o[n]
+        if flags(s, k) & (BELOW | ABOVE) == 0 and k != num(s, N_FOCUS) { return focus(s, k) }
+    }
+}
+
+# ---- Putting it together
+# Box b has changed.
+fn spoil(s, b) {
+    b = common(b, s[S_CANVAS][C_SIZE])
+    if b == 0 { return 0 }
+    d = s[S_DAMAGE]
+    n = num(s, N_DAMAGED)
+    for i in 0 .. n {
+        o = get8(d, i * 8)
+        a = around(o, b)
+        if a == o { return 0 }
+        # one box if both together are hardly smaller
+        if bw(a) * bh(a) <= bw(o) * bh(o) + bw(b) * bh(b) + 2000 { set8(d, i * 8, a) return 0 }
+    }
+    if n == 16 { set8(d, 0, around(get8(d, 0), b)) return 0 }
+    set8(d, n * 8, b)
+    put_num(s, N_DAMAGED, n + 1)
+}
+fn flush(s) {
+    n = num(s, N_DAMAGED)
+    put_num(s, N_DAMAGED, 0)
+    for i in 0 .. n { compose(s, get8(s[S_DAMAGE], i * 8)) }
+    n = num(s, N_WAITERS)
+    if n == 0 { return 0 }
+    # at most 60 times a second
+    t = num(s, N_FLASH) + 16000000
+    if t > now() { wait_for(t) }
+    put_num(s, N_FLASH, now())
+    put_num(s, N_WAITERS, 0)
+    for i in 0 .. n { host(5, 3, get8(s[S_WAITERS], i * 8), 1) }
+}
+fn wait_for(t) { while now() < t { host(5, 23, t) } }
+fn compose(s, b) {
+    o = s[S_ORDER]
+    n = o[32]
+    # nothing behind a window that covers all of it
+    first = n
+    while first > 0 {
+        first -= 1
+        i = o[first]
+        if hidden(s, i) { continue }
+        w = wbox(s, i)
+        if flags(s, i) & BARE == 0 { w = box(bx(w), by(w), bw(w), bh(w) - ROUND) }
+        if flags(s, i) & ROUND_ { w = inner(w, ROUND) }
+        if common(w, b) == b { break }
+    }
+    c = s[S_CANVAS]
+    c[C_CLIP] = b
+    for k in first .. n { if not hidden(s, o[k]) { if common(outer(s, o[k]), b) != 0 { draw_window(s, c, o[k]) } } }
+    present(s, b)
+}
+fn draw_window(s, c, i) {
+    b = wbox(s, i)
+    d = list(2)
+    d[C_BUF] = s[S_SHEETS][i]
+    d[C_WIDE] = num(s, N_WIDE)
+    if flags(s, i) & (BARE | ROUND_) == BARE { return copy(c, d, box(0, 0, bw(b), bh(b)), xy(bx(b), by(b))) }
+    f = body(s, i)
+    shade(s, c, f)
+    if flags(s, i) & ROUND_ { return draw_round(s, c, d, b) }
+    # its lower corners are round
+    h = bh(b) - ROUND + 1
+    copy(c, d, box(0, 0, bw(b), h), xy(bx(b), by(b)))
+    copy(c, d, box(ROUND - 1, h, bw(b) - 2 * ROUND + 2, ROUND - 1), xy(bx(b) + ROUND - 1, by(b) + h))
+    l = colour(s, T_LINE)
+    if common(box(bx(f), by(b) + h, bw(f), ROUND), c[C_CLIP]) != 0 { for y in 0 .. ROUND { for x in 0 .. ROUND { low(c, d, b, x | y << 8 | l << 16) } } }
+    fill(c, box(bx(f) + ROUND, by(b) + bh(b), bw(f) - 2 * ROUND, 1), l)
+    fill(c, box(bx(f), by(b), 1, h), l)
+    fill(c, box(bx(f) + bw(f) - 1, by(b), 1, h), l)
+    if common(box(bx(f), by(f), bw(f), BAR), c[C_CLIP]) != 0 { draw_title(s, c, i, f) }
+}
+# A window without a title, round at all corners
+fn draw_round(s, c, d, b) {
+    n = ROUND - 1
+    copy(c, d, box(n, 0, bw(b) - 2 * n, bh(b)), xy(bx(b) + n, by(b)))
+    copy(c, d, box(0, n, n, bh(b) - 2 * n), xy(bx(b), by(b) + n))
+    copy(c, d, box(bw(b) - n, n, n, bh(b) - 2 * n), xy(bx(b) + bw(b) - n, by(b) + n))
+    l = colour(s, T_LINE)
+    for y in 0 .. ROUND { for x in 0 .. ROUND { low(c, d, b, x | y << 8 | l << 16) low(c, d, b, x | y + 128 << 8 | l << 16) } }
+    fill(c, box(bx(b) + n, by(b) - 1, bw(b) - 2 * n, 1), l)
+    fill(c, box(bx(b) + n, by(b) + bh(b), bw(b) - 2 * n, 1), l)
+    fill(c, box(bx(b) - 1, by(b) + n, 1, bh(b) - 2 * n), l)
+    fill(c, box(bx(b) + bw(b), by(b) + n, 1, bh(b) - 2 * n), l)
+}
+# Point x, y of both lower corners, or with 128 more of the upper ones. The frame is around it.
+fn low(c, d, b, w) {
+    x = w & 255
+    y = w >> 8 & 127
+    out_ = cover_disc(2 * (ROUND - x) - 1, 2 * y + 1, 2 * ROUND)
+    in_ = cover_disc(2 * (ROUND - x) - 1, 2 * y + 1, 2 * ROUND - 2)
+    if out_ == 0 { return 0 }
+    row = by(b) + bh(b) + 1 - ROUND + y
+    if w >> 15 & 1 { row = by(b) + ROUND - 2 - y }
+    p = d[C_BUF]
+    for k in 0 .. 2 {
+        at = bx(b) - 1 + x
+        if k { at = bx(b) + bw(b) - x }
+        dot(c, at, row, w >> 16 | out_ << 32)
+        if in_ > 0 { dot(c, at, row, get4(p, ((row - by(b)) * d[C_WIDE] + at - bx(b)) * 4) | in_ << 32) }
+    }
+}
+fn draw_title(s, c, i, f) {
+    front = num(s, N_FOCUS) == i
+    line = colour(s, T_LINE)
+    back = colour(s, T_SHADE)
+    if not front { back = colour(s, T_PAPER) }
+    k = c[C_CLIP]
+    t = box(bx(f), by(f), bw(f), BAR - 1)
+    c[C_CLIP] = common(k, t)
+    if c[C_CLIP] != 0 { plate(c, box(bx(f), by(f), bw(f), BAR + 20), line | back << 32, ROUND) }
+    c[C_CLIP] = k
+    fill(c, box(bx(f), by(f) + BAR - 1, bw(f), 1), line)
+    ink_ = colour(s, T_INK)
+    if not front { ink_ = colour(s, T_FAINT) }
+    c[C_FONT] = 0
+    left(c, box(bx(f) + 14, by(f), 10, BAR - 1), fitting(c, title(s, i), bw(f) - 120), ink_)
+    for n in 1 .. 4 { button(s, c, i << 8 | n, f) }
+}
+# The three signs in a title: 1 a cross, 2 a square, 3 a line
+fn button(s, c, w, f) {
+    n = w & 255
+    i = w >> 8
+    x = bx(f) + bw(f) - 6 - n * 30
+    y = by(f)
+    k = colour(s, T_FAINT)
+    if num(s, N_HOT) == w {
+        h = colour(s, T_LINE)
+        k = colour(s, T_INK)
+        if n == 1 { h = colour(s, T_CORAL) k = 0xffffff }
+        pill(c, box(x + 3, y + 5, 24, 24), h, 6)
+    }
+    if n == 2 and flags(s, i) & FIXED { return 0 }
+    x = (x + 10) * 16 + 8
+    y = (y + 12) * 16 + 8
+    w = k | 18 << 32
+    if n == 1 { stroke(c, at16(x, y), at16(x + 144, y + 144), w) stroke(c, at16(x + 144, y), at16(x, y + 144), w) return 0 }
+    if n == 3 { return stroke(c, at16(x, y + 80), at16(x + 144, y + 80), w) }
+    frame(c, box(x >> 4, y >> 4, 10, 10), k)
+}
+# ---- Shadows. How dark a point is depends on how far from the window it is.
+fn shadow(s) {
+    t = bytes(1100)
+    for i in 0 .. 1100 { d = root(i * 64) if d < 192 { t[i] = (192 - d) * (192 - d) * 60 / (192 * 192) } }
+    s[S_SHADOW] = t
+}
+fn shade(s, c, f) {
+    k = c[C_CLIP]
+    # the shadow belongs to a box a little lower and smaller
+    b = box(bx(f) + 6, by(f) + 12, bw(f) - 12, bh(f) - 10)
+    o = common(k, box(bx(b) - 24, by(b) - 24, bw(b) + 48, bh(b) + 48))
+    if o == 0 or common(o, inner(f, ROUND)) == o { return 0 }
+    i = inner(f, ROUND)
+    for y in by(o) .. by(o) + bh(o) {
+        if y >= by(i) and y < by(i) + bh(i) {
+            dark(s, c, y | bx(o) << 16 | larger(0, smaller(bx(o) + bw(o), bx(f))) << 32, b)
+            dark(s, c, y | larger(bx(o), bx(f) + bw(f)) << 16 | bx(o) + bw(o) << 32, b)
+        } else { dark(s, c, y | bx(o) << 16 | bx(o) + bw(o) << 32, b) }
+    }
+}
+# From x to end in row y
+fn dark(s, c, w, b) {
+    y = w & 0xffff
+    x = w >> 16 & 0xffff
+    end = w >> 32
+    dy = 0
+    if y < by(b) { dy = by(b) - y } else if y >= by(b) + bh(b) { dy = y - by(b) - bh(b) + 1 }
+    dy = dy * dy
+    t = s[S_SHADOW]
+    p = c[C_BUF]
+    l = bx(b)
+    r = l + bw(b) - 1
+    at = (y * c[C_WIDE] + x) * 4
+    while x < end {
+        d = 0
+        if x < l { d = l - x } else if x > r { d = x - r }
+        d = d * d + dy
+        if d < 1100 {
+            a = 256 - t[d]
+            if a < 256 { d = get4(p, at) set4(p, at, ((d & 0xff00ff) * a >> 8 & 0xff00ff) | ((d & 0xff00) * a >> 8 & 0xff00)) }
+        }
+        x += 1
+        at += 4
+    }
+}
+
+# ---- From there to the screen, with the pointer on top
+fn present(s, b) {
+    c = s[S_CANVAS]
+    b = common(b, c[C_SIZE])
+    if b == 0 { return 0 }
+    if num(s, N_SWAP) { swapped(s, b) } else { copy(s[S_FRONT], c, b, xy(bx(b), by(b))) }
+    p = pointer_box(s)
+    if common(p, b) != 0 { draw_pointer(s, b, p) }
+}
+fn swapped(s, b) {
+    p = s[S_CANVAS][C_BUF]
+    o = s[S_FRONT][C_BUF]
+    for y in by(b) .. by(b) + bh(b) {
+        i = (y * num(s, N_WIDE) + bx(b)) * 4
+        k = (y * s[S_FRONT][C_WIDE] + bx(b)) * 4
+        for x in 0 .. bw(b) { v = get4(p, i) set4(o, k, v >> 16 & 255 | v & 0xff00 | (v & 255) << 16) i += 4 k += 4 }
+    }
+}
+fn draw_pointer(s, b, p) {
+    m = s[S_POINTERS][num(s, N_SHAPE)]
+    f = s[S_FRONT]
+    b = common(b, common(p, s[S_CANVAS][C_SIZE]))
+    back = s[S_CANVAS][C_BUF]
+    for y in by(b) .. by(b) + bh(b) {
+        i = ((y - by(p)) * 32 + bx(b) - bx(p)) * 2
+        for x in bx(b) .. bx(b) + bw(b) {
+            v = get2(m, i)
+            i += 2
+            if v != 0 { tip(s, f, x | y << 32, v) }
+        }
+    }
+}
+fn tip(s, f, at, v) {
+    x = at & 0xffffffff
+    y = at >> 32
+    d = get4(s[S_CANVAS][C_BUF], (y * num(s, N_WIDE) + x) * 4)
+    a = v & 255
+    d = mix(d, 0xf5f2ea, a + (a >> 7))
+    a = v >> 8
+    d = mix(d, 0x14262c, a + (a >> 7))
+    if num(s, N_SWAP) { d = d >> 16 & 255 | d & 0xff00 | (d & 255) << 16 }
+    set4(f[C_BUF], (y * f[C_WIDE] + x) * 4, d)
+}
+# The pointer looks as the window under it wants, or as its frame needs.
+fn reshape(s) {
+    i = num(s, N_OVER)
+    k = 0
+    if i >= 0 {
+        p = part_at(s, i)
+        if p == 0 { k = get8(s[S_WIN], i * WIN + W_POINTER) }
+        if p & 6 { k = 3 } if p > 1 and p < 32 and p & 24 { k = 4 }
+        if p == 10 or p == 20 { k = 5 } if p == 12 or p == 18 { k = 6 }
+    }
+    if k < 0 or k > 6 { k = 0 }
+    if k != num(s, N_SHAPE) { put_num(s, N_SHAPE, k) present(s, pointer_box(s)) }
+}
+# Shapes: 0 an arrow, 1 a hand, 2 for text, 3 to 6 for edges. Their point is at 12, 12. Corners as pairs in quarter points
+data ARROW = 30 30 30 78 40 68 4a 7e 54 7a 4a 64 60 64
+data HAND = 2c 30 2c 5c 20 54 1c 5c 34 80 58 80 5c 60 5c 50 34 48 34 30
+data BEAM = 24 18 3c 18 3c 1c 32 1c 32 44 3c 44 3c 48 24 48 24 44 2e 44 2e 1c 24 1c
+data ACROSS = 0c 30 20 1c 20 2c 40 2c 40 1c 54 30 40 44 40 34 20 34 20 44
+fn shapes(s) {
+    l = list(7)
+    l[0] = shape(ARROW, 0)
+    l[1] = shape(HAND, 0)
+    l[2] = shape(BEAM, 0)
+    l[3] = shape(ACROSS, 0)
+    l[4] = shape(ACROSS, 1)
+    l[5] = shape(ACROSS, 2)
+    l[6] = shape(ACROSS, 3)
+    s[S_POINTERS] = l
+}
+# turn_: 0 as it is, 1 upright, 2 and 3 slanted
+fn shape(d, turn_) {
+    f = list(15)
+    f[F_COVER] = bytes(34 * 32 * 4)
+    f[F_ROW] = 34
+    n = len(d) / 2
+    for i in 0 .. n { edge(f, corner_of(d, i, turn_), corner_of(d, (i + 1) % n, turn_)) }
+    m = bytes(2048)
+    for y in 0 .. 32 {
+        a = 0
+        for x in 0 .. 32 {
+            a += signed(f[F_COVER], (y * 34 + x) * 4)
+            k = a
+            if k < 0 { k = 0 - k }
+            m[(y * 32 + x) * 2 + 1] = smaller(k >> 8, 255)
+        }
+    }
+    # a light line around it
+    for y in 1 .. 31 { for x in 1 .. 31 {
+        a = 0
+        for j in 0 .. 9 { a = larger(a, m[((y + j / 3 - 1) * 32 + x + j % 3 - 1) * 2 + 1] * (4 - (j & 1 == 0) * (j != 4)) / 4) }
+        m[(y * 32 + x) * 2] = a
+    } }
+    return m
+}
+fn corner_of(d, i, turn_) {
+    x = d[i * 2] * 64
+    y = d[i * 2 + 1] * 64
+    if turn_ == 0 { return x | y << 32 }
+    if turn_ == 1 { return y | x << 32 }
+    x -= 0xc00
+    y -= 0xc00
+    if turn_ == 3 { x = 0 - x }
+    return (x - y) * 181 / 256 + 0xc00 | (x + y) * 181 / 256 + 0xc00 << 32
+}

@@ -119,6 +119,21 @@ pub fn ways(t: &mut Translator, receiver: &[u8], count: u64, seed: u64) {
             }
         }
     }
+    // Ways that jump forward to a count: the bytes of the count belong to them. n additions, a jump over a return, a count.
+    for n in (10600..10670).chain([1, 2]) {
+        for more in 0..3 {
+            let mut c = [0x48, 1, 0xc0].repeat(n);
+            c.extend([0x48, 0x83, 0xc0, 1].repeat(more));
+            c.extend([0xe9, 1, 0, 0, 0, 0xc3, 0x49, 0x83, 0xee, 1, 0x0f, 0x82]);
+            c.extend((-64 - c.len() as i32 - 4).to_le_bytes());
+            c.push(0xc3);
+            let fine = n * 3 + more * 4 + 5 + 10 <= eh02::LONGEST as usize;
+            let rust = eh02::receive(&c, &mut vec![0u16; c.len()]).is_ok();
+            let (end, _) = judge.run(receiver, &[&c], &[], 1 << 20, 50, 1 << 40, 100);
+            let humboldt = matches!(end, native::End::Returned(1, 1));
+            if (rust, humboldt) != (fine, fine) { println!("DIFFERENT: {n} additions and {more} before a jump to a count should be {fine}, Rust {rust}, Humboldt {humboldt}"); std::process::exit(1) }
+        }
+    }
     let mut r = random::Random(0x452821e638d01377 ^ seed << 32);
     let (mut accepted, mut long) = (0, 0);
     for i in 0..count {
@@ -180,7 +195,8 @@ pub fn longest(code: &[u8]) -> usize {
     let (mut at, mut way, mut most) = (0, 0, 0);
     while at < code.len() {
         let n = eh02::length(&code[at..]).unwrap();
-        if m[at] == 0xffff { way = 0 } else { way = way.max(m[at] as usize & 0x7fff) + n; most = most.max(way) }
+        // The receiver leaves 1 + the way to a place, and 32,001 more where steps are counted.
+        if m[at] as usize > eh02::LONGEST as usize + 1 { way = 0 } else { way = way.max(m[at] as usize - 1) + n; most = most.max(way) }
         if matches!(code[at], 0xe9 | 0xc3) { way = 0 }
         at += n;
     }
@@ -254,6 +270,7 @@ pub fn blocks(t: &mut Translator, count: u64, seed: u64) {
         if w == usize::MAX { println!("{one:02x?}\n{}", trial::hex(&f)); std::process::exit(1) }
         if w > most { (most, worst) = (w, one.unwrap_or(0)) }
     }
+    assert!(most > 1000 && most < eh02::LONGEST as usize, "the longest way cannot have {most} bytes");
     assert!(size as u64 > count * 15000, "the blocks were not translated: {size}");
     println!("{count} programs with the longest blocks, all received. The longest way without counting is {most} of {} bytes ({worst:02x})", eh02::LONGEST);
 }

@@ -1,0 +1,24 @@
+use font
+# A picture of letters, to look at on the build machine
+fn main(file, text, size) {
+    s = bytes(1200000)
+    f = font(file, number(size), s)
+    w = 900
+    h = number(size) * 2
+    o = bytes(w * h)
+    x = 640
+    base = get4(s, 4) + 4
+    for i in 0 .. len(text) {
+        v = x >> 4 & 3
+        g = letter(f, text[i], v)
+        l = (x >> 6) + get2(s, g + 2) - 256
+        t = base - get2(s, g + 4) + 256
+        stamp(o, t * w + l, s, g)
+        x += get2(s, g)
+    }
+    put("P5 900 ", decimal(h), " 255\n", o)
+}
+fn stamp(o, at, s, g) {
+    w = get2(s, g + 6)
+    for y in 0 .. get2(s, g + 8) { paste(o, at + y * 900, s[g + 10 + y * w : g + 10 + (y + 1) * w]) }
+}

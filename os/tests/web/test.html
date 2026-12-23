@@ -1,0 +1,16 @@
+<!DOCTYPE html><html><head><title>Test &amp; more</title><style>p{color:red}</style><script>if (a < b) document.write("<p>no");</script></head>
+<body><nav><ul><li><a href="#end">To the end</a></li><li><a href="simple.html">A long list</a></li><li><a href="../nothing">Nothing</a></li></ul></nav>
+<h1>A page to <em>test</em> with</h1><p>Some text with <b>bold</b>, <code>code</code> and <a href="https://github.com/KirtusJ/Humboldt">a link that is a little longer than others</a>, &uuml;mlauts &ndash; and signs like &lt;this&gt;, &#8364; and &#x2603; or &unknown; &amp;c.
+A second line of the source that follows directly, so that the text has to be broken into several lines when it reaches the end.</p>
+<h2>A picture</h2><p><img src="rings.png" alt="rings" width="250"> and <img src=/rings.jpg height=100></p>
+<h3>Lists</h3><ol><li>first<li>second<ul><li>inside</li><li>also inside, with a text that is long enough to need more than a single line on the screen, which should start below its first word and not below the dot</li></ul></li><li>third</li></ol>
+<hr><pre>
+fn main() {
+    out("hello\n")	# after a tab
+}
+</pre>
+<blockquote>Somebody said this once, and it was written down.</blockquote>
+<table><tr><th>Name</th><th>Size</th></tr><tr><td>gate</td><td>12</td></tr><tr><td>kernel</td><td>8.6</td></tr></table>
+<form action="/form" method="get"><input type="hidden" name="h" value="1&2"><label>Your name <input name="name" value="K &amp; C"></label> <input type="submit" name="go" value="Send it"></form>
+<form action="/form" method="post"><input name="text"> <button>Post</button><input type=submit></form>
+<p id="end">The end. <!-- not shown > --> <a href="mailto:x@y.z">mail</a></p></body></html>

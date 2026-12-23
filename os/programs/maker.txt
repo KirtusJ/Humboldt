@@ -1,0 +1,101 @@
+# Power 6 of the language, for programs that start others: the compiler, the translator, and programs with their machine
+# code. Server 9. The kernel sends it what a program asks with host(6, what, a, b). What each program has given so far is
+# kept until it ends or begins afresh. Those that are started here get memory, steps, and at most the clock, random
+# numbers and the log.
+use os
+const M_WHO = 0
+const M_IN = 1          # 0 to 3 its inputs, 4 the kept state, 5 the program
+const M_LIMITS = 7
+const M_HOW = 8         # how the last one ended: 0, 1 stopped, 3 refused, or nil
+const M_ANSWER = 9
+const M_OUT = 10
+const SIZE_ = 11
+const MOST_ = 8
+
+fn main() {
+    s = list(MOST_)
+    serve(MAKER)
+    loop {
+        m = wait(-1)
+        w = what(m)
+        if w == -2 { for i in 0 .. MOST_ { if kind(s[i]) == 3 { if arg(m, 0) >> (s[i][M_WHO] & 63) & 1 { forget(s[i]) s[i] = nil } } } }
+        if w >= 0 { reply(m, answer(s, m, w)) }
+    }
+}
+fn forget(c) { for i in M_IN .. M_IN + 6 { put_in(c, i, nil) } put_in(c, M_OUT, nil) c[M_HOW] = nil }
+fn put_in(c, i, b) {
+    if kind(c[i]) == 2 { drop(c[i]) }
+    c[i] = nil
+    if kind(b) != 2 { return 0 }
+    # an empty one is something else than none
+    n = sheet(len(b) + 1)
+    if kind(n) != 2 { return 0 }
+    paste(n, 0, b)
+    c[i] = n[0 : len(b)]
+    return 1
+}
+fn of(s, who) {
+    free = -1
+    for i in 0 .. MOST_ { if kind(s[i]) == 3 { if s[i][M_WHO] == who { return s[i] } } else { free = i } }
+    if free < 0 { return nil }
+    c = list(SIZE_)
+    c[M_WHO] = who
+    c[M_LIMITS] = bytes(40)
+    s[free] = c
+    return c
+}
+fn answer(s, m, w) {
+    a = arg(m, 0)
+    c = of(s, get8(m, 0))
+    if kind(c) == 0 { return nil }
+    if w < 6 { if put_in(c, M_IN + w, a) { return 1 } return nil }
+    if w == 6 {
+        if kind(a) != 2 { return nil }
+        if len(a) != 40 { return nil }
+        forget(c)
+        paste(c[M_LIMITS], 0, a)
+        return 1
+    }
+    if w == 7 { return start(c, a, get8(m, 56)) }
+    if w == 8 { return c[M_ANSWER] }
+    if w == 10 { if kind(c[M_OUT]) != 2 { return "" } return c[M_OUT] }
+    if w == 13 {
+        if kind(a) != 1 { return nil }
+        n = part_name(a)
+        if kind(n) == 0 { return nil }
+        if a == 8 { return host(5, 12, n, 0) }
+        # the receiver has its code second here, the others first
+        return host(5, 12, n, a & 1 ^ (a > 1))
+    }
+    return nil
+}
+fn part_name(i) { if i == 0 or i == 1 { return "receiver" } if i == 4 or i == 5 { return "x64" } if i == 6 or i == 7 { return "make" } if i == 8 { return "page.txt" } return nil }
+fn start(c, a, rights) {
+    n = 4
+    while n > 0 { if kind(c[M_IN + n - 1]) != 0 { break } n -= 1 }
+    x = list(n)
+    for i in 0 .. n { x[i] = c[M_IN + i] }
+    l = c[M_LIMITS]
+    o = options("made", get8(l, 32) & rights & (TIMES | RANDOMS | LOGS), larger_one(get8(l, 0), 1 << 20), x)
+    set8(o, 16, larger_one(get8(l, 24), 0))
+    set4(o, 28, 1)
+    if kind(a) == 1 { if a != 4 and a != 6 { return nil } p = begin(part_name(a), o) } else {
+        if kind(a) != 2 or kind(c[M_IN + 5]) != 2 { return nil }
+        p = begin(two(c[M_IN + 5], a), o)
+    }
+    if p < 0 { return 3 }
+    # Others wait meanwhile.
+    n = 0
+    loop { r = host(5, 9, p) if kind(r) == 2 { break } n += 1 sleep(200000 + smaller_one(n, 50) * 100000) }
+    put_in(c, M_OUT, nil)
+    if kind(r) != 2 { return 3 }
+    c[M_ANSWER] = nil
+    c[M_HOW] = 0
+    if get8(r, 0) == 1 { return 3 }
+    if get8(r, 0) != 0 { c[M_ANSWER] = get8(r, 8) | get8(r, 0) return 1 }
+    if get8(r, 16) == 1 { c[M_ANSWER] = get8(r, 8) }
+    put_in(c, M_OUT, r[32 : len(r)])
+    return 0
+}
+fn smaller_one(a, b) { if a < b { return a } return b }
+fn larger_one(a, b) { if a > b { return a } return b }

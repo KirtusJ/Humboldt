@@ -1,0 +1,714 @@
+# Secret and signed messages: SHA-2, HMAC, HKDF, ChaCha20-Poly1305, X25519, RSA and ECDSA (only to check signatures).
+
+# ---- SHA-256
+data K256 = 98 2f 8a 42 91 44 37 71 cf fb c0 b5 a5 db b5 e9 5b c2 56 39 f1 11 f1 59 a4 82 3f 92 d5 5e 1c ab 98 aa 07 d8 01 5b 83 12 be 85 31 24 c3 7d 0c 55 74 5d be 72 fe b1 de 80 a7 06 dc 9b 74 f1 9b c1 c1 69 9b e4 86 47 be ef c6 9d c1 0f cc a1 0c 24 6f 2c e9 2d aa 84 74 4a dc a9 b0 5c da 88 f9 76 52 51 3e 98 6d c6 31 a8 c8 27 03 b0 c7 7f 59 bf f3 0b e0 c6 47 91 a7 d5 51 63 ca 06 67 29 29 14 85 0a b7 27 38 21 1b 2e fc 6d 2c 4d 13 0d 38 53 54 73 0a 65 bb 0a 6a 76 2e c9 c2 81 85 2c 72 92 a1 e8 bf a2 4b 66 1a a8 70 8b 4b c2 a3 51 6c c7 19 e8 92 d1 24 06 99 d6 85 35 0e f4 70 a0 6a 10 16 c1 a4 19 08 6c 37 1e 4c 77 48 27 b5 bc b0 34 b3 0c 1c 39 4a aa d8 4e 4f ca 9c 5b f3 6f 2e 68 ee 82 8f 74 6f 63 a5 78 14 78 c8 84 08 02 c7 8c fa ff be 90 eb 6c 50 a4 f7 a3 f9 be f2 78 71 c6
+fn sha256(m) {
+    h = bytes(32)
+    paste(h, 0, "\x67\xe6\x09\x6a\x85\xae\x67\xbb\x72\xf3\x6e\x3c\x3a\xf5\x4f\xa5\x7f\x52\x0e\x51\x8c\x68\x05\x9b\xab\xd9\x83\x1f\x19\xcd\xe0\x5b")
+    n = len(m)
+    whole = n & -64
+    w = bytes(256)
+    i = 0
+    while i < whole { sha256_block(h, m[i : i + 64], w) i += 64 }
+    t = bytes(128)
+    paste(t, 0, m[whole : n])
+    t[n - whole] = 0x80
+    k = 64
+    if n - whole > 55 { k = 128 }
+    set4b(t, k - 8, n >> 29)
+    set4b(t, k - 4, n << 3 & 0xffffffff)
+    i = 0
+    while i < k { sha256_block(h, t[i : i + 64], w) i += 64 }
+    o = bytes(32)
+    for i in 0 .. 8 { set4b(o, i * 4, get4(h, i * 4)) }
+    return o
+}
+fn sha256_block(h, m, w) {
+    for i in 0 .. 16 { set4(w, i * 4, get4b(m, i * 4)) }
+    for i in 16 .. 64 {
+        a = get4(w, i * 4 - 60)
+        b = get4(w, i * 4 - 8)
+        a = ror(a, 7) ^ ror(a, 18) ^ a >> 3
+        b = ror(b, 17) ^ ror(b, 19) ^ b >> 10
+        set4(w, i * 4, a + b + get4(w, i * 4 - 64) + get4(w, i * 4 - 28) & 0xffffffff)
+    }
+    a = get4(h, 0) b = get4(h, 4) c = get4(h, 8) d = get4(h, 12)
+    e = get4(h, 16) f = get4(h, 20) g = get4(h, 24) k = get4(h, 28)
+    for i in 0 .. 64 {
+        t = k + (ror(e, 6) ^ ror(e, 11) ^ ror(e, 25)) + (e & f ^ (e ^ 0xffffffff) & g) + get4(K256, i * 4) + get4(w, i * 4)
+        k = g g = f f = e
+        e = d + t & 0xffffffff
+        d = c
+        t += (ror(a, 2) ^ ror(a, 13) ^ ror(a, 22)) + (a & b ^ a & c ^ b & c)
+        c = b b = a
+        a = t & 0xffffffff
+    }
+    set4(h, 0, wadd(get4(h, 0), a)) set4(h, 4, wadd(get4(h, 4), b)) set4(h, 8, wadd(get4(h, 8), c)) set4(h, 12, wadd(get4(h, 12), d))
+    set4(h, 16, wadd(get4(h, 16), e)) set4(h, 20, wadd(get4(h, 20), f)) set4(h, 24, wadd(get4(h, 24), g)) set4(h, 28, wadd(get4(h, 28), k))
+}
+
+# ---- SHA-512 and SHA-384. Numbers have 64 bits, and sums lose what does not fit.
+data K512 = 22 ae 28 d7 98 2f 8a 42 cd 65 ef 23 91 44 37 71 2f 3b 4d ec cf fb c0 b5 bc db 89 81 a5 db b5 e9 38 b5 48 f3 5b c2 56 39 19 d0 05 b6 f1 11 f1 59 9b 4f 19 af a4 82 3f 92 18 81 6d da d5 5e 1c ab 42 02 03 a3 98 aa 07 d8 be 6f 70 45 01 5b 83 12 8c b2 e4 4e be 85 31 24 e2 b4 ff d5 c3 7d 0c 55 6f 89 7b f2 74 5d be 72 b1 96 16 3b fe b1 de 80 35 12 c7 25 a7 06 dc 9b 94 26 69 cf 74 f1 9b c1 d2 4a f1 9e c1 69 9b e4 e3 25 4f 38 86 47 be ef b5 d5 8c 8b c6 9d c1 0f 65 9c ac 77 cc a1 0c 24 75 02 2b 59 6f 2c e9 2d 83 e4 a6 6e aa 84 74 4a d4 fb 41 bd dc a9 b0 5c b5 53 11 83 da 88 f9 76 ab df 66 ee 52 51 3e 98 10 32 b4 2d 6d c6 31 a8 3f 21 fb 98 c8 27 03 b0 e4 0e ef be c7 7f 59 bf c2 8f a8 3d f3 0b e0 c6 25 a7 0a 93 47 91 a7 d5 6f 82 03 e0 51 63 ca 06 70 6e 0e 0a 67 29 29 14 fc 2f d2 46 85 0a b7 27 26 c9 26 5c 38 21 1b 2e ed 2a c4 5a fc 6d 2c 4d df b3 95 9d 13 0d 38 53 de 63 af 8b 54 73 0a 65 a8 b2 77 3c bb 0a 6a 76 e6 ae ed 47 2e c9 c2 81 3b 35 82 14 85 2c 72 92 64 03 f1 4c a1 e8 bf a2 01 30 42 bc 4b 66 1a a8 91 97 f8 d0 70 8b 4b c2 30 be 54 06 a3 51 6c c7 18 52 ef d6 19 e8 92 d1 10 a9 65 55 24 06 99 d6 2a 20 71 57 85 35 0e f4 b8 d1 bb 32 70 a0 6a 10 c8 d0 d2 b8 16 c1 a4 19 53 ab 41 51 08 6c 37 1e 99 eb 8e df 4c 77 48 27 a8 48 9b e1 b5 bc b0 34 63 5a c9 c5 b3 0c 1c 39 cb 8a 41 e3 4a aa d8 4e 73 e3 63 77 4f ca 9c 5b a3 b8 b2 d6 f3 6f 2e 68 fc b2 ef 5d ee 82 8f 74 60 2f 17 43 6f 63 a5 78 72 ab f0 a1 14 78 c8 84 ec 39 64 1a 08 02 c7 8c 28 1e 63 23 fa ff be 90 e9 bd 82 de eb 6c 50 a4 15 79 c6 b2 f7 a3 f9 be 2b 53 72 e3 f2 78 71 c6 9c 61 26 ea ce 3e 27 ca 07 c2 c0 21 c7 b8 86 d1 1e eb e0 cd d6 7d da ea 78 d1 6e ee 7f 4f 7d f5 ba 6f 17 72 aa 67 f0 06 a6 98 c8 a2 c5 7d 63 0a ae 0d f9 be 04 98 3f 11 1b 47 1c 13 35 0b 71 1b 84 7d 04 23 f5 77 db 28 93 24 c7 40 7b ab ca 32 bc be c9 15 0a be 9e 3c 4c 0d 10 9c c4 67 1d 43 b6 42 3e cb be d4 c5 4c 2a 7e 65 fc 9c 29 7f 59 ec fa d6 3a ab 6f cb 5f 17 58 47 4a 8c 19 44 6c
+data START512 = 08 c9 bc f3 67 e6 09 6a 3b a7 ca 84 85 ae 67 bb 2b f8 94 fe 72 f3 6e 3c f1 36 1d 5f 3a f5 4f a5 d1 82 e6 ad 7f 52 0e 51 1f 6c 3e 2b 8c 68 05 9b 6b bd 41 fb ab d9 83 1f 79 21 7e 13 19 cd e0 5b
+data START384 = d8 9e 05 c1 5d 9d bb cb 07 d5 7c 36 2a 29 9a 62 17 dd 70 30 5a 01 59 91 39 59 0e f7 d8 ec 2f 15 31 0b c0 ff 67 26 33 67 11 15 58 68 87 4a b4 8e a7 8f f9 64 0d 2e 0c db a4 4f fa be 1d 48 b5 47
+fn add64(a, b) {
+    l = (a & 0xffffffff) + (b & 0xffffffff)
+    return ((a >> 32) + (b >> 32) + (l >> 32) & 0xffffffff) << 32 | l & 0xffffffff
+}
+fn ror64(x, n) { return x >> n | x << 64 - n }
+fn sha512(m, short_) {
+    # short_: 1 for SHA-384
+    h = bytes(64)
+    if short_ { paste(h, 0, START384) } else { paste(h, 0, START512) }
+    n = len(m)
+    whole = n & -128
+    w = bytes(640)
+    i = 0
+    while i < whole { sha512_block(h, m[i : i + 128], w) i += 128 }
+    t = bytes(256)
+    paste(t, 0, m[whole : n])
+    t[n - whole] = 0x80
+    k = 128
+    if n - whole > 111 { k = 256 }
+    set4b(t, k - 8, n >> 29)
+    set4b(t, k - 4, n << 3 & 0xffffffff)
+    i = 0
+    while i < k { sha512_block(h, t[i : i + 128], w) i += 128 }
+    o = bytes(64)
+    for i in 0 .. 8 { v = get8(h, i * 8) set4b(o, i * 8, v >> 32) set4b(o, i * 8 + 4, v & 0xffffffff) }
+    if short_ { return o[0 : 48] }
+    return o
+}
+fn sha512_block(h, m, w) {
+    for i in 0 .. 16 { set8(w, i * 8, get4b(m, i * 8) << 32 | get4b(m, i * 8 + 4)) }
+    for i in 16 .. 80 {
+        a = get8(w, i * 8 - 120)
+        b = get8(w, i * 8 - 16)
+        a = ror64(a, 1) ^ ror64(a, 8) ^ a >> 7
+        b = ror64(b, 19) ^ ror64(b, 61) ^ b >> 6
+        set8(w, i * 8, add64(add64(a, b), add64(get8(w, i * 8 - 128), get8(w, i * 8 - 56))))
+    }
+    v = bytes(64)
+    paste(v, 0, h)
+    for i in 0 .. 80 { sha512_round(v, add64(get8(K512, i * 8), get8(w, i * 8))) }
+    for i in 0 .. 8 { set8(h, i * 8, add64(get8(h, i * 8), get8(v, i * 8))) }
+}
+fn sha512_round(v, k) {
+    e = get8(v, 32)
+    a = get8(v, 0)
+    t = add64(get8(v, 56), ror64(e, 14) ^ ror64(e, 18) ^ ror64(e, 41))
+    t = add64(add64(t, k), e & get8(v, 40) ^ (e ^ -1) & get8(v, 48))
+    b = get8(v, 8)
+    c = get8(v, 16)
+    u = add64(ror64(a, 28) ^ ror64(a, 34) ^ ror64(a, 39), a & b ^ a & c ^ b & c)
+    paste(v, 8, v[0 : 56])
+    set8(v, 32, add64(get8(v, 32), t))
+    set8(v, 0, add64(t, u))
+}
+
+# ---- HMAC and HKDF with SHA-256
+fn hmac(k, m) {
+    if len(k) > 64 { k = sha256(k) }
+    a = bytes(64 + len(m))
+    b = bytes(96)
+    paste(a, 0, k)
+    paste(b, 0, k)
+    for i in 0 .. 64 { a[i] = a[i] ^ 0x36 b[i] = b[i] ^ 0x5c }
+    paste(a, 64, m)
+    paste(b, 64, sha256(a))
+    return sha256(b)
+}
+# n bytes, at most 32, as TLS 1.3 derives them
+fn expand(k, label, context, n) {
+    b = bytes(2 + 1 + 6 + len(label) + 1 + len(context) + 1)
+    set2b(b, 0, n)
+    b[2] = 6 + len(label)
+    paste(b, 3, "tls13 ")
+    paste(b, 9, label)
+    b[9 + len(label)] = len(context)
+    paste(b, 10 + len(label), context)
+    b[len(b) - 1] = 1
+    return hmac(k, b)[0 : n]
+}
+
+# ---- ChaCha20-Poly1305
+fn chacha_block(s, x) {
+    paste(x, 0, s)
+    for i in 0 .. 10 {
+        quarter(x, 0, 16, 32 | 48 << 8) quarter(x, 4, 20, 36 | 52 << 8) quarter(x, 8, 24, 40 | 56 << 8) quarter(x, 12, 28, 44 | 60 << 8)
+        quarter(x, 0, 20, 40 | 60 << 8) quarter(x, 4, 24, 44 | 48 << 8) quarter(x, 8, 28, 32 | 52 << 8) quarter(x, 12, 16, 36 | 56 << 8)
+    }
+    for i in 0 .. 16 { set4(x, i * 4, wadd(get4(x, i * 4), get4(s, i * 4))) }
+}
+fn quarter(x, i, j, w) {
+    l = w & 255
+    m = w >> 8
+    a = get4(x, i) b = get4(x, j) c = get4(x, l) d = get4(x, m)
+    a = wadd(a, b) d = ror(d ^ a, 16) c = wadd(c, d) b = ror(b ^ c, 20)
+    a = wadd(a, b) d = ror(d ^ a, 24) c = wadd(c, d) b = ror(b ^ c, 25)
+    set4(x, i, a) set4(x, j, b) set4(x, l, c) set4(x, m, d)
+}
+# d becomes secret, or plain again. First block of the stream: from
+fn chacha(k, nonce, from, d) {
+    s = bytes(64)
+    paste(s, 0, "expand 32-byte k")
+    paste(s, 16, k)
+    paste(s, 52, nonce)
+    x = bytes(64)
+    n = len(d)
+    o = bytes(n + 64)
+    paste(o, 0, d)
+    i = 0
+    while i < n {
+        set4(s, 48, from)
+        chacha_block(s, x)
+        for j in 0 .. 8 { set8(o, i + j * 8, get8(o, i + j * 8) ^ get8(x, j * 8)) }
+        from += 1
+        i += 64
+    }
+    return o[0 : n]
+}
+# The seal of a and c together
+fn poly_seal(k, nonce, a, c) {
+    s = bytes(64)
+    paste(s, 0, "expand 32-byte k")
+    paste(s, 16, k)
+    paste(s, 52, nonce)
+    x = bytes(64)
+    chacha_block(s, x)
+    p = len(a) + 15 & -16
+    m = bytes(p + (len(c) + 15 & -16) + 16)
+    paste(m, 0, a)
+    paste(m, p, c)
+    set8(m, len(m) - 16, len(a))
+    set8(m, len(m) - 8, len(c))
+    return poly1305(x[0 : 32], m)
+}
+# m has whole pieces of 16 bytes. Numbers of 130 bits are five parts of 26.
+fn poly1305(k, m) {
+    r = bytes(40)
+    set8(r, 0, get4(k, 0) & 0x3ffffff)
+    set8(r, 8, get4(k, 3) >> 2 & 0x3ffff03)
+    set8(r, 16, get4(k, 6) >> 4 & 0x3ffc0ff)
+    set8(r, 24, get4(k, 9) >> 6 & 0x3f03fff)
+    set8(r, 32, get4(k, 12) >> 8 & 0xfffff)
+    a = 0 b = 0 c = 0 d = 0 e = 0
+    h = bytes(40)
+    i = 0
+    while i < len(m) { poly_step(h, r, m[i : i + 16]) i += 16 }
+    # to the end below the prime
+    c = 0
+    for j in 0 .. 10 { v = get8(h, j % 5 * 8) + c c = v >> 26 set8(h, j % 5 * 8, v & 0x3ffffff) if j % 5 == 4 { c = c * 5 } }
+    g = bytes(40)
+    c = 5
+    for j in 0 .. 5 { v = get8(h, j * 8) + c c = v >> 26 set8(g, j * 8, v & 0x3ffffff) }
+    if c > 0 { h = g }
+    v = get8(h, 0) | get8(h, 8) << 26 | get8(h, 16) << 52
+    w = get8(h, 16) >> 12 | get8(h, 24) << 14 | get8(h, 32) << 40
+    o = bytes(16)
+    x = (v & 0xffffffff) + get4(k, 16)
+    set4(o, 0, x & 0xffffffff)
+    x = (x >> 32) + (v >> 32) + get4(k, 20)
+    set4(o, 4, x & 0xffffffff)
+    x = (x >> 32) + (w & 0xffffffff) + get4(k, 24)
+    set4(o, 8, x & 0xffffffff)
+    x = (x >> 32) + (w >> 32) + get4(k, 28)
+    set4(o, 12, x & 0xffffffff)
+    return o
+}
+fn poly_step(h, r, m) {
+    a = get8(h, 0) + (get4(m, 0) & 0x3ffffff)
+    b = get8(h, 8) + (get4(m, 3) >> 2 & 0x3ffffff)
+    c = get8(h, 16) + (get4(m, 6) >> 4 & 0x3ffffff)
+    d = get8(h, 24) + (get4(m, 9) >> 6)
+    e = get8(h, 32) + (get4(m, 12) >> 8 | 1 << 24)
+    p = get8(r, 0) q = get8(r, 8) s = get8(r, 16) t = get8(r, 24) u = get8(r, 32)
+    v = a * p + 5 * (b * u + c * t + d * s + e * q)
+    set8(h, 0, v & 0x3ffffff)
+    v = (v >> 26) + a * q + b * p + 5 * (c * u + d * t + e * s)
+    set8(h, 8, v & 0x3ffffff)
+    v = (v >> 26) + a * s + b * q + c * p + 5 * (d * u + e * t)
+    set8(h, 16, v & 0x3ffffff)
+    v = (v >> 26) + a * t + b * s + c * q + d * p + 5 * (e * u)
+    set8(h, 24, v & 0x3ffffff)
+    v = (v >> 26) + a * u + b * t + c * s + d * q + e * p
+    set8(h, 32, v & 0x3ffffff)
+    v = (v >> 26) * 5 + get8(h, 0)
+    set8(h, 0, v & 0x3ffffff)
+    set8(h, 8, get8(h, 8) + (v >> 26))
+}
+# Are they equal? It takes as long whether they are or not.
+fn same_bytes(a, b) { if len(a) != len(b) { return 0 } d = 0 for i in 0 .. len(a) { d = d | a[i] ^ b[i] } return d == 0 }
+fn sealed(k, nonce, a, d) {
+    c = chacha(k, nonce, 1, d)
+    o = bytes(len(c) + 16)
+    paste(o, 0, c)
+    paste(o, len(c), poly_seal(k, nonce, a, c))
+    return o
+}
+# nil if the seal is broken
+fn opened(k, nonce, a, d) {
+    n = len(d) - 16
+    if n < 0 { return nil }
+    if not same_bytes(poly_seal(k, nonce, a, d[0 : n]), d[n : n + 16]) { return nil }
+    return chacha(k, nonce, 1, d[0 : n])
+}
+
+# ---- X25519. Numbers below 2^255 - 19 are ten parts of 26 and 25 bits, which can be below 0.
+fn fe_in(b) {
+    f = bytes(80)
+    v = 0
+    n = 0
+    at = 0
+    for i in 0 .. 10 {
+        w = 26 - (i & 1)
+        while n < w and at < 32 { v = v | b[at] << n n += 8 at += 1 }
+        set8(f, i * 8, v & (1 << w) - 1)
+        v = v >> w
+        n -= w
+    }
+    return f
+}
+fn fe_out(f) {
+    # exactly below the prime
+    f = fe_tidy(f)
+    q = 19
+    for i in 0 .. 10 { q = sar(get8(f, i * 8) + q, 26 - (i & 1)) }
+    c = 19 * q
+    b = bytes(40)
+    v = 0
+    n = 0
+    at = 0
+    for i in 0 .. 10 {
+        w = 26 - (i & 1)
+        x = get8(f, i * 8) + c
+        c = sar(x, w)
+        v = v | (x & (1 << w) - 1) << n
+        n += w
+        while n >= 8 { b[at] = v & 255 v = v >> 8 n -= 8 at += 1 }
+    }
+    b[at] = v & 255
+    return b[0 : 32]
+}
+# Each part gets back to its size.
+fn fe_tidy(f) {
+    c = 0
+    for j in 0 .. 21 {
+        i = j % 10
+        if i == 0 { c = c * 19 }
+        w = 26 - (i & 1)
+        v = get8(f, i * 8) + c
+        c = sar(v, w)
+        set8(f, i * 8, v - (c << w))
+    }
+    # what is left of the last step belongs to the next part
+    set8(f, 8, get8(f, 8) + c)
+    return f
+}
+fn fe_add(a, b) { o = bytes(80) i = 0 while i < 80 { set8(o, i, get8(a, i) + get8(b, i)) i += 8 } return o }
+fn fe_sub(a, b) { o = bytes(80) i = 0 while i < 80 { set8(o, i, get8(a, i) - get8(b, i)) i += 8 } return o }
+fn fe_mul(a, b) {
+    o = bytes(80)
+    for k in 0 .. 10 {
+        v = 0
+        for i in 0 .. 10 {
+            j = k - i
+            m = 1
+            if j < 0 { j += 10 m = 19 }
+            if i & j & 1 { m = m * 2 }
+            v += get8(a, i * 8) * m * get8(b, j * 8)
+        }
+        set8(o, k * 8, v)
+    }
+    return fe_tidy(o)
+}
+fn fe_times(a, n) { o = bytes(80) i = 0 while i < 80 { set8(o, i, get8(a, i) * n) i += 8 } return fe_tidy(o) }
+# a to the power of the prime - 2: one divided by a
+fn fe_invert(a) {
+    o = bytes(80)
+    set8(o, 0, 1)
+    i = 254
+    while i >= 0 {
+        t = fe_mul(o, o)
+        if i > 4 or i == 3 or i == 1 or i == 0 { t = fe_mul(t, a) }
+        paste(o, 0, t)
+        i -= 1
+    }
+    return o
+}
+fn fe_swap(a, b, on) {
+    m = 0 - on
+    i = 0
+    while i < 80 { x = (get8(a, i) ^ get8(b, i)) & m set8(a, i, get8(a, i) ^ x) set8(b, i, get8(b, i) ^ x) i += 8 }
+}
+# The shared secret of a secret k and what the other side showed. With 9 as u: what we show
+fn x25519(k, u) {
+    e = bytes(32)
+    paste(e, 0, k)
+    e[0] = e[0] & 248
+    e[31] = e[31] & 127 | 64
+    q = bytes(32)
+    paste(q, 0, u)
+    q[31] = q[31] & 127
+    l = list(5)
+    l[0] = fe_in(q)
+    l[1] = bytes(80)
+    set8(l[1], 0, 1)
+    l[2] = bytes(80)
+    l[3] = bytes(80)
+    paste(l[3], 0, l[0])
+    l[4] = bytes(80)
+    set8(l[4], 0, 1)
+    old = 0
+    i = 254
+    while i >= 0 {
+        b = e[i >> 3] >> (i & 7) & 1
+        fe_swap(l[1], l[3], old ^ b)
+        fe_swap(l[2], l[4], old ^ b)
+        old = b
+        ladder(l)
+        i -= 1
+    }
+    fe_swap(l[1], l[3], old)
+    fe_swap(l[2], l[4], old)
+    return fe_out(fe_mul(l[1], fe_invert(l[2])))
+}
+fn ladder(l) {
+    a = fe_add(l[1], l[2])
+    b = fe_sub(l[1], l[2])
+    c = fe_add(l[3], l[4])
+    d = fe_sub(l[3], l[4])
+    d = fe_mul(d, a)
+    c = fe_mul(c, b)
+    a = fe_mul(a, a)
+    b = fe_mul(b, b)
+    e = fe_sub(a, b)
+    s = fe_add(d, c)
+    paste(l[3], 0, fe_mul(s, s))
+    s = fe_sub(d, c)
+    paste(l[4], 0, fe_mul(fe_mul(s, s), l[0]))
+    paste(l[1], 0, fe_mul(a, b))
+    paste(l[2], 0, fe_mul(e, fe_add(a, fe_times(e, 121665))))
+}
+
+# ---- Large numbers: parts of 28 bits in 4 bytes each, the lowest first. Everything here is public.
+fn big_in(b, n) {
+    # b: high byte first. n: how many parts
+    o = bytes(n * 4)
+    v = 0
+    k = 0
+    at = 0
+    i = len(b)
+    while i > 0 { i -= 1 v = v | b[i] << k k += 8 if k >= 28 { if at < n { set4(o, at * 4, v & 0xfffffff) } v = v >> 28 k -= 28 at += 1 } }
+    if at < n { set4(o, at * 4, v) }
+    return o
+}
+fn big_out(a, size) {
+    b = bytes(size)
+    v = 0
+    k = 0
+    i = size
+    for at in 0 .. len(a) / 4 { v = v | get4(a, at * 4) << k k += 28 while k >= 8 and i > 0 { i -= 1 b[i] = v & 255 v = v >> 8 k -= 8 } }
+    while i > 0 { i -= 1 b[i] = v & 255 v = v >> 8 }
+    return b
+}
+fn big_less(a, b) {
+    i = len(a)
+    while i > 0 { i -= 4 x = get4(a, i) y = get4(b, i) if x != y { return x < y } }
+    return 0
+}
+fn big_zero(a) { return count(a, 0) == len(a) }
+fn big_sub(a, b) {
+    # a - b, for a that is not smaller
+    o = bytes(len(a))
+    c = 0
+    i = 0
+    while i < len(a) { v = get4(a, i) - get4(b, i) - c c = v < 0 set4(o, i, v + c * 0x10000000) i += 4 }
+    return o
+}
+# A field: the prime m, -1 / m for its lowest part, and what stands for 1 and for turning numbers into its form
+fn field_of(m) {
+    f = list(4)
+    f[0] = m
+    x = 1
+    v = get4(m, 0)
+    for i in 0 .. 5 { x = x * (2 - (v * x & 0xfffffff)) & 0xfffffff }
+    f[1] = 0x10000000 - x & 0xfffffff
+    # 1 << 28 * parts, and the same twice, less all m that fit
+    n = len(m)
+    r = bytes(n)
+    paste(r, 0, "\x01")
+    for i in 0 .. n * 7 * 2 {
+        c = 0
+        j = 0
+        while j < n { v = get4(r, j) * 2 + c c = v >> 28 set4(r, j, v & 0xfffffff) j += 4 }
+        if c or not big_less(r, m) { r = big_less_m(r, m, c) }
+        if i == n * 7 - 1 { f[2] = bytes(n) paste(f[2], 0, r) }
+    }
+    f[3] = r
+    return f
+}
+fn big_less_m(a, m, more_) {
+    o = bytes(len(a))
+    c = 0
+    i = 0
+    while i < len(a) { v = get4(a, i) - get4(m, i) - c c = v < 0 set4(o, i, v + c * 0x10000000) i += 4 }
+    return o
+}
+# a * b / 2^(28 * parts), as Montgomery does it
+fn times(f, a, b) {
+    m = f[0]
+    k = f[1]
+    n = len(m)
+    t = bytes(n + 8)
+    i = 0
+    while i < n {
+        times_row(t, b, get4(a, i), n)
+        q = get4(t, 0) * k & 0xfffffff
+        reduce_row(t, m, q, n)
+        i += 4
+    }
+    o = t[0 : n]
+    if get4(t, n) != 0 or not big_less(o, m) { return big_less_m(o, m, 0) }
+    return o
+}
+fn times_row(t, b, x, n) {
+    c = 0
+    j = 0
+    while j < n { v = get4(t, j) + x * get4(b, j) + c set4(t, j, v & 0xfffffff) c = v >> 28 j += 4 }
+    v = get4(t, n) + c
+    set4(t, n, v & 0xfffffff)
+    set4(t, n + 4, v >> 28)
+}
+fn reduce_row(t, m, q, n) {
+    c = get4(t, 0) + q * get4(m, 0) >> 28
+    j = 4
+    while j < n { v = get4(t, j) + q * get4(m, j) + c set4(t, j - 4, v & 0xfffffff) c = v >> 28 j += 4 }
+    v = get4(t, n) + c
+    set4(t, n - 4, v & 0xfffffff)
+    set4(t, n, get4(t, n + 4) + (v >> 28))
+}
+fn plus(f, a, b) {
+    n = len(a)
+    o = bytes(n)
+    c = 0
+    i = 0
+    while i < n { v = get4(a, i) + get4(b, i) + c c = v >> 28 set4(o, i, v & 0xfffffff) i += 4 }
+    if c or not big_less(o, f[0]) { return big_less_m(o, f[0], c) }
+    return o
+}
+fn less(f, a, b) {
+    if big_less(a, b) { return big_add(big_sub(f[0], b), a) }
+    return big_sub(a, b)
+}
+fn big_add(a, b) { o = bytes(len(a)) c = 0 i = 0 while i < len(a) { v = get4(a, i) + get4(b, i) + c c = v >> 28 set4(o, i, v & 0xfffffff) i += 4 } return o }
+# a to the power e, e as bytes, high one first
+fn power_of(f, a, e) {
+    o = bytes(len(a))
+    paste(o, 0, f[2])
+    for i in 0 .. len(e) { for j in 0 .. 8 { t = times(f, o, o) if e[i] >> 7 - j & 1 { t = times(f, t, a) } paste(o, 0, t) } }
+    return o
+}
+
+# ---- RSA. s ^ e mod n, as bytes
+fn rsa(n, e, s) {
+    while len(n) > 0 { if n[0] != 0 { break } n = n[1 : len(n)] }
+    if len(n) < 256 or len(n) > 1024 or len(e) > 8 or len(s) != len(n) or n[len(n) - 1] & 1 == 0 { return nil }
+    k = (len(n) * 8 + 27) / 28
+    f = field_of(big_in(n, k))
+    x = big_in(s, k)
+    if not big_less(x, f[0]) { return nil }
+    x = power_of(f, times(f, x, f[3]), e)
+    one_ = bytes(k * 4)
+    one_[0] = 1
+    return big_out(times(f, x, one_), len(n))
+}
+fn hash_of(k, m) { if k == 256 { return sha256(m) } return sha512(m, k == 384) }
+# The signature with the older padding (PKCS 1.5). k: 256, 384 or 512
+fn rsa_plain(n, e, s, w) {
+    # w: message, kind of hash
+    v = rsa(n, e, s)
+    if kind(v) != 2 { return 0 }
+    h = hash_of(w[1], w[0])
+    d = bytes(19)
+    paste(d, 0, "\x30\x31\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x01\x05\0\x04\x20")
+    d[1] = 17 + len(h)
+    d[18] = len(h)
+    d[14] = (w[1] - 128) / 128 + (w[1] == 256) * 0
+    x = bytes(len(v))
+    for i in 0 .. len(x) { x[i] = 255 }
+    x[0] = 0
+    x[1] = 1
+    at = len(x) - len(h) - 20
+    x[at] = 0
+    paste(x, at + 1, d)
+    paste(x, at + 20, h)
+    return x == v
+}
+# The signature with the newer padding (PSS), with a salt as long as the hash
+fn rsa_pss(n, e, s, w) {
+    v = rsa(n, e, s)
+    if kind(v) != 2 { return 0 }
+    h = hash_of(w[1], w[0])
+    k = len(h)
+    if v[len(v) - 1] != 0xbc { return 0 }
+    # the number has a bit less than its bytes, if its highest byte is small there is one byte less
+    m = len(v) - k - 1
+    a = bytes(m)
+    paste(a, 0, v[0 : m])
+    x = v[m : m + k]
+    mask = bytes(m + 64)
+    g = bytes(k + 4)
+    paste(g, 0, x)
+    i = 0
+    while i * k < m { set4b(g, k, i) paste(mask, i * k, hash_of(w[1], g)) i += 1 }
+    for i in 0 .. m { a[i] = a[i] ^ mask[i] }
+    a[0] = a[0] & 127
+    at = m - k - 1
+    if at < 1 { return 0 }
+    if count(a[0 : at], 0) != at or a[at] != 1 { return 0 }
+    g = bytes(8 + k * 2)
+    paste(g, 8, h)
+    paste(g, 8 + k, a[at + 1 : m])
+    return hash_of(w[1], g) == x
+}
+
+# ---- ECDSA on P-256 and P-384. A point is a list x, y, z in Montgomery form, and z = 0 is the point nowhere.
+data P256 = ff ff ff ff 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 ff ff ff ff ff ff ff ff bc e6 fa ad a7 17 9e 84 f3 b9 ca c2 fc 63 25 51 5a c6 35 d8 aa 3a 93 e7 b3 eb bd 55 76 98 86 bc 65 1d 06 b0 cc 53 b0 f6 3b ce 3c 3e 27 d2 60 4b 6b 17 d1 f2 e1 2c 42 47 f8 bc e6 e5 63 a4 40 f2 77 03 7d 81 2d eb 33 a0 f4 a1 39 45 d8 98 c2 96 4f e3 42 e2 fe 1a 7f 9b 8e e7 eb 4a 7c 0f 9e 16 2b ce 33 57 6b 31 5e ce cb b6 40 68 37 bf 51 f5
+data P384 = ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff fe ff ff ff ff 00 00 00 00 00 00 00 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff c7 63 4d 81 f4 37 2d df 58 1a 0d b2 48 b0 a7 7a ec ec 19 6a cc c5 29 73 b3 31 2f a7 e2 3e e7 e4 98 8e 05 6b e3 f8 2d 19 18 1d 9c 6e fe 81 41 12 03 14 08 8f 50 13 87 5a c6 56 39 8d 8a 2e d1 9d 2a 85 c8 ed d3 ec 2a ef aa 87 ca 22 be 8b 05 37 8e b1 c7 1e f3 20 ad 74 6e 1d 3b 62 8b a7 9b 98 59 f7 41 e0 82 54 2a 38 55 02 f2 5d bf 55 29 6c 3a 54 5e 38 72 76 0a b7 36 17 de 4a 96 26 2c 6f 5d 9e 98 bf 92 92 dc 29 f8 f4 1d bd 28 9a 14 7c e9 da 31 13 b5 f0 b8 c0 0a 60 b1 ce 1d 7e 81 9d 7a 43 1d 7c 90 ea 0e 5f
+# size: 32 or 48. q: the key, 4 and x and y. r, s: the signature. h: the hash
+fn ecdsa(q, r, s, h) {
+    size = (len(q) - 1) / 2
+    c = P256
+    if size == 48 { c = P384 }
+    if size != 32 and size != 48 or q[0] != 4 { return 0 }
+    k = (size * 8 + 27) / 28
+    f = field_of(big_in(c[0 : size], k))
+    o = field_of(big_in(c[size : size * 2], k))
+    r = big_in(r, k)
+    s = big_in(s, k)
+    if big_zero(r) or big_zero(s) or not big_less(r, o[0]) or not big_less(s, o[0]) { return 0 }
+    x = big_in(q[1 : 1 + size], k)
+    y = big_in(q[1 + size : 1 + size * 2], k)
+    if not big_less(x, f[0]) or not big_less(y, f[0]) { return 0 }
+    x = times(f, x, f[3])
+    y = times(f, y, f[3])
+    if not on_curve(f, x, y, times(f, big_in(c[size * 2 : size * 3], k), f[3])) { return 0 }
+    if len(h) > size { h = h[0 : size] }
+    e = big_in(h, k)
+    if not big_less(e, o[0]) { e = big_sub(e, o[0]) }
+    # 1 / s
+    two_ = bytes(k * 4)
+    two_[0] = 2
+    w = power_of(o, times(o, s, o[3]), big_out(big_sub(o[0], two_), size))
+    a = big_out(times(o, e, w), size)
+    b = big_out(times(o, r, w), size)
+    g = point(f, times(f, big_in(c[size * 3 : size * 4], k), f[3]), times(f, big_in(c[size * 4 : size * 5], k), f[3]))
+    return same_x(f, both_times(f, g, point(f, x, y), two_numbers(a, b)), r, o[0])
+}
+# Point q (4, x, y) of P-256, or its own first point if q is nil, times the number d of 32 bytes. As 4, x, y; nil if q is
+# no point there or the result is nowhere. How long it takes depends on d, so d is used for one connection only.
+fn p256(d, q) {
+    c = P256
+    f = field_of(big_in(c[0 : 32], 10))
+    if kind(q) == 0 { q = bytes(65) q[0] = 4 paste(q, 1, c[96 : 160]) }
+    if len(q) != 65 { return nil }
+    x = big_in(q[1 : 33], 10)
+    y = big_in(q[33 : 65], 10)
+    if q[0] != 4 or not big_less(x, f[0]) or not big_less(y, f[0]) { return nil }
+    x = times(f, x, f[3])
+    y = times(f, y, f[3])
+    if not on_curve(f, x, y, times(f, big_in(c[64 : 96], 10), f[3])) { return nil }
+    p = point(f, x, y)
+    p = both_times(f, p, p, two_numbers(d, bytes(32)))
+    if big_zero(p[2]) { return nil }
+    # x / z^2, y / z^3
+    n = bytes(40)
+    n[0] = 2
+    i = power_of(f, p[2], big_out(big_sub(f[0], n), 32))
+    n[0] = 1
+    z = times(f, i, i)
+    o = bytes(65)
+    o[0] = 4
+    paste(o, 1, big_out(times(f, times(f, p[0], z), n), 32))
+    paste(o, 33, big_out(times(f, times(f, p[1], times(f, z, i)), n), 32))
+    return o
+}
+fn on_curve(f, x, y, b) {
+    # y^2 = x^3 - 3 x + b
+    v = times(f, times(f, x, x), x)
+    v = less(f, less(f, less(f, v, x), x), x)
+    return plus(f, v, b) == times(f, y, y)
+}
+fn point(f, x, y) { l = list(3) l[0] = x l[1] = y l[2] = f[2] return l }
+fn two_numbers(a, b) { l = list(2) l[0] = a l[1] = b return l }
+# n[0] * a + n[1] * b, bit by bit for both at once
+fn both_times(f, a, b, n) {
+    s = add_points(f, a, b)
+    o = list(3)
+    k = len(a[0])
+    for i in 0 .. 3 { o[i] = bytes(k) }
+    for i in 0 .. len(n[0]) * 8 {
+        t = double_point(f, o)
+        x = n[0][i >> 3] >> 7 - (i & 7) & 1
+        y = n[1][i >> 3] >> 7 - (i & 7) & 1
+        if x and y { t = add_points(f, t, s) } else if x { t = add_points(f, t, a) } else if y { t = add_points(f, t, b) }
+        for j in 0 .. 3 { paste(o[j], 0, t[j]) }
+    }
+    return o
+}
+# In coordinates x / z^2, y / z^3
+fn double_point(f, p) {
+    if big_zero(p[2]) { return p }
+    d = times(f, p[2], p[2])
+    g = times(f, p[1], p[1])
+    b = times(f, p[0], g)
+    a = times(f, less(f, p[0], d), plus(f, p[0], d))
+    a = plus(f, plus(f, a, a), a)
+    b2 = plus(f, b, b)
+    b4 = plus(f, b2, b2)
+    o = list(3)
+    o[0] = less(f, times(f, a, a), plus(f, b4, b4))
+    z = plus(f, p[1], p[2])
+    o[2] = less(f, less(f, times(f, z, z), g), d)
+    g = times(f, g, g)
+    g = plus(f, g, g)
+    g = plus(f, g, g)
+    g = plus(f, g, g)
+    o[1] = less(f, times(f, a, less(f, b4, o[0])), g)
+    return o
+}
+fn add_points(f, p, q) {
+    if big_zero(p[2]) { return q }
+    if big_zero(q[2]) { return p }
+    c = times(f, p[2], p[2])
+    d = times(f, q[2], q[2])
+    u = times(f, p[0], d)
+    h = less(f, times(f, q[0], c), u)
+    s = times(f, p[1], times(f, d, q[2]))
+    r = less(f, times(f, q[1], times(f, c, p[2])), s)
+    o = list(3)
+    if big_zero(h) {
+        if big_zero(r) { return double_point(f, p) }
+        for i in 0 .. 3 { o[i] = bytes(len(h)) }
+        return o
+    }
+    c = times(f, h, h)
+    d = times(f, h, c)
+    u = times(f, u, c)
+    x = less(f, less(f, times(f, r, r), d), plus(f, u, u))
+    o[0] = x
+    o[1] = less(f, times(f, r, less(f, u, x)), times(f, s, d))
+    o[2] = times(f, times(f, p[2], q[2]), h)
+    return o
+}
+# Is x / z^2 of p, less all n that fit, the number r?
+fn same_x(f, p, r, n) {
+    if big_zero(p[2]) { return 0 }
+    z = times(f, p[2], p[2])
+    if times(f, times(f, r, f[3]), z) == p[0] { return 1 }
+    # r + n is the other one, if it is below the prime
+    v = big_add(r, n)
+    if not big_less(v, f[0]) { return 0 }
+    return times(f, times(f, v, f[3]), z) == p[0]
+}

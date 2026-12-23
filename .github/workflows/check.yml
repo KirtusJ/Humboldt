@@ -31,6 +31,37 @@ jobs:
       - run: target/release/hh edge src/x64.hb
       - run: python3 tests/assembly.py
       - run: python3 -m pip install --quiet mcp capstone && python3 tests/mcp_client.py ./humboldt && python3 tests/forms.py target/release/hh
+  os:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: os
+    steps:
+      - uses: actions/checkout@v5
+      - run: chmod +x ../humboldt && sudo apt-get update -q && sudo apt-get install -y -q qemu-system-x86 ovmf dosfstools mtools && python3 -m pip install --quiet --break-system-packages cryptography numpy pillow
+      - run: python3 tests/sources.py --check && sh gate/build.sh --check
+      - name: The file that UEFI starts
+        run: |
+          ../humboldt run build.txt system.txt =efi --read . --allow programs --allow log --memory 2000000000 --steps 1000000000000 --output system.efi
+          sha256sum system.efi
+      - run: python3 tests/run.py library
+      - run: python3 tests/run.py shelf 40 9
+      - run: python3 tests/run.py start 3
+      - run: SHOW=1 OUT=/tmp/out python3 tests/run.py machines
+      - run: python3 tests/run.py stuck
+      - run: SHOW=1 OUT=/tmp/out python3 tests/run.py late
+      - run: python3 tests/run.py wheel
+      - run: python3 tests/run.py pages
+      - run: python3 tests/run.py fat 2
+      - run: python3 tests/run.py damaged
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: what-was-seen
+          path: |
+            /tmp/out/*.png
+            /tmp/out/*.log
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -46,5 +77,11 @@ jobs:
         run: |
           ./humboldt.exe run src/build.hb --read src --allow programs --output one && cmp one humboldt
           ./humboldt.exe run src/build.hb = =windows --read src --allow programs --output two && cmp two humboldt.exe
+      - name: Windows builds the operating system too
+        shell: bash
+        run: |
+          cd os
+          ../humboldt.exe run build.txt system.txt =efi --read . --allow programs --allow log --memory 2000000000 --steps 1000000000000 --output system.efi
+          sha256sum system.efi
       - run: cargo build --release
       - run: python tests/second.py compare target/release/hh.exe 5000 1

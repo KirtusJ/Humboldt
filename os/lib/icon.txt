@@ -1,0 +1,137 @@
+# Shapes from text, as in SVG. Each line is a colour and a shape in a square of 1000 units:
+#   #17617a M 0 0 L 500 0 C 600 0 700 100 700 200 Z       #cf5a44 O 500 500 80
+# A line that begins with # and a space is a comment.
+use draw, font
+
+fn icon(c, d, b) {
+    f = list(15)
+    f[F_ROW] = bw(b) + 2
+    f[F_COVER] = bytes((bw(b) + 2) * bh(b) * 4)
+    at = 0
+    while at < len(d) {
+        e = find(d, '\n', at)
+        if e - at > 10 { if d[at + 1] != ' ' {
+            path(f, d[at + 7 : e], bw(b), bh(b))
+            tinted(c, f, b, colour_of(d[at + 1 : at + 7]))
+        } }
+        at = e + 1
+    }
+}
+fn colour_of(s) {
+    v = 0
+    for i in 0 .. len(s) { d = s[i] | 32 if d >= 'a' { d -= 87 } else { d -= 48 } v = v << 4 | d & 15 }
+    return v
+}
+# The next number in s from a[0] on. a[0] goes behind it.
+fn next_number(s, a) {
+    i = a[0]
+    while i < len(s) { if s[i] >= '0' and s[i] <= '9' or s[i] == '-' { break } i += 1 }
+    v = number(s[i : len(s)])
+    if i < len(s) { i += 1 }
+    while i < len(s) { if s[i] < '0' or s[i] > '9' { break } i += 1 }
+    a[0] = i
+    return v
+}
+# A place, as x | y << 32 in 1/256 points
+fn next_place(s, a) {
+    x = next_number(s, a) * a[1] * 256 / 1000
+    y = next_number(s, a) * a[2] * 256 / 1000
+    return held_in(x, a[1]) | held_in(y, a[2]) << 32
+}
+fn held_in(v, n) { if v < 0 { return 0 } if v > n * 256 { return n * 256 } return v }
+fn path(f, s, w, h) {
+    a = list(3)
+    a[0] = 0
+    a[1] = w
+    a[2] = h
+    first = 0
+    p = 0
+    k = 0
+    loop {
+        i = a[0]
+        while i < len(s) { if s[i] != ' ' and s[i] != ',' { break } i += 1 }
+        if i == len(s) { break }
+        if s[i] > '9' { k = s[i] i += 1 }
+        a[0] = i
+        if k == 'Z' or k == 'z' { edge(f, p, first) p = first continue }
+        if k == 'O' { round_(f, a, s) continue }
+        q = next_place(s, a)
+        if k == 'M' { edge(f, p, first) first = q k = 'L' }
+        else if k == 'C' { r = next_place(s, a) t = next_place(s, a) cubic(f, list4(p, q, r, t)) q = t }
+        else if k == 'Q' { r = next_place(s, a) bend(f, p, q, r) q = r }
+        else { edge(f, p, q) }
+        p = q
+    }
+    edge(f, p, first)
+}
+fn list4(a, b, c, d) { l = list(4) l[0] = a l[1] = b l[2] = c l[3] = d return l }
+fn cubic(f, l) {
+    p = l[0]
+    n = 12
+    for i in 1 .. n + 1 {
+        q = on_cubic(l, i, n, 0) | on_cubic(l, i, n, 32) << 32
+        edge(f, p, q)
+        p = q
+    }
+}
+fn on_cubic(l, i, n, part) {
+    j = n - i
+    v = (l[0] >> part & 0xffffffff) * j * j * j + 3 * (l[1] >> part & 0xffffffff) * i * j * j
+    return (v + 3 * (l[2] >> part & 0xffffffff) * i * i * j + (l[3] >> part & 0xffffffff) * i * i * i) / (n * n * n)
+}
+# A disc: four curves
+fn round_(f, a, s) {
+    x = next_number(s, a)
+    y = next_number(s, a)
+    r = next_number(s, a)
+    k = r * 552 / 1000
+    quarter_(f, a, x | y << 32, r | 0 << 16 | r << 32 | k << 48)
+    quarter_(f, a, x | y << 32, 0 | r << 16 | r << 32 | k << 48)
+    quarter_(f, a, x | y << 32, 0 - r & 0xffff | r << 32 | k << 48)
+    quarter_(f, a, x | y << 32, (0 - r & 0xffff) << 16 | r << 32 | k << 48)
+}
+# From direction (dx, dy) to the one 90 degrees further
+fn quarter_(f, a, m, w) {
+    x = m & 0xffffffff
+    y = m >> 32
+    dx = sar(w << 48, 48)
+    dy = sar(w << 32, 48)
+    r = w >> 32 & 0xffff
+    k = w >> 48
+    ex = 0 - dy
+    ey = dx
+    l = list(4)
+    l[0] = spot_at(a, x + dx, y + dy)
+    l[1] = spot_at(a, x + dx + ex * k / r, y + dy + ey * k / r)
+    l[2] = spot_at(a, x + ex + dx * k / r, y + ey + dy * k / r)
+    l[3] = spot_at(a, x + ex, y + ey)
+    cubic(f, l)
+}
+fn spot_at(a, x, y) { return held_in(x * a[1] * 256 / 1000, a[1]) | held_in(y * a[2] * 256 / 1000, a[2]) << 32 }
+# Paints what the lines enclose, and forgets them.
+fn tinted(c, f, b, colour) {
+    m = f[F_COVER]
+    w = bw(b)
+    p = c[C_BUF]
+    for y in 0 .. bh(b) {
+        if y + by(b) < by(c[C_CLIP]) or y + by(b) >= by(c[C_CLIP]) + bh(c[C_CLIP]) { continue }
+        at = ((y + by(b)) * c[C_WIDE] + bx(b)) * 4
+        i = y * (w + 2) * 4
+        row_of(p, at, m[i : i + w * 4 + 4], colour)
+    }
+    paste(m, 0, bytes(len(m)))
+}
+fn row_of(p, at, m, colour) {
+    a = 0
+    n = len(m) - 4
+    i = 0
+    while i < n {
+        d = get4(m, i)
+        if d != 0 { a += d - (d >> 31 << 32) } else if a == 0 { i += 4 continue }
+        k = a
+        if k < 0 { k = 0 - k }
+        k = k >> 8
+        if k > 0 { if k >= 256 { set4(p, at + i, colour) } else { set4(p, at + i, mix(get4(p, at + i), colour, k)) } }
+        i += 4
+    }
+}

@@ -51,7 +51,8 @@ impl Host for &Callbacks {
             Some(f) if unsafe { f(self.me, n, values.as_ptr(), room.as_mut_ptr(), room.len(), &mut answer) } => match answer.kind {
                 0 => Reply::Nil,
                 1 => Reply::Int(answer.number),
-                _ => Reply::Bytes(answer.length),
+                2 => Reply::Bytes(answer.length),
+                _ => Reply::Refused,
             },
             _ => Reply::Refused,
         }
@@ -72,8 +73,12 @@ unsafe fn write<'a>(p: *mut u8, n: usize) -> &'a mut [u8] {
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn humboldt_run(file: *const u8, file_length: usize, input: *const u8, input_length: usize, keep: *mut u8, keep_length: usize, memory: *mut u8, memory_length: usize, steps: u32, host: *const Callbacks) -> Outcome {
     let stop = |f: Fault| Outcome { answer: 0, steps_left: 0, at: f.at, why: f.why as u8, has_answer: false };
-    if host.is_null() {
+    if host.is_null() || host.align_offset(core::mem::align_of::<Callbacks>()) != 0 {
         return stop(Fault { why: Stop::Host, at: 0 });
+    }
+    // No object of C is longer than this, and Rust must not be told otherwise.
+    if [file_length, input_length, keep_length, memory_length].iter().any(|n| *n > isize::MAX as usize) {
+        return stop(Fault { why: Stop::Length, at: 0 });
     }
     let mut host = &*host;
     let (program, rest) = match Program::check(read(file, file_length), host.powers, write(memory, memory_length)) {

@@ -1,0 +1,25 @@
+# The network: ask(NET | CONNECT << 8, ...)
+const STATE = 1         # 6 bytes card, 4 address, 4 way out, 4 names, 8 bytes received, 8 sent
+const CONNECT = 2       # to a, a name or an address like 10.0.2.2, port b, until time c. A number, or nil
+const SEND = 3          # b to connection a. How many bytes were taken; ask again with the rest
+const RECEIVE = 4       # from connection a, until time b: bytes, "" if the other side is done, nil if nothing came
+const CLOSE_ = 5
+const LISTEN = 6        # to port a: a number
+const ACCEPT = 7        # the next connection to a, until time b
+const RESOLVE = 8       # the address of name a: 4 bytes
+const PING = 9          # name or address a, until time b: nanoseconds
+fn connect(name, port, until) { return ask(NET | CONNECT << 8, name, port, until) }
+# All of b. 0 if the connection broke
+fn send_all(c, b) {
+    at = 0
+    while at < len(b) {
+        k = b[at : least_of(at + 32768, len(b))]
+        n = ask(NET | SEND << 8, c, k, nil)
+        if kind(n) != 1 { return 0 }
+        at += n
+    }
+    return 1
+}
+fn least_of(a, b) { if a < b { return a } return b }
+fn receive(c, until) { return ask(NET | RECEIVE << 8, c, until, nil) }
+fn hang_up(c) { return ask(NET | CLOSE_ << 8, c, nil, nil) }

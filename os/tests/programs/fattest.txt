@@ -1,0 +1,37 @@
+# Does what the lines of the part `script` say, and tells where the answers are others than those there
+use os, files, words
+fn main() {
+    n = 0
+    while not host(5, 26, FILES) or not host(5, 26, STICKS) { sleep(50000000) }
+    log(list_names("/disks")) log("\n")
+    t = host(5, 12, "script", 0)
+    at = 0
+    bad = 0
+    n = 0
+    start = now()
+    while at < len(t) {
+        e = find(t, '\n', at)
+        r = line(t[at : e])
+        if r != t[e - 1] - 48 { bad += 1 if bad < 20 { log("line ") log(decimal(n + 1)) log(" gave ") log(decimal(r)) log(": ") log(t[at : e]) log("\n") } }
+        n += 1
+        at = e + 1
+    }
+    log(decimal(n)) log(" lines, ") log(decimal(bad)) log(" wrong, ") log(decimal((now() - start) / 1000000 / n)) log(" ms each\nend of test\n")
+}
+fn list_names(f) { l = list_of(f) at = 0 o = "" while at < len(l) { o = join4(o, "[", name_in(l, at), "]") at = after(l, at) } return o }
+# A letter, then parts with tabs between them; the last is the answer
+fn line(l) {
+    p = list(4)
+    at = 2
+    for i in 0 .. 4 { if at > len(l) { break } e = find(l, '\t', at) p[i] = l[at : e] at = e + 1 }
+    if l[0] == 'W' { return ok(write(p[0], made(number(p[1]), number(p[2])))) }
+    if l[0] == 'F' { return ok(ask(FILES | FOLDER << 8, p[0], nil, nil)) }
+    if l[0] == 'D' { return ok(ask(FILES | REMOVE << 8, p[0], number(p[1]), nil)) }
+    if l[0] == 'R' { return ok(ask(FILES | RENAME << 8, p[0], p[1], nil)) }
+    if l[0] == 'C' { d = read(p[0]) if kind(d) != 2 { return 0 } return d == made(number(p[1]), number(p[2])) }
+    if l[0] == 'S' { d = ask(FILES | SOME << 8, p[0], 700, 1500) if kind(d) != 2 { return 0 } m = made(number(p[1]), number(p[2])) if len(m) < 700 { return 0 } return d == m[700 : smaller_(2200, len(m))] }
+    if l[0] == 'N' { l = list_of(p[0]) at = 0 n = 0 while at < len(l) { n += 1 at = after(l, at) } return n % 10 }
+    return -1
+}
+fn ok(v) { return kind(v) == 1 }
+fn made(n, seed) { b = bytes(n + 8) for i in 0 .. n / 8 + 1 { set8(b, i * 8, (i + 1) * seed) } return b[0 : n] }

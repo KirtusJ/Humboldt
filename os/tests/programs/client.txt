@@ -1,0 +1,23 @@
+use os
+fn main(me) {
+    n = number(me)
+    b = ask(DESK | 1 << 8, "abc", nil, nil)
+    if b != "abcabc" { return 1 }
+    big = bytes(1000000)
+    big[999999] = 7
+    b = ask(DESK | 1 << 8, big, nil, nil)
+    if len(b) != 2000000 { return 2 }
+    if b[999999] + b[1999999] != 14 { return 3 }
+    t = now()
+    for i in 0 .. 10000 { if ask(DESK | 3 << 8, i, nil, nil) != i + 1 { return 4 } }
+    log(decimal((now() - t) / 10000)) log(" ns for a question and its answer\n")
+    s = ask(DESK | 2 << 8, 0, nil, nil)
+    if len(s) != 100000 { return 5 }
+    s[n] = n + 65
+    sleep(100000000)
+    if s[0] + s[1] + s[2] != 65 + 66 + 67 { return 6 }
+    r = random(8)
+    if n == 2 { while 1 { r = 1 / (n - 2) } }
+    put("I am ") put(me) put(", ") put(decimal(get8(r, 0)))
+    return 0
+}

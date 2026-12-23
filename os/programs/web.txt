@@ -1,0 +1,654 @@
+# Web: reads pages. What it fetches is fetched by another program, `fetch`, which can use the network and nothing else.
+use os, net, gui, html, picture, words, url, files, desk
+const S_G = 0
+const S_PAGE = 1
+const S_URL = 2         # the field at the top
+const S_AT = 3          # scrolled
+const S_HTML = 4        # a sheet with the page
+const S_LONG = 5
+const S_CHILD = 6       # who fetches the page, or 0
+const S_PIC = 7         # who fetches a picture, or 0
+const S_PICI = 8        # which one
+const S_HERE = 9        # address of the page: a sheet
+const S_PAST = 10       # addresses, each with "\0" behind it
+const S_PASTN = 11      # where the present one starts
+const S_PASTEND = 12
+const S_SAYS = 13
+const S_DRAW = 14
+const S_LAID = 15       # for which width
+const S_LINES = 16      # fields of the page: lists as from line_of
+const S_OVER = 17       # the link under the pointer + 1
+const S_GOTO = 18       # the place in the page to go to
+const S_PLAIN = 19      # it is text and not a page
+const S_FRESH = 20      # not one from before
+const S_JAR = 21        # cookies: a sheet. They are gone when the window is closed
+const S_JARLONG = 22
+const S_KIND = 23       # what kind of thing it is
+const S_A = 24          # chosen words: from this item
+const S_B = 25          # to this one, or -1
+const S_FIND = 26       # what to look for in the page
+const S_SEEKS = 27      # that line is shown
+const S_MARKS = 28      # places to come back to: for each a line: address, tab, title
+const S_BODY = 29       # the page starts here in S_HTML
+const S_CHANGED = 30    # pictures came since it was laid out
+const S_MORE = 31       # this field shows all it has to choose from
+const BAR = 46
+const JARSIZE = 65536
+data HOME = "<title>Web</title><h1>Read something</h1><form action='https://html.duckduckgo.com/html/' method='post'><p><input name='q' type='search'> <input type='submit' value='Search'></form><p>Pages are shown as texts to read, with their pictures, tables and forms. There are no scripts, so some sites stay empty. What a site wants to remember about you is forgotten when this window closes.</p>"
+data PLACES = "<h3>Places that work well</h3><ul><li><a href='https://en.wikipedia.org/wiki/Alexander_von_Humboldt'>Alexander von Humboldt</a> and the <a href='https://en.wikipedia.org/wiki/Humboldt_penguin'>Humboldt penguin</a> in Wikipedia</li><li><a href='https://news.ycombinator.com/'>Hacker News</a></li><li><a href='https://text.npr.org/'>NPR as text</a> and <a href='https://lite.cnn.com/'>CNN lite</a></li><li><a href='https://github.com/KirtusJ/Humboldt'>Humboldt</a>, the language this is written in</li><li><a href='https://www.gutenberg.org/'>Project Gutenberg</a>, books</li></ul>"
+
+fn main(first) {
+    g = ui("Web", 940, 620, 0)
+    s = list(32)
+    s[S_G] = g
+    s[S_PAGE] = new_page(g)
+    s[S_URL] = line_of("", 2000)
+    s[S_AT] = 0
+    s[S_HTML] = nil
+    s[S_LONG] = 0
+    s[S_CHILD] = 0
+    s[S_PIC] = 0
+    s[S_PICI] = 0
+    s[S_HERE] = sheet(4096)
+    s[S_PAST] = sheet(100000)
+    s[S_PASTN] = -1
+    s[S_PASTEND] = 0
+    s[S_SAYS] = ""
+    s[S_DRAW] = 1
+    s[S_LAID] = 0
+    s[S_LINES] = list(200)
+    s[S_OVER] = 0
+    s[S_GOTO] = nil
+    s[S_PLAIN] = 0
+    s[S_FRESH] = 1
+    s[S_JAR] = sheet(JARSIZE)
+    s[S_JARLONG] = 0
+    s[S_KIND] = bytes(100)
+    s[S_B] = -1
+    s[S_A] = -1
+    s[S_FIND] = line_of("", 100)
+    s[S_SEEKS] = 0
+    s[S_BODY] = 0
+    s[S_CHANGED] = 0
+    s[S_MORE] = -1
+    s[S_MARKS] = sheet(JARSIZE)
+    k = ask(DESK | KEPT_ << 8, nil, nil, nil)
+    if kind(k) == 2 { paste(s[S_MARKS], 0, k[0 : smaller(len(k), JARSIZE - 1)]) }
+    attend(g)
+    if kind(first) != 2 { first = "home:" }
+    visit(s, first, "")
+    while turn(s) { }
+}
+fn here(s) { h = s[S_HERE] return h[0 : find(h, 0, 0)] }
+fn turn(s) {
+    g = s[S_G]
+    loop {
+        r = next_event(g)
+        if r == 0 { stop_all(s) return 0 }
+        if r < 0 { break }
+        picture(s, g)
+        s[S_DRAW] = 0
+    }
+    if s[S_DRAW] { s[S_DRAW] = 0 g[G_EVENT] = 0 picture(s, g) if g[G_AGAIN] { return 1 } }
+    m = wait(-1)
+    w = what(m)
+    if w == -2 { ended(s, arg(m, 0)) return 1 }
+    if w >= 0 { reply(m, nil) }
+    return 1
+}
+fn stop_all(s) { if s[S_CHILD] > 0 { host(5, 8, s[S_CHILD]) s[S_CHILD] = 0 } if s[S_PIC] > 0 { host(5, 8, s[S_PIC]) s[S_PIC] = 0 } }
+
+# ---- Going somewhere
+fn visit(s, url, form) {
+    stop_all(s)
+    url = trim(url)
+    if url == "home:" {
+        remember(s, url)
+        line_set(s[S_URL], "")
+        x = list(5)
+        x[F_STATUS] = 200 x[F_TYPE] = "text/html" x[F_URL] = url x[F_BODY] = home_page(s)
+        return arrived(s, x)
+    }
+    if where_is(url, "://", 0, 0) < 0 {
+        # words are looked for, and names get https
+        if find(url, ' ', 0) < len(url) or find(url, '.', 0) == len(url) { form = join3("q=", form_text(url), "") url = "https://html.duckduckgo.com/html/" } else { url = join3("https://", url, "") }
+    }
+    if len(url) > 4000 { return 0 }
+    x = list(4)
+    x[0] = url
+    x[1] = "GET"
+    x[2] = ""
+    x[3] = s[S_JAR][0 : s[S_JARLONG]]
+    if len(form) > 0 { x[1] = "POST" x[2] = form }
+    p = fetcher(s, x)
+    if p < 0 { s[S_SAYS] = "The program that fetches pages cannot be started" return 0 }
+    s[S_CHILD] = p
+    i = find(url, '#', 0)
+    if i < len(url) { s[S_GOTO] = copied(url[i + 1 : len(url)]) } else { s[S_GOTO] = nil }
+    line_set(s[S_URL], url)
+    s[S_SAYS] = "Looking"
+    s[S_DRAW] = 1
+}
+fn fetcher(s, x) {
+    o = options("fetch", SYSTEM | TIMES | RANDOMS | LOGS | 1 << 8 + NET, 1 << 29, x)
+    set4(o, 28, 1)
+    return begin("fetch", o)
+}
+# The first page, with the places that were kept
+fn home_page(s) {
+    m = s[S_MARKS]
+    o = HOME
+    at = 0
+    n = 0
+    while m[at] != 0 {
+        if n == 0 { o = join3(o, "<h3>Your places</h3><ul>", "") }
+        n += 1
+        e = find(m, '\n', at)
+        i = find(m, '\t', at)
+        o = join4(join4(o, "<li><a href=\"", m[at : i], "\">"), m[i + 1 : e], "</a>", "")
+        at = e + 1
+    }
+    if n > 0 { o = join3(o, "</ul>", "") }
+    return join3(o, PLACES, "")
+}
+# Where the line for this place is among those that are kept, or -1
+fn mark_at(s) {
+    m = s[S_MARKS]
+    u = join3(here(s), "\t", "")
+    at = 0
+    while m[at] != 0 { if starts(m[at : smaller(at + len(u), len(m))], u) { return at } at = find(m, '\n', at) + 1 }
+    return -1
+}
+fn mark(s) {
+    m = s[S_MARKS]
+    n = find(m, 0, 0)
+    i = mark_at(s)
+    if i >= 0 { e = find(m, '\n', i) + 1 paste(m, i, m[e : n]) paste(m, n - (e - i), bytes(e - i)) } else {
+        t = s[S_PAGE][P_TITLE]
+        u = here(s)
+        if t >> 32 == 0 { t = u } else { t = only_words(text_at(s[S_PAGE], t & 0xffffffff, smaller(t >> 32, 200))) }
+        t = join4(u, "\t", signs(t), "\n")
+        if starts(u, "home:") or n + len(t) + 1 > len(m) { return 0 }
+        paste(m, n, t)
+    }
+    ask(DESK | KEEP << 8, m[0 : find(m, 0, 0)], nil, nil)
+}
+# b with < as &lt; and & as &amp;
+fn signs(b) {
+    o = bytes(len(b) * 5)
+    n = 0
+    for i in 0 .. len(b) { if b[i] == '<' { paste(o, n, "&lt;") n += 4 } else if b[i] == '&' { paste(o, n, "&amp;") n += 5 } else { o[n] = b[i] n += 1 } }
+    return o[0 : n]
+}
+fn remember(s, url) {
+    if not s[S_FRESH] { s[S_FRESH] = 1 return 0 }
+    b = s[S_PAST]
+    n = 0
+    if s[S_PASTN] >= 0 { n = find(b, 0, s[S_PASTN]) + 1 }
+    if n + len(url) + 1 > len(b) { n = 0 }
+    paste(b, n, url)
+    b[n + len(url)] = 0
+    s[S_PASTN] = n
+    s[S_PASTEND] = n + len(url) + 1
+}
+fn back_or_on(s, on) {
+    b = s[S_PAST]
+    n = s[S_PASTN]
+    if on { n = find(b, 0, n) + 1 if n >= s[S_PASTEND] { return 0 } } else {
+        if n < 1 { return 0 }
+        n -= 1
+        while n > 0 { if b[n - 1] == 0 { break } n -= 1 }
+    }
+    s[S_PASTN] = n
+    s[S_FRESH] = 0
+    visit(s, copied(b[n : find(b, 0, n)]), "")
+}
+fn ended(s, mask) {
+    if s[S_CHILD] > 0 { if mask >> (s[S_CHILD] & 255) & 1 {
+        r = host(5, 9, s[S_CHILD])
+        s[S_CHILD] = 0
+        if kind(r) != 2 { s[S_SAYS] = "" s[S_DRAW] = 1 return 0 }
+        d = answer_of(r[32 : len(r)])
+        if get8(r, 0) != 0 or kind(d) == 0 { s[S_SAYS] = "The program that fetches pages stopped" s[S_DRAW] = 1 return 0 }
+        j = d[F_JAR]
+        if len(j) <= JARSIZE { paste(s[S_JAR], 0, j) s[S_JARLONG] = len(j) }
+        arrived(s, d)
+        return 0
+    } }
+    if s[S_PIC] > 0 { if mask >> (s[S_PIC] & 255) & 1 {
+        r = host(5, 9, s[S_PIC])
+        s[S_PIC] = 0
+        s[S_PAGE][P_READY][s[S_PICI]] = 1
+        if kind(r) == 2 { if get8(r, 0) == 0 { d = answer_of(r[32 : len(r)]) if kind(d) == 3 { hang(s, d[F_BODY]) } } }
+        s[S_CHANGED] = 1
+        s[S_PICI] = s[S_PICI] + 1
+        next_pic(s)
+        # not after each one, if there are many
+        if s[S_PICI] < 4 or s[S_PICI] % 8 == 0 or s[S_PIC] == 0 { fit_again(s) }
+    } }
+}
+# With new pictures. What is on the screen stays there.
+fn fit_again(s) {
+    if not s[S_CHANGED] { return 0 }
+    s[S_CHANGED] = 0
+    p = s[S_PAGE]
+    b = p[P_ITEMS]
+    i = 0
+    while i < p[P_N] { if get4(b, i * ITEM + 4) >= s[S_AT] { break } i += 1 }
+    s[S_DRAW] = 1
+    if i == p[P_N] or s[S_AT] == 0 { return lay(s) }
+    y = get4(b, i * ITEM + 4)
+    at = get4(b, i * ITEM + 40)
+    lay(s)
+    i = 0
+    while i < p[P_N] { if get4(b, i * ITEM + 40) >= at { break } i += 1 }
+    if i < p[P_N] { s[S_AT] = larger(0, s[S_AT] + get4(b, i * ITEM + 4) - y) }
+}
+fn arrived(s, x) {
+    k = x[F_TYPE]
+    url = x[F_URL]
+    d = x[F_BODY]
+    if url != "home:" { remember(s, url) line_set(s[S_URL], url) }
+    paste(s[S_HERE], 0, bytes(4096))
+    paste(s[S_HERE], 0, url[0 : smaller(len(url), 4000)])
+    s[S_SAYS] = ""
+    front = ""
+    s[S_PLAIN] = 0
+    if x[F_STATUS] == 0 { d = join4("<h2>This page could not be shown</h2><p>", signs(k), ".</p><p>", signs(url)) k = "text/html" } else if where_is(k, "image/", 0, 1) == 0 {
+        front = join3("<p><img src=\"", url, "\"></p><!--")
+    } else if where_is(k, "html", 0, 1) < 0 {
+        if where_is(k, "text", 0, 1) >= 0 or where_is(k, "json", 0, 1) >= 0 or where_is(k, "xml", 0, 1) >= 0 or where_is(k, "script", 0, 1) >= 0 { front = "<pre>" s[S_PLAIN] = 1 } else {
+            front = join4(join3("<h2>This is a file</h2><p>It is of the kind ", signs(k), " and has "), size_text(len(d)), ". It is not shown here, but you can save it.</p>", "<!--")
+        }
+    }
+    keep(s, front, d)
+    p = s[S_PAGE]
+    for i in 0 .. 200 { if kind(p[P_READY][i]) == 3 { drop(p[P_READY][i][C_BUF]) } p[P_READY][i] = nil s[S_LINES][i] = nil }
+    s[S_AT] = 0
+    s[S_LAID] = 0
+    s[S_PICI] = 0
+    s[S_A] = -1
+    s[S_B] = -1
+    s[S_MORE] = -1
+    s[S_G][G_FIELD] = 0
+    s[S_DRAW] = 1
+    lay(s)
+    # past the menus, if the page says where they end
+    if kind(s[S_GOTO]) == 2 { to_mark(s, s[S_GOTO]) } else if p[P_MAIN] > 200 { s[S_AT] = p[P_MAIN] - 10 }
+    next_pic(s)
+}
+# Keeps the page: what we say about it, and then what came
+fn keep(s, front, d) {
+    if kind(s[S_HTML]) == 2 { drop(s[S_HTML]) }
+    b = sheet(len(front) + len(d) + 16)
+    if kind(b) != 2 { b = sheet(4096) d = "" front = "This page is too large." }
+    paste(b, 0, front)
+    paste(b, len(front), d)
+    s[S_BODY] = len(front)
+    s[S_LONG] = len(front) + len(d)
+    s[S_HTML] = b
+}
+fn lay(s) {
+    g = s[S_G]
+    p = s[S_PAGE]
+    h = s[S_HTML][0 : s[S_LONG]]
+    if s[S_PLAIN] { lay_plain(p, h[s[S_BODY] : len(h)], g[G_WIDE] - 14) } else { lay_out(p, h, g[G_WIDE] - 14) }
+    s[S_LAID] = g[G_WIDE]
+    t = p[P_TITLE]
+    n = "Web"
+    if t >> 32 > 0 { n = trim(text_at(p, t & 0xffffffff, t >> 32)) } else if not starts(here(s), "home:") { n = here(s) }
+    ask(SCREEN | TITLE << 8, g[G_WINDOW], n[0 : smaller(len(n), 60)], nil)
+    b = p[P_FIELDS]
+    for i in 0 .. p[P_FIELDN] { if kind(s[S_LINES][i]) == 0 {
+        k = get4(b, i * 24 + 16)
+        # yes or no, and which one of several, are numbers
+        if k & 255 > 3 { s[S_LINES][i] = k >> 8 } else { s[S_LINES][i] = line_of(text_at(p, get4(b, i * 24 + 8), get4(b, i * 24 + 12)), 2000) }
+    } }
+}
+fn to_mark(s, n) {
+    p = s[S_PAGE]
+    for i in 0 .. p[P_MARKN] { if text_at(p, get4(p[P_MARKS], i * 12), get4(p[P_MARKS], i * 12 + 4)) == n { s[S_AT] = larger(get4(p[P_MARKS], i * 12 + 8) - 10, 0) return 1 } }
+    return 0
+}
+# Pictures come one after the other.
+fn next_pic(s) {
+    p = s[S_PAGE]
+    i = s[S_PICI]
+    if i >= p[P_PICN] or i >= 60 { return 0 }
+    u = ""
+    while i < p[P_PICN] and i < 60 {
+        u = whole_url(here(s), text_at(p, get4(p[P_PICS], i * 20), get4(p[P_PICS], i * 20 + 4)))
+        if starts(u, "http") and not ends(u, ".svg") and not ends(u, ".webp") and not ends(u, ".gif") { break }
+        p[P_READY][i] = 1
+        s[S_CHANGED] = 1
+        i += 1
+    }
+    s[S_PICI] = i
+    if i >= p[P_PICN] or i >= 60 { return 0 }
+    r = fetcher(s, one(u))
+    if r > 0 { s[S_PIC] = r }
+}
+fn hang(s, d) {
+    c = picture_of(d, tint(s[S_G], T_PAPER))
+    if kind(c) != 3 { return 0 }
+    b = sheet(len(c[C_BUF]))
+    if kind(b) != 2 { return 0 }
+    paste(b, 0, c[C_BUF])
+    p = s[S_PAGE]
+    p[P_READY][s[S_PICI]] = canvas(b, bw(c[C_SIZE]), bw(c[C_SIZE]), bh(c[C_SIZE]))
+}
+# ---- Drawing
+fn picture(s, g) {
+    if s[S_LAID] != g[G_WIDE] { lay(s) }
+    c = g[G_C]
+    clear(g)
+    p = s[S_PAGE]
+    low = 0
+    if s[S_SEEKS] { low = 46 }
+    r = box(0, BAR, g[G_WIDE], g[G_HIGH] - BAR - low)
+    keys(s, g, r)
+    s[S_AT] = scroll(g, r, s[S_AT] + wheel(g, r) * 70, p[P_HIGH] | bh(r) << 32)
+    k = c[C_CLIP]
+    c[C_CLIP] = r
+    if pressed(g, r) and g[G_BUTTON] & 15 == 1 and g[G_X] < g[G_WIDE] - 14 { s[S_A] = nearest(s, g) s[S_B] = -1 if g[G_BUTTON] == 17 { s[S_B] = s[S_A] } g[G_FIELD] = 0 s[S_MORE] = -1 }
+    if held(g, r) and g[G_EVENT] == E_MOVE and s[S_A] >= 0 { s[S_B] = nearest(s, g) if s[S_B] == s[S_A] { s[S_B] = -1 } }
+    over = items(s, g, r)
+    if s[S_MORE] >= 0 { choose_one(s, g, r) over = 0 }
+    c[C_CLIP] = k
+    if over != s[S_OVER] { s[S_OVER] = over ask(SCREEN | POINTER << 8, g[G_WINDOW], over > 0, nil) }
+    if over > 0 and clicked(g, r) and s[S_B] < 0 { click_link(s, over - 1) }
+    if low { seek_line(s, g, box(0, g[G_HIGH] - low, g[G_WIDE], low)) }
+    top_bar(s, g, c)
+    show(g)
+}
+# Draws all that can be seen. Returns the link under the pointer + 1, or 0
+fn items(s, g, r) {
+    p = s[S_PAGE]
+    b = p[P_ITEMS]
+    y = s[S_AT]
+    over = 0
+    # the first item that can be seen: they are in order, more or less
+    a = 0
+    e = p[P_N]
+    while a < e { m = (a + e) / 2 if get4(b, m * ITEM + 4) + 1500 + p[P_TALL] < y { a = m + 1 } else { e = m } }
+    end = y + bh(r) + 1500 + p[P_TALL]
+    while a < p[P_N] {
+        o = a * ITEM
+        t = get4(b, o + 4)
+        if t > end { break }
+        if t + get4(b, o + 12) > y and t < y + bh(r) {
+            if s[S_B] >= 0 { if a >= smaller(s[S_A], s[S_B]) and a <= larger(s[S_A], s[S_B]) { fill(g[G_C], box(get4(b, o) - 2, t - y + BAR, get4(b, o + 8) + 6, get4(b, o + 12) + 3), tint(g, T_CHOSEN)) } }
+            l = draw_item(s, g, o, t - y + BAR)
+            if l > 0 { over = l }
+        }
+        a += 1
+    }
+    return over
+}
+# The item nearest to the pointer: one in its line, or the last one above it
+fn nearest(s, g) {
+    p = s[S_PAGE]
+    b = p[P_ITEMS]
+    y = g[G_Y] - BAR + s[S_AT]
+    best = -1
+    far = 1 << 40
+    for i in 0 .. p[P_N] {
+        o = i * ITEM
+        if get4(b, o + 16) != I_WORD { continue }
+        t = get4(b, o + 4)
+        if t > y + 2000 { break }
+        d = 0
+        if y < t { d = (t - y) * 1000 } else if y > t + get4(b, o + 12) { d = (y - t - get4(b, o + 12)) * 1000 }
+        x = g[G_X] - get4(b, o)
+        if x < 0 { d -= x } else if x > get4(b, o + 8) { d += x - get4(b, o + 8) }
+        if d < far { far = d best = i }
+    }
+    return best
+}
+# The chosen words, with line ends where they are on the page
+fn words_chosen(s) {
+    p = s[S_PAGE]
+    b = p[P_ITEMS]
+    o = sheet(1 << 20)
+    n = 0
+    y = -1
+    x = 0
+    for i in smaller(s[S_A], s[S_B]) .. larger(s[S_A], s[S_B]) + 1 {
+        q = i * ITEM
+        if get4(b, q + 16) != I_WORD { continue }
+        l = get4(b, q + 36)
+        if n + l + 2 > len(o) { break }
+        if y >= 0 { if get4(b, q + 4) > y + 14 or get4(b, q + 4) < y - 14 { o[n] = '\n' n += 1 } else if get4(b, q) > x + 1 { o[n] = ' ' n += 1 } }
+        y = get4(b, q + 4)
+        x = get4(b, q) + get4(b, q + 8)
+        paste(o, n, text_at(p, get4(b, q + 32), l))
+        n += l
+    }
+    ask(SCREEN | COPY << 8, o[0 : n], nil, nil)
+    drop(o)
+}
+fn keys(s, g, r) {
+    if g[G_EVENT] != E_KEY { return 0 }
+    k = g[G_KEY]
+    if command(g, 'l') { g[G_FIELD] = s[S_URL] s[S_URL][L_FROM] = 0 s[S_URL][L_AT] = s[S_URL][L_LONG] return 0 }
+    if command(g, 'f') { s[S_SEEKS] = 1 g[G_FIELD] = s[S_FIND] return again(g) }
+    if command(g, 'd') { mark(s) return 0 }
+    if command(g, 's') { return save_it(s, g) }
+    if k == K_ESC { s[S_SEEKS] = 0 g[G_FIELD] = 0 s[S_B] = -1 s[S_MORE] = -1 return again(g) }
+    if g[G_KEYS] & ALT { if k == K_LEFT { back_or_on(s, 0) } if k == K_RIGHT { back_or_on(s, 1) } return 0 }
+    if k == K_F5 { visit(s, copied(here(s)), "") }
+    if g[G_FIELD] != 0 { return 0 }
+    if command(g, 'c') { if s[S_B] >= 0 { words_chosen(s) } return 0 }
+    if command(g, 'a') { s[S_A] = 0 s[S_B] = s[S_PAGE][P_N] - 1 return 0 }
+    n = 0
+    if k == K_DOWN { n = 50 } if k == K_UP { n = -50 }
+    if k == K_PAGEDOWN or k == 57 { n = bh(r) - 60 } if k == K_PAGEUP { n = 60 - bh(r) }
+    if k == K_HOME { n = 0 - s[S_AT] } if k == K_END { n = 1 << 30 }
+    if k == K_BACK { back_or_on(s, 0) }
+    s[S_AT] = larger(0, s[S_AT] + n)
+}
+# What came is written to a file the person chooses.
+fn save_it(s, g) {
+    u = here(s)
+    if starts(u, "home:") or s[S_LONG] < s[S_BODY] { return 0 }
+    u = u[0 : smaller(find(u, '?', 0), find(u, '#', 0))]
+    n = last_of(u)
+    if len(n) == 0 or len(n) > 40 { n = "page.html" }
+    n = ask(DESK | CHOOSE << 8, 1, join3("/notes/", n, ""), nil)
+    again(g)
+    if kind(n) != 2 { return 0 }
+    s[S_SAYS] = "Saved"
+    if write(n, s[S_HTML][s[S_BODY] : s[S_LONG]]) != 1 { s[S_SAYS] = "It could not be saved" }
+    return 1
+}
+fn seek_line(s, g, r) {
+    c = g[G_C]
+    fill(c, r, tint(g, T_SHADE))
+    fill(c, box(0, by(r), bw(r), 1), tint(g, T_LINE))
+    face(g, SANS | 15 << 8)
+    go = field(g, box(12, by(r) + 7, 280, 32), s[S_FIND], "Find in this page")
+    if button(g, box(300, by(r) + 8, 70, 30), "Next") or go { seek_(s) again(g) }
+}
+# The next place where the words are, one after the other
+fn seek_(s) {
+    t = trim(line_text(s[S_FIND]))
+    if len(t) == 0 { return 0 }
+    p = s[S_PAGE]
+    n = p[P_N]
+    a = larger(s[S_A], -1)
+    for k in 1 .. n + 1 {
+        i = (a + k) % n
+        e = match_(p, i, t)
+        if e >= 0 {
+            s[S_A] = i
+            s[S_B] = e
+            s[S_AT] = larger(0, get4(p[P_ITEMS], i * ITEM + 4) - 150)
+            s[S_SAYS] = ""
+            return 1
+        }
+    }
+    s[S_SAYS] = "Not found"
+}
+# Do the words of t start in item i? Returns the last item, or -1
+fn match_(p, i, t) {
+    b = p[P_ITEMS]
+    at = 0
+    while at < len(t) {
+        e = find(t, ' ', at)
+        if e == at { at += 1 continue }
+        while i < p[P_N] { if get4(b, i * ITEM + 16) == I_WORD { break } i += 1 }
+        if i >= p[P_N] { return -1 }
+        k = where_is(text_at(p, get4(b, i * ITEM + 32), get4(b, i * ITEM + 36)), t[at : e], 0, 1)
+        if k < 0 or k > 0 and at > 0 { return -1 }
+        at = e + 1
+        i += 1
+    }
+    return i - 1
+}
+# Returns the number of the link + 1 if the pointer is on it
+fn draw_item(s, g, o, y) {
+    b = s[S_PAGE][P_ITEMS]
+    c = g[G_C]
+    h = get4(b, o + 12)
+    k = get4(b, o + 16)
+    l = get4(b, o + 28)
+    r = box(get4(b, o), y, get4(b, o + 8), h)
+    if k == I_WORD {
+        face(g, get4(b, o + 20))
+        text(c, xy(bx(r), y + h * 3 / 4), text_at(s[S_PAGE], get4(b, o + 32), get4(b, o + 36)), tint(g, get4(b, o + 24)))
+        if l > 0 and s[S_OVER] == l { fill(c, box(bx(r), y + h * 3 / 4 + 2, bw(r), 1), tint(g, T_SEA)) }
+    } else if k == I_RULE { fill(c, r, tint(g, T_LINE)) } else if k == I_DOT { disc(c, (bx(r) + 3) * 2, (y + 7) * 2, tint(g, T_FAINT) | 6 << 32) } else { draw_large(s, g, r, k | get4(b, o + 32) << 8) }
+    if l > 0 { if hot(g, common(r, c[C_CLIP])) { return l } }
+    return 0
+}
+# A picture, a field or a button: k is the kind | its number << 8
+fn draw_large(s, g, r, k) {
+    i = k >> 8
+    k = k & 255
+    if k == I_PIC {
+        q = s[S_PAGE][P_READY][i]
+        if kind(q) == 3 { scaled(g[G_C], q, r) } else { plate(g[G_C], r, tint(g, T_LINE) | tint(g, T_SHADE) << 32, 4) }
+        return 0
+    }
+    face(g, SANS | 15 << 8)
+    if k == I_FIELD { if field(g, r, s[S_LINES][i], "") { send_form(s, i) } return 0 }
+    f = get4(s[S_PAGE][P_FIELDS], i * 24 + 16) & 255
+    if k == I_CHECK { return check_(s, g, r, i | f << 8) }
+    if f == 3 { if main_button(g, r, line_text(s[S_LINES][i])) { send_form(s, i) } return 0 }
+    if button(g, r, "") { s[S_MORE] = i again(g) }
+    left(g[G_C], moved(r, 12, 0), fitting(g[G_C], option_text(s, i, s[S_LINES][i], 1), bw(r) - 40), tint(g, T_INK))
+    for k in 0 .. 5 { fill(g[G_C], box(bx(r) + bw(r) - 24 + k, by(r) + 15 + k, 9 - 2 * k, 1), tint(g, T_FAINT)) }
+}
+# yes or no, or one of several with the same name
+fn check_(s, g, r, k) {
+    i = k & 255
+    c = g[G_C]
+    b = box(bx(r) + 1, by(r) + 8, 18, 18)
+    hot(g, b)
+    on = s[S_LINES][i]
+    colour = tint(g, T_FIELD)
+    if on { colour = tint(g, T_SEA) }
+    n = 4
+    if k >> 8 == 6 { n = 9 }
+    plate(c, b, tint(g, T_FAINT) | colour << 32, n)
+    if on { if n == 9 { disc(c, (bx(b) + 9) * 2, (by(b) + 9) * 2, tint(g, T_ONSEA) | 8 << 32) } else { tick(c, bx(b), by(b), tint(g, T_ONSEA) | 30 << 32) } }
+    if not clicked(g, b) { return 0 }
+    again(g)
+    if n == 4 { s[S_LINES][i] = not on return 0 }
+    f = s[S_PAGE][P_FIELDS]
+    for j in 0 .. s[S_PAGE][P_FIELDN] { if get4(f, j * 24 + 16) & 255 == 6 and get4(f, j * 24 + 20) == get4(f, i * 24 + 20) { if name_of(s, j) == name_of(s, i) { s[S_LINES][j] = 0 } } }
+    s[S_LINES][i] = 1
+}
+fn tick(c, x, y, w) {
+    m = at16((x + 8) * 16, (y + 13) * 16)
+    stroke(c, at16((x + 4) * 16, (y + 9) * 16), m, w)
+    stroke(c, m, at16((x + 14) * 16, (y + 5) * 16), w)
+}
+fn name_of(s, i) { p = s[S_PAGE] return text_at(p, get4(p[P_FIELDS], i * 24), get4(p[P_FIELDS], i * 24 + 4)) }
+fn value_of(s, i) { p = s[S_PAGE] return text_at(p, get4(p[P_FIELDS], i * 24 + 8), get4(p[P_FIELDS], i * 24 + 12)) }
+# Entry n of field i: what: 0 its value, 1 its text
+fn option_text(s, i, n, what_) {
+    v = value_of(s, i)
+    at = 0
+    while n > 0 and at < len(v) { at = find(v, '\n', at) + 1 n -= 1 }
+    if at >= len(v) { return "" }
+    k = find(v, '\t', at)
+    if what_ { return v[k + 1 : find(v, '\n', k)] }
+    return v[at : k]
+}
+# All that field S_MORE has to choose from, over the page
+fn choose_one(s, g, r) {
+    i = s[S_MORE]
+    n = count(value_of(s, i), '\n')
+    # in columns, if there are many
+    cols = (n + 17) / 18
+    w = smaller(bw(r) - 40, cols * 210 + 16)
+    b = box((bw(r) - w) / 2, by(r) + 14, w, smaller(n, 18) * 26 + 16)
+    c = g[G_C]
+    plate(c, b, tint(g, T_LINE) | tint(g, T_FIELD) << 32, 10)
+    face(g, SANS | 14 << 8)
+    for k in 0 .. n {
+        q = box(bx(b) + 8 + k / 18 * ((w - 16) / cols), by(b) + 8 + k % 18 * 26, (w - 16) / cols, 26)
+        h = tint(g, T_INK)
+        if hot(g, q) { pill(c, q, tint(g, T_SHADE), 6) }
+        if k == s[S_LINES][i] { h = tint(g, T_SEA) }
+        left(c, moved(q, 8, 0), fitting(c, option_text(s, i, k, 1), bw(q) - 16), h)
+        if clicked(g, q) { s[S_LINES][i] = k s[S_MORE] = -1 again(g) }
+    }
+    if pressed(g, r) and not within(b, g[G_X], g[G_Y]) { s[S_MORE] = -1 again(g) }
+}
+fn click_link(s, i) {
+    p = s[S_PAGE]
+    a = text_at(p, get4(p[P_LINKS], i * 8), get4(p[P_LINKS], i * 8 + 4))
+    if len(a) > 0 { if a[0] == '#' { if len(a) == 1 { s[S_AT] = 0 } else { to_mark(s, a[1 : len(a)]) } return again(s[S_G]) } }
+    u = whole_url(here(s), a)
+    if starts(u, "http") or u == "home:" { visit(s, copied(u), "") } else { s[S_SAYS] = "This link leads somewhere this program cannot go" again(s[S_G]) }
+}
+fn form_text(b) {
+    o = bytes(len(b) * 3)
+    n = 0
+    for i in 0 .. len(b) {
+        c = b[i]
+        if c == ' ' { o[n] = '+' n += 1 } else if c >= '0' and c <= '9' or c >= 'a' and c <= 'z' or c >= 'A' and c <= 'Z' or c == '-' or c == '_' or c == '.' { o[n] = c n += 1 } else { o[n] = '%' paste(o, n + 1, hex_text(c, 2)) n += 3 }
+    }
+    return o[0 : n]
+}
+fn send_form(s, i) {
+    p = s[S_PAGE]
+    b = p[P_FIELDS]
+    f = get4(b, i * 24 + 20)
+    if f == 0 { return 0 }
+    q = ""
+    for k in 0 .. p[P_FIELDN] {
+        if get4(b, k * 24 + 20) != f or get4(b, k * 24 + 4) == 0 { continue }
+        w = get4(b, k * 24 + 16) & 255
+        if w == 3 and k != i { continue }
+        if w > 4 { if not s[S_LINES][k] { continue } }
+        if len(q) > 0 { q = join3(q, "&", "") }
+        v = value_of(s, k)
+        if w < 4 { v = line_text(s[S_LINES][k]) }
+        if w == 4 { v = option_text(s, k, s[S_LINES][k], 0) }
+        q = join4(q, form_text(name_of(s, k)), "=", form_text(v))
+    }
+    f = (f - 1) * 12
+    u = whole_url(here(s), text_at(p, get4(p[P_FORMS], f), get4(p[P_FORMS], f + 4)))
+    s[S_G][G_FIELD] = 0
+    if get4(p[P_FORMS], f + 8) { return visit(s, copied(u), copied(q)) }
+    visit(s, join3(u[0 : find(u, '?', 0)], "?", q), "")
+}
+fn top_bar(s, g, c) {
+    fill(c, box(0, 0, g[G_WIDE], BAR - 1), tint(g, T_SHADE))
+    fill(c, box(0, BAR - 1, g[G_WIDE], 1), tint(g, T_LINE))
+    face(g, SANS | 15 << 8)
+    if link(g, box(8, 7, 32, 31), "\xe2\x86\x90") { back_or_on(s, 0) }
+    if link(g, box(42, 7, 32, 31), "\xe2\x86\x92") { back_or_on(s, 1) }
+    if link(g, box(76, 7, 54, 31), "Home") { visit(s, "home:", "") }
+    if s[S_CHILD] > 0 { if link(g, box(132, 7, 54, 31), "Stop") { stop_all(s) s[S_SAYS] = "" again(g) } } else { if link(g, box(132, 7, 54, 31), "Again") { visit(s, copied(here(s)), "") } }
+    w = g[G_WIDE] - 318
+    x = "Keep"
+    if mark_at(s) >= 0 { x = "Kept" }
+    if link(g, box(g[G_WIDE] - 116, 7, 54, 31), x) { mark(s) again(g) }
+    if link(g, box(g[G_WIDE] - 60, 7, 54, 31), "Save") { save_it(s, g) }
+    if len(s[S_SAYS]) > 0 { w -= 120 left(c, box(192 + w + 8, 7, 10, 31), fitting(c, s[S_SAYS], 108), tint(g, T_FAINT)) }
+    if field(g, box(192, 7, w, 31), s[S_URL], "an address, or words to look for") { g[G_FIELD] = 0 visit(s, copied(line_text(s[S_URL])), "") }
+}

@@ -1,4 +1,4 @@
-# 568cb4b82d04d8d9dc4a1da8036610e268f9402fd0f65a1c5ddacdb6354600a7
+# 2e049b1672610cc6723fc5ba41312e91a555a291e1446ca04d250003a164b610
 # Sorts the lines of the input by their bytes, like sort in the C locale.
 fn main(text) {
     n = count(text, '\n')

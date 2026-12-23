@@ -1,11 +1,11 @@
-# c4828bd9a08de6434fb6c31e450b6fe5796096075527328efebffb3f1ed1d237
-# Turns text into a Humboldt program.
+# f7723c2e12b357e76a2126f398fb83fe5860a401ad65b701b7404af3be24265b
+# Turns text into a Humboldt program. A second input can hold more text, a library: the program gets of it what it uses.
 # The answer is the length of the program, and the output is the program and then its notes: for each line of
 # the text the offset it led to or 0, u16, its length, u16, and the line. If the text has a mistake, the answer
 # is minus the line, and the output says what is wrong.
 
 # Words with a meaning. Their place here is their number. Only the first 14 cannot be used as names.
-data WORDS = "if else while loop for break continue return fn and or not nil code in const data keep powers put paste set2 set4 set8 set2b set4b get2 get4 get8 get2b get4b len bytes list kind sar ror wadd wmul count find host time random log read write command main mov newb newl add sub mul div rem xor shl shr lt eq get set cut call jlt jle jeq jne addi andi shli shri muli jeqi ret ldi jz jnz dat ldw bl jmp ldh jnei retn geti call2 jlti jgei\n"
+data WORDS = "if else while loop for break continue return fn and or not nil code in const data keep powers put paste set2 set4 set8 set2b set4b get2 get4 get8 get2b get4b len bytes list kind sar ror wadd wmul count find host time random log read write command main mov newb newl add sub mul div rem xor shl shr lt eq get set cut call jlt jle jeq jne addi andi shli shri muli jeqi ret ldi jz jnz dat ldw bl jmp ldh jnei retn geti call2 jlti jgei use\n"
 const IF = 0
 const ELSE = 1
 const WHILE = 2
@@ -35,7 +35,8 @@ const FIND = 40
 const HOST = 41
 const TIME = 42
 const MAIN = 48
-const KNOWN = 91
+const USE = 91
+const KNOWN = 92
 
 # Functions any text can use. They are added when it does.
 data LIBRARY = "
@@ -62,11 +63,11 @@ fn number(b) {
     while i < len(b) {
         d = b[i] - 48
         if d < 0 or d > 9 { break }
-        n = n * 10 + d
+        n = n * 10 - d
         i = i + 1
     }
-    if s == 1 { return 0 - n }
-    return n
+    if s == 1 { return n }
+    return 0 - n
 }
 "
 
@@ -106,12 +107,14 @@ const COUNTERS = 31 # registers of the variables of `for` loops around this plac
 const SAID = 32     # for each small number the block that returns it: block u16, function u16, 1 if it is written
 const STAMP = 33    # the function being made, as SAID names it
 const NEXT = 34     # the token behind an `if`
+const OWN = 35      # where the second input starts in the text
 # Parts of a name.
 const START = 0     # u32
 const SIZE = 4      # u16
 const WHAT = 6      # 0 nothing, 2 constant, 3 data, 4 function
 const REG = 7       # register of the variable and 1 more
 const INDEX = 8     # u16
+const TWICE = 10    # 1 if it comes from a library beside the text
 const LAST = 12     # token of its last use in this function, u32
 const VALUE = 16    # u64
 # Kinds of tokens.
@@ -131,10 +134,20 @@ const LE = 3
 const GE = 4
 # Binary operators: the operator, the instruction, how tightly it binds.
 data BINARY = "|\x96\x01^\x97\x02&\x95\x03\x05\x98\x04\x06\x99\x04+\x90\x05-\x91\x05*\x92\x06/\x93\x06%\x94\x06"
-fn main(text) {
-    s = list(35)
+fn main(text, more) {
+    s = list(36)
+    # The notes have 16 bits for the length of a line.
+    at = 0
+    while at < len(text) {
+        e = find(text, 10, at)
+        if e - at > 60000 { put("this line is too long"); return 0 - count(text[0 : at], 10) - 1 }
+        at = e + 1
+    }
+    if kind(more) == 0 { more = "" }
     n = len(WORDS) + len(text) + 1
-    t = bytes(n + len(LIBRARY))
+    s[OWN] = n + len(LIBRARY)
+    t = bytes(s[OWN] + len(more))
+    paste(t, s[OWN], more)
     paste(t, 0, WORDS)
     paste(t, len(WORDS), text)
     t[n - 1] = 10
@@ -148,7 +161,7 @@ fn main(text) {
     lex(s)
     if s[ERR] == 0 { program(s, n) }
     if s[ERR] != 0 { return mistake(s) }
-    return finish(s, text)
+    return finish(s, text, more)
 }
 
 # ---- Tokens
@@ -219,6 +232,7 @@ fn token(s, t, at, k) {
             if e >= len(t) { return fail(s, "this text in quotes has no end") }
             c = t[e]
             if c == '"' { break }
+            if escape(t, e) == 0 { return fail(s, "write \\x with two hexadecimal digits") }
             e = e + 1
             if c == 92 { e = e + 1 }
         }
@@ -227,6 +241,7 @@ fn token(s, t, at, k) {
     }
     if c == 39 {
         o[k + 4] = NUMBER
+        if escape(t, at + 1) == 0 { return fail(s, "write \\x with two hexadecimal digits") }
         e = char(t, at + 1)
         set8(o, k + 8, e & 255)
         e = e >> 8
@@ -243,6 +258,13 @@ fn token(s, t, at, k) {
     if count("+-*/%&|^~<>=(){}[],:;", c) == 0 { return fail(s, "a character that has no meaning here") }
     return at + 1
 }
+# Is this no \x, or one with its two digits?
+fn escape(t, at) {
+    if at + 1 >= len(t) { return 1 }
+    if t[at] != 92 or t[at + 1] != 'x' { return 1 }
+    if at + 3 >= len(t) { return 0 }
+    return hex(t[at + 2]) >= 0 and hex(t[at + 3]) >= 0
+}
 fn pair(c, d) {
     i = 0
     while i < len(PAIRS) {
@@ -258,9 +280,12 @@ fn digits(t, at, e) {
     b = 10
     if e - at > 2 { if t[at] == '0' and t[at + 1] | 32 == 'x' { b = 16; at = at + 2 } }
     n = 0
+    # the largest is 2^63 - 1
+    top = lowest() ^ (0 - 1)
     while at < e {
         d = hex(t[at])
-        if d >= b or d < 0 or n >= 1 << 59 { return 0 - 1 }
+        if d >= b or d < 0 { return 0 - 1 }
+        if n > (top - d) / b { return 0 - 1 }
         n = n * b + d
         at = at + 1
     }
@@ -458,13 +483,39 @@ fn declare(s) {
         while peek(s) == 255 { s[POWER] = s[POWER] | 1 << (value(s) & 7); step(s) }
         return 0
     }
+    # use a, b: names of libraries. Whoever calls the compiler puts them into the second input.
+    if k == USE { while peek(s) > 255 + USE or is(s, ',') != 0 { if peek(s) > 255 + USE { s[P] = s[P] + 1 } } return 0 }
     if k != CONST and k != DATA { s[P] = p; fail(s, "expected fn, const, data or keep"); return 0 }
+    y = peek(s) - 256
+    if y >= 0 and get4(s[TOK], p * 16) >= s[LIB] { if part(s, y, WHAT) != 0 { other(s, y); past(s); return 0 } }
     y = fresh(s, k - CONST + 2)
     need(s, '=')
     if s[ERR] != 0 { return 0 }
     if k == CONST { set8(s[SYM], y + VALUE, constant(s)); return 0 }
+    if get4(s[TOK], p * 16) < s[LIB] { set2(s[SYM], y + INDEX, item(s, bits(s), 0)); return 0 }
+    # Data of a library becomes part of the program when something uses it.
+    set2(s[SYM], y + INDEX, 0xffff)
+    set8(s[SYM], y + VALUE, s[P])
+    past(s)
+}
+# The item of a name for data.
+fn held(s, y) {
+    i = get2(s[SYM], y + INDEX)
+    if i != 0xffff { return i }
     p = s[P]
-    set2(s[SYM], y + INDEX, item(s, bits(s), 0))
+    s[P] = get8(s[SYM], y + VALUE)
+    i = item(s, bits(s), 0)
+    set2(s[SYM], y + INDEX, i)
+    s[P] = p
+    return i
+}
+# To the next declaration.
+fn past(s) {
+    loop {
+        k = peek(s)
+        if k == 0 or k > 255 + FN and (k == 256 + FN or k == 256 + CONST or k == 256 + DATA or k == 256 + CODE or k == 256 + USE) { return 0 }
+        s[P] = s[P] + 1
+    }
 }
 # The value of a constant expression.
 fn constant(s) {
@@ -476,17 +527,20 @@ fn fresh(s, what) {
     y = peek(s) - 256
     if y < 0 { fail(s, "expected a name"); return 0 }
     if y < CODE or part(s, y, WHAT) != 0 { fail(s, "this name already has a meaning"); return 0 }
-    s[P] = s[P] + 1
     s[SYM][y * 24 + WHAT] = what
+    s[SYM][y * 24 + TWICE] = get4(s[TOK], s[P] * 16) >= s[OWN]
+    s[P] = s[P] + 1
     return y * 24
 }
+# A name of the text counts and not the same one in a library. But which of two libraries is meant nobody can know.
+fn other(s, y) { if part(s, y, TWICE) != 0 { fail(s, "two libraries have this name") } }
 fn header(s, p) {
     t = s[TOK]
     own = get4(t, p * 16) < s[LIB]
     y = peek(s) - 256
     if y >= 0 {
         # main, which was first, or a name of the library that the text uses too
-        if part(s, y, WHAT) != 0 and (y == MAIN and get4(s[FNS], 0) == p or not own) { over(s); return 0 }
+        if part(s, y, WHAT) != 0 and (y == MAIN and get4(s[FNS], 0) == p or not own) { if y != MAIN { other(s, y) } over(s); return 0 }
     }
     y = fresh(s, 4)
     f = s[NFN]
@@ -563,6 +617,7 @@ fn unquote(s, o, n) {
         a = a >> 8
         n = n + 1
     }
+    if a < e { fail(s, "this is too long") }
     s[P] = s[P] + 1
     return n
 }
@@ -771,12 +826,7 @@ fn combine(s, o, ba, uw) {
 # v and NUM, both constant
 fn fold(s, o, v) {
     k = s[NUM]
-    if o < 0x95 {
-        # products of numbers below 2^31 and sums of numbers below 2^62 fit
-        m = 62
-        if o == 0x92 { m = 31 }
-        if large(v, m) != 0 or large(k, m) != 0 { fail(s, "this constant is too large"); return 0 }
-    }
+    if o < 0x95 { if fits(o, v, k) == 0 { fail(s, "this constant is too large"); return 0 } }
     if o == 0x90 { return v + k }
     if o == 0x91 { return v - k }
     if o == 0x92 { return v * k }
@@ -790,7 +840,26 @@ fn fold(s, o, v) {
     return v % k
 }
 
-fn large(k, m) { return k >= 1 << m or k <= 0 - (1 << m) }
+# The smallest number with 64 bits. The first compiler knows none with more than 32.
+fn lowest() {
+    n = 1
+    return n << 63
+}
+# Does the result have 64 bits?
+fn fits(o, v, k) {
+    low = lowest()
+    top = low ^ (0 - 1)
+    if o == 0x90 { if k > 0 { return v <= top - k } return v >= low - k }
+    if o == 0x91 { if k > 0 { return v >= low + k } return v <= top + k }
+    if v == 0 or k == 0 or v == 1 or k == 1 { return 1 }
+    if v == low or k == low { return o > 0x92 and k != 0 - 1 }
+    if o != 0x92 { return 1 }
+    # A product below 0 can reach one further than one above 0.
+    if v < 0 and k > 0 { return v >= low / k }
+    if v > 0 and k < 0 { return k >= low / v }
+    if v < 0 { return 0 - v <= top / (0 - k) }
+    return v <= top / k
+}
 
 fn unary(s, want) {
     k = peek(s)
@@ -867,7 +936,7 @@ fn atom(s, want) {
     if w == 2 { s[NUM] = get8(s[SYM], y * 24 + VALUE); return FIXED }
     if w == 3 {
         r = dest(s, want)
-        two(s, 0x50 | r, part(s, y, INDEX))
+        two(s, 0x50 | r, held(s, y * 24))
         return r
     }
     # r15 is never set in a function that uses nil
@@ -1158,7 +1227,8 @@ fn back(s) {
         if s[SAID][i + 4] == 0 { place(s, get2(s[SAID], i)); s[SAID][i + 4] = 1 }
         two(s, 0x86, k)
     } else { emit(s, 0x10 | reg(s, r, FIXED), 1) }
-    s[USED] = s[VARS]
+    # r15 stays free of variables where nil is used
+    s[USED] = s[VARS] | s[USED] & 0x8000
 }
 # One block serves all places of a function that return the number k. Returns where SAID has it.
 fn said(s, k) {
@@ -1191,7 +1261,7 @@ fn short(s, p, out, on) {
 # The value of a token if it is a small number or the name of one, otherwise 1000.
 fn plain(s, p) {
     n = 1000
-    if look(s, p) == 255 and s[TOK][p * 16 + 4] == NUMBER { n = get8(s[TOK], p * 16 + 8) }
+    if look(s, p) == 255 and s[TOK][p * 16 + 4] == NUMBER { n = get8(s[TOK], p * 16 + 8); if n < 0 { n = 1000 } }
     p = look(s, p) - 256
     if p >= 0 { if part(s, p, WHAT) == 2 { n = get8(s[SYM], p * 24 + VALUE) } }
     if n > 1000 or n < 0 - 1000 { return 1000 }
@@ -1206,6 +1276,7 @@ fn branch(s, out, on) {
             u = s[USED]
             either(s, yes, no, no)
             s[USED] = u
+            if peek(s) != '{' { need(s, '{'); return 0 }
             s[P] = s[NEXT]
             break
         }
@@ -1261,12 +1332,21 @@ fn range(s) {
     p = s[P]
     s[P] = p + 1
     if y < 0 or is(s, 256 + IN) == 0 { fail(s, "write: for i in 0 .. n { }"); return 0 }
+    r = part(s, y, REG)
+    if r != 0 { if s[COUNTERS] >> r - 1 & 1 != 0 { s[P] = p; fail(s, "a loop around this one counts with the same name"); return 0 } }
+    # If the name has a value already and the bounds use it, it keeps that until both are known.
+    own = r == 0
     r = variable(s, y)
-    into(s, r)
+    k = s[P]
+    while own == 0 and look(s, k) != '{' and look(s, k) != 0 { own = 0 - (look(s, k) == 256 + y); k = k + 1 }
+    from = r
+    if own < 0 { from = temp(s) }
+    into(s, from)
     need(s, 7)
     # The end is taken once, and kept until the loop is over.
     e = temp(s)
     into(s, e)
+    if own < 0 { copy(s, r, from); s[USED] = s[USED] ^ 1 << from }
     known(s, y, r)
     s[VARS] = s[VARS] | 1 << e
     set4(s[ENDS], e * 4, match(s, s[P]) - 1)
@@ -1351,8 +1431,10 @@ fn bulk(s, k) {
     if k == PUT {
         s[P] = s[P] + 1
         need(s, '(')
+        u = s[USED]
         loop {
             two(s, 0x85, get(s))
+            s[USED] = u
             if is(s, ',') == 0 { break }
         }
         need(s, ')')
@@ -1663,24 +1745,50 @@ fn both4(s) { return field(s, 1) << 4 | field(s, 1) }
 
 # ---- The end
 
+# The same as in the library, which the first compiler does not know.
+fn decimal(n) {
+    o = bytes(20)
+    i = 20
+    m = n
+    loop {
+        i = i - 1
+        d = m % 10
+        if d < 0 { d = 0 - d }
+        o[i] = d + 48
+        m = m / 10
+        if m == 0 { break }
+    }
+    if n < 0 { i = i - 1; o[i] = 45 }
+    return o[i : 20]
+}
 fn mistake(s) {
     p = s[WHERE] * 16
     a = get4(s[TOK], p)
     t = s[SRC]
-    if a >= s[LIB] - 1 { a = s[LIB] - 1 }
     put(s[ERR])
+    if a >= s[LIB] and a < len(t) {
+        e = find(t, 10, a)
+        while t[a - 1] != 10 { a = a - 1 }
+        put(", in the library, line ")
+        if a >= s[OWN] { put(decimal(count(t[s[OWN] : a], 10) + 1)) } else { put("0") }
+        put(": "); put(t[a : e])
+        return 0 - 1
+    }
+    if a >= s[LIB] - 1 { a = s[LIB] - 1 }
     k = s[TOK][p + 4]
     if a < s[LIB] - 1 {
         e = a + 1
         if k == WORD or k == NUMBER { e = word(t, a) }
         # all bytes of a character that has more than one
         while t[e] >> 6 == 2 { e = e + 1 }
+        if e - a > 80 { e = a + 80; while t[e] >> 6 == 2 { e = e - 1 } }
         put(", at ")
         put(t[a : e])
     } else { put(", at the end") }
     return 0 - count(t[0 : a], '\n')
 }
-fn finish(s, text) {
+fn finish(s, text, more) {
+    if 8 + s[IAT] + s[OAT] > 65534 { put("the program is too long. Its data takes "); put(decimal(s[IAT])); put(" bytes and its code "); put(decimal(s[OAT])); return 0 - 1 }
     h = bytes(7)
     set4(h, 0, 0x33304248)
     h[4] = s[POWER]
@@ -1691,12 +1799,13 @@ fn finish(s, text) {
     put(s[OUT][0 : s[OAT]])
     put(255)
     base = 7 + s[IAT]
-    notes(s, text, base)
+    notes(s, text, len(WORDS), base)
+    if len(more) > 0 { notes(s, more, s[OWN], base) }
     return base + s[OAT] + 1
 }
-# Every line of the text, with the offset of the first instruction that comes from it, or 0.
-fn notes(s, text, base) {
-    m = places(s, len(text), base)
+# Every line of the text, with the offset of the first instruction that comes from it, or 0. Those of the library follow.
+fn notes(s, text, from, base) {
+    m = places(s, len(text), from, base)
     at = 0
     h = bytes(4)
     loop {
@@ -1717,11 +1826,11 @@ fn notes(s, text, base) {
     }
 }
 # For each place in the text the first instruction from there.
-fn places(s, n, base) {
+fn places(s, n, from, base) {
     m = bytes(n * 2 + 2)
     i = 0
     while i < s[OAT] {
-        k = get4(s[OFROM], i * 4) - len(WORDS)
+        k = get4(s[OFROM], i * 4) - from
         if k >= 0 and k < n { if get2(m, k * 2) == 0 { set2(m, k * 2, i + base) } }
         i = i + 1
     }

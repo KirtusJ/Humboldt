@@ -132,10 +132,10 @@ pub fn length(c: &[u8]) -> Option<usize> {
 /// Accept the code, or name the offset of the first thing that is not allowed.
 /// `marks` needs one element for each byte of code.
 pub fn receive(code: &[u8], marks: &mut [u16]) -> Result<(), usize> {
-    // For the start of an instruction START and, for the target of a jump forward, the longest way to it in bytes
-    // since steps were counted. COUNT where they are counted.
-    const START: u16 = 0x8000;
-    const COUNT: u16 = 0xffff;
+    // For the start of an instruction the longest way by jumps forward to it, in bytes since steps were counted, and
+    // START more, or COUNT more where they are counted. 0 where no instruction starts.
+    const START: u16 = 1;
+    const COUNT: u16 = START + LONGEST + 1;
     let marks = marks.get_mut(..code.len()).ok_or(0usize)?;
     marks.fill(0);
     let (mut at, mut last) = (0, Kind::Plain);
@@ -151,9 +151,7 @@ pub fn receive(code: &[u8], marks: &mut [u16]) -> Result<(), usize> {
     let (mut at, mut way) = (0, 0u16);
     while at < code.len() {
         let (n, kind, target) = decode(&code[at..]).ok_or(at)?;
-        if marks[at] != COUNT {
-            way = way.max(marks[at] & !START);
-        }
+        way = way.max(marks[at] - if marks[at] < COUNT { START } else { COUNT });
         way += n as u16;
         if way > LONGEST {
             return Err(at);
@@ -165,9 +163,11 @@ pub fn receive(code: &[u8], marks: &mut [u16]) -> Result<(), usize> {
             let ok = match mark {
                 None => to == STOP && !call || to == POWER && call,
                 _ if kind == Kind::Charge => false,
-                Some(&mut COUNT) => true,
-                Some(m) if *m != 0 && forward && !call => {
-                    *m = START | (*m & !START).max(way);
+                Some(m) if forward && !call && *m != 0 || *m >= COUNT => {
+                    if forward && !call {
+                        let base = if *m < COUNT { START } else { COUNT };
+                        *m = (*m).max(base + way);
+                    }
                     true
                 }
                 _ => false,

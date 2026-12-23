@@ -1,0 +1,710 @@
+# Web pages as a list of words, pictures and fields with their places. No style sheets and no scripts: a page is laid out
+# as a text to be read.
+use gui, words
+const P_ITEMS = 0       # 40 bytes each, see below
+const P_N = 1
+const P_TEXT = 2        # words of the page, with the names of links and pictures
+const P_LONG = 3
+const P_LINKS = 4       # place and length of the address, u32 each
+const P_LINKN = 5
+const P_PICS = 6        # for each picture: address place, length, width, height, state (0 not yet, 1 there, 2 no)
+const P_PICN = 7
+const P_FIELDS = 8      # for each field: name place, length, value place, length, kind, form
+const P_FIELDN = 9
+const P_FORMS = 10      # address place, length, 1 if POST
+const P_FORMN = 11
+const P_HIGH = 12       # height of all of it
+const P_TITLE = 13      # place | length << 32
+const P_MARKS = 14      # names of places: place, length, y
+const P_MARKN = 15
+# While it is laid out
+const P_X = 16
+const P_Y = 17
+const P_WIDE = 18
+const P_LINE = 19       # first item of this line
+const P_FACE = 20
+const P_INK = 21
+const P_LINK = 22       # number of the link + 1
+const P_IN = 23         # how far lines are moved in
+const P_BOLD = 24
+const P_MONO = 25
+const P_SIZE = 26
+const P_PRE = 27
+const P_GAP = 28        # there was space before the next word
+const P_G = 29
+const P_LISTS = 31      # 0 or the number of the next entry, for each list we are in: 8 bytes each
+const P_DEEP = 32
+const P_FORM = 33
+const P_SPACE = 34      # empty space above, so that two blocks do not both add theirs
+const P_READY = 35      # pictures: a list of canvases
+const P_LEFT = 36
+const P_PLACE = 37      # where in the page we are
+const P_SIZING = 38     # only to see how wide it would be: 1
+const P_MOSTX = 39      # then: how far to the right it goes
+const P_MOSTW = 40      # and the widest thing that cannot be broken
+const P_NEST = 41       # tables inside tables
+const P_ENTRY = 42      # items up to here are only the sign of an entry in a list
+const P_TALL = 43       # the highest row of a table
+const P_MAIN = 44       # where what the page is about begins, if it says so
+
+const ITEM = 44         # 0 x, 4 y, 8 width, 12 height, 16 kind, 20 face, 24 colour, 28 link + 1, 32 place, 36 length, 40 where in the page
+const I_WORD = 1
+const I_PIC = 2
+const I_RULE = 3
+const I_FIELD = 4
+const I_BUTTON = 5
+const I_DOT = 6
+const I_CHECK = 7
+const MOSTITEMS = 100000
+
+fn new_page(g) {
+    p = list(45)
+    p[P_ITEMS] = sheet(MOSTITEMS * ITEM)
+    p[P_TEXT] = sheet(8000000)
+    p[P_LINKS] = sheet(20000 * 8)
+    p[P_PICS] = sheet(200 * 20)
+    p[P_FIELDS] = sheet(200 * 24)
+    p[P_FORMS] = sheet(50 * 12)
+    p[P_MARKS] = sheet(2000 * 12)
+    p[P_LISTS] = bytes(8 * 32)
+    p[P_READY] = list(200)
+    p[P_G] = g
+    p[P_PICN] = 0
+    return p
+}
+fn kept(p, s) {
+    n = p[P_LONG]
+    if n + len(s) > len(p[P_TEXT]) { return 0 }
+    paste(p[P_TEXT], n, s)
+    p[P_LONG] = n + len(s)
+    return n
+}
+fn text_at(p, i, n) { return p[P_TEXT][i : i + n] }
+
+# Lays out page h, w points wide. Pictures that are known keep their sizes.
+fn lay_out(p, h, w) {
+    new_layout(p, w)
+    run_(p, h, 0, len(h))
+    end_line(p)
+    p[P_HIGH] = p[P_Y] + 40
+}
+# The same for a text that is no page
+fn lay_plain(p, t, w) {
+    new_layout(p, w)
+    p[P_LEFT] = 24 p[P_IN] = 24 p[P_X] = 24 p[P_WIDE] = w - 24
+    p[P_MONO] = 1
+    lines_in(p, t)
+    end_line(p)
+    p[P_HIGH] = p[P_Y] + 40
+}
+fn new_layout(p, w) {
+    p[P_N] = 0 p[P_LONG] = 0 p[P_LINKN] = 0 p[P_FIELDN] = 0 p[P_FORMN] = 0 p[P_MARKN] = 0 p[P_TITLE] = 0
+    p[P_LEFT] = larger((w - 760) / 2, 24)
+    p[P_WIDE] = smaller(w - p[P_LEFT] - 24, p[P_LEFT] + 760)
+    p[P_IN] = p[P_LEFT]
+    p[P_X] = p[P_IN] p[P_Y] = 20 p[P_LINE] = 0
+    p[P_FACE] = 0 p[P_INK] = T_INK p[P_LINK] = 0 p[P_BOLD] = 0 p[P_MONO] = 0 p[P_SIZE] = 16 p[P_PRE] = 0 p[P_GAP] = 0 p[P_DEEP] = 0 p[P_FORM] = -1 p[P_SPACE] = 1000
+    p[P_PICN] = 0
+    p[P_SIZING] = 0 p[P_NEST] = 0 p[P_ENTRY] = -1 p[P_TALL] = 0 p[P_MAIN] = 0
+}
+# The page from at to `to`
+fn run_(p, h, at, to) {
+    while at < to and p[P_N] < MOSTITEMS - 10 {
+        e = smaller(find(h, '<', at), to)
+        p[P_PLACE] = at
+        if e > at { words_in(p, h[at : e]) }
+        if e >= to { break }
+        p[P_PLACE] = e
+        at = tag(p, h, e)
+    }
+}
+# What begins at `at` with "<": where it ends | letters of its name << 32 | 1 << 40 if it ends something | 1 << 41 if it is
+# no tag. The name begins right behind the < or the /.
+fn tag_at(h, at) {
+    if starts(h[at : smaller(at + 4, len(h))], "<!--") { e = where_is(h, "-->", at, 0) if e < 0 { return len(h) | 1 << 41 } return e + 3 | 1 << 41 }
+    i = at + 1
+    shut = 0
+    if i < len(h) { if h[i] == '/' { shut = 1 << 40 i += 1 } }
+    n = i
+    while n < len(h) { c = h[n] | 32 if c >= 'a' and c <= 'z' or h[n] >= '0' and h[n] <= '9' { n += 1 } else { break } }
+    if n == i and i < len(h) { if h[i] != '!' and h[i] != '?' { return at + 1 | 1 << 41 } }
+    # to its end, past what is in quotes
+    e = n
+    while e < len(h) { c = h[e] if c == '>' { break } if c == '"' or c == 39 { q = find(h, c, e + 1) if q < len(h) { e = q } } e += 1 }
+    return smaller(e + 1, len(h)) | smaller(n - i, 255) << 32 | shut
+}
+fn name_at(h, at, t) {
+    i = at + 1 + (t >> 40 & 1)
+    w = copied(h[i : i + (t >> 32 & 255)])
+    for k in 0 .. len(w) { w[k] = small_(w[k]) }
+    return w
+}
+# The tag that begins at `at`. Returns where to go on.
+fn tag(p, h, at) {
+    t = tag_at(h, at)
+    e = t & 0xffffffff
+    if t >> 41 & 1 { if e == at + 1 { words_in(p, "<") } return e }
+    w = name_at(h, at, t)
+    if t >> 40 & 1 { closes(p, w) return e }
+    a = h[at + 1 + len(w) : larger(e - 1, at + 1 + len(w))]
+    x = unread(h, w, a, e)
+    if x < 0 { x = whole_(p, h, at) }
+    if x >= 0 { return x }
+    opens_(p, w, a)
+    return e
+}
+# What is not for reading, or not to be seen: where it ends, or -1
+fn unread(h, w, a, e) {
+    if len(a) > 0 { if a[len(a) - 1] == '/' { return -1 } }
+    if w == "script" or w == "style" or w == "svg" or w == "template" or w == "noscript" or w == "iframe" or w == "math" or w == "datalist" or w == "video" or w == "audio" {
+        x = where_is(h, join3("</", w, ""), e, 1)
+        if x < 0 { return len(h) }
+        return smaller(find(h, '>', x) + 1, len(h))
+    }
+    if len(a) < 7 or w == "input" or w == "img" or w == "meta" or w == "link" or w == "br" or w == "hr" or w == "body" or w == "html" { return -1 }
+    x = value_in(a, "hidden")
+    if kind(x) == 0 { x = value_in(a, "style") if kind(x) == 2 { if where_is(x, "display:none", 0, 1) < 0 and where_is(x, "display: none", 0, 1) < 0 { x = nil } } }
+    if kind(x) == 0 { return -1 }
+    return end_of(h, w, e)
+}
+# Where the thing called w ends, which began before `at`
+fn end_of(h, w, at) {
+    deep = 1
+    loop {
+        at = find(h, '<', at)
+        if at >= len(h) { return len(h) }
+        t = tag_at(h, at)
+        if t >> 32 & 255 == len(w) and t >> 41 & 1 == 0 { if name_at(h, at, t) == w { if t >> 40 & 1 { deep -= 1 } else { deep += 1 } } }
+        at = t & 0xffffffff
+        if deep == 0 { return at }
+    }
+}
+# Things that are taken with everything in them. Returns where they end, or -1.
+fn whole_(p, h, at) {
+    t = tag_at(h, at)
+    w = name_at(h, at, t)
+    e = t & 0xffffffff
+    if w == "table" { block(p, w) return table_(p, h, e) }
+    if w != "title" and w != "textarea" and w != "select" and w != "button" { return -1 }
+    x = end_of(h, w, e)
+    a = h[at + 1 + len(w) : larger(e - 1, at + 1 + len(w))]
+    i = x - len(w) - 3
+    if i < e { i = e }
+    if w == "title" { if p[P_TITLE] == 0 { t = plain_text(h[e : i]) p[P_TITLE] = kept(p, t) | len(t) << 32 } return x }
+    if w == "textarea" { field_(p, a, 1, plain_text(h[e : i])) return x }
+    if w == "select" { field_(p, a, 4, options_in(h[e : i])) return x }
+    t = value_in(a, "type")
+    if kind(t) == 2 { if t == "button" or t == "reset" { return x } }
+    # buttons outside of a form only work with scripts
+    if p[P_FORM] >= 0 { field_(p, a, 3, trim(only_words(h[e : i]))) }
+    return x
+}
+# The text of h without tags
+fn only_words(h) {
+    o = bytes(len(h))
+    n = 0
+    at = 0
+    while at < len(h) {
+        if h[at] == '<' { at = tag_at(h, at) & 0xffffffff continue }
+        c = h[at]
+        if c <= ' ' { c = ' ' if n > 0 { if o[n - 1] == ' ' { at += 1 continue } } }
+        o[n] = c
+        n += 1
+        at += 1
+    }
+    return plain_text(o[0 : n])
+}
+# The entries of a list to choose from: value, tab, text, line end. The one that is chosen comes first.
+fn options_in(h) {
+    o = ""
+    at = 0
+    loop {
+        at = where_is(h, "<option", at, 1)
+        if at < 0 { return o }
+        e = tag_at(h, at) & 0xffffffff
+        a = h[at + 7 : larger(e - 1, at + 7)]
+        t = trim(only_words(h[e : find(h, '<', e)]))
+        v = value_in(a, "value")
+        if kind(v) != 2 { v = t }
+        t = join4(v, "\t", t, "\n")
+        if kind(value_in(a, "selected")) == 2 { o = join3(t, o, "") } else { o = join3(o, t, "") }
+        if len(o) > 20000 { return o }
+        at = e
+    }
+}
+
+# ---- Tables. Each cell is laid out twice: first to see how wide it would like to be, then in its place.
+const CELL_ = 16        # of a cell: 0 where it begins, 4 where it ends, 8 row, 10 column, 12 how many columns, 14 1 for a head
+const MOSTCELLS = 6000
+const X_CELLS = 0
+const X_N = 1
+const X_ROWS = 2
+const X_COLUMNS = 3
+const X_END = 4         # where the table ends in the page
+const X_HEADS = 5       # it has heads, so it holds facts
+const X_WISH = 6        # for each column the width it would like, u32
+const X_NEED = 7        # and the least
+const X_BUSY = 8        # the row up to which a column is taken by a cell from above
+fn table_(p, h, at) {
+    if p[P_NEST] > 3 { return -1 }
+    x = list(9)
+    x[X_CELLS] = bytes(MOSTCELLS * CELL_)
+    cells_of(x, h, at)
+    if x[X_COLUMNS] < 2 or x[X_COLUMNS] > 60 or x[X_N] == MOSTCELLS { return -1 }
+    p[P_NEST] = p[P_NEST] + 1
+    x[X_WISH] = bytes(256)
+    x[X_NEED] = bytes(256)
+    for i in 0 .. x[X_N] { if get2(x[X_CELLS], i * CELL_ + 12) == 1 { wishes(p, h, x, i) } }
+    for i in 0 .. x[X_N] { if get2(x[X_CELLS], i * CELL_ + 12) > 1 { wishes(p, h, x, i) } }
+    widths(x, p[P_WIDE] - p[P_IN] - 14 * (x[X_COLUMNS] - 1))
+    rows_out(p, h, x)
+    p[P_NEST] = p[P_NEST] - 1
+    return x[X_END]
+}
+# Finds the cells of the table that begins before `at`.
+fn cells_of(x, h, at) {
+    c = x[X_CELLS]
+    x[X_BUSY] = bytes(256)
+    deep = 0
+    row = -1
+    col = 0
+    n = 0
+    x[X_HEADS] = 0
+    x[X_COLUMNS] = 0
+    open = 0
+    loop {
+        at = find(h, '<', at)
+        t = 0
+        if at >= len(h) { break }
+        t = tag_at(h, at)
+        w = ""
+        if t >> 41 & 1 == 0 and t >> 32 & 255 < 6 { w = name_at(h, at, t) }
+        if w == "table" { if t >> 40 & 1 { deep -= 1 if deep < 0 { break } } else { deep += 1 } }
+        if deep == 0 and (w == "tr" or w == "td" or w == "th") {
+            if open { set4(c, n * CELL_ + 4, at) n += 1 open = 0 }
+            if n == MOSTCELLS { break }
+            if t >> 40 & 1 == 0 {
+                if w == "tr" or row < 0 { row += 1 col = 0 }
+                if w != "tr" { col = cell_at(x, n | col << 16 | row << 32, h[at : t & 0xffffffff]) open = 1 set4(c, n * CELL_, at) }
+            }
+        }
+        at = t & 0xffffffff
+    }
+    if open and n < MOSTCELLS { set4(c, n * CELL_ + 4, at) n += 1 }
+    x[X_N] = n
+    x[X_ROWS] = row + 1
+    if t == 0 { x[X_END] = len(h) } else { x[X_END] = t & 0xffffffff }
+}
+# n: cell | column << 16 | row << 32. a: its tag. Which columns does it take? Returns the next one.
+fn cell_at(x, n, a) {
+    c = x[X_CELLS]
+    busy = x[X_BUSY]
+    row = n >> 32
+    col = n >> 16 & 0xffff
+    n = (n & 0xffff) * CELL_
+    while col < 64 { if get4(busy, col * 4) <= row { break } col += 1 }
+    v = value_in(a, "colspan")
+    k = 1
+    if kind(v) == 2 { k = larger(1, smaller(number(v), 60)) }
+    v = value_in(a, "rowspan")
+    set2(c, n + 8, smaller(row, 65535))
+    set2(c, n + 10, col)
+    set2(c, n + 12, k)
+    set2(c, n + 14, a[2] | 32 == 'h')
+    if a[2] | 32 == 'h' { x[X_HEADS] = 1 }
+    if kind(v) == 2 { for i in col .. smaller(64, col + k) { set4(busy, i * 4, row + larger(1, smaller(number(v), 1000))) } }
+    if col + k > x[X_COLUMNS] { x[X_COLUMNS] = col + k }
+    return col + k
+}
+# How wide would cell i like to be, and how wide must it be?
+fn wishes(p, h, x, i) {
+    k = list(45)
+    for j in 0 .. 45 { k[j] = p[j] }
+    c = x[X_CELLS]
+    p[P_SIZING] = 1
+    p[P_LEFT] = 0 p[P_IN] = 0 p[P_X] = 0 p[P_WIDE] = 30000 p[P_LINE] = p[P_N] p[P_MOSTX] = 0 p[P_MOSTW] = 0
+    run_(p, h, get4(c, i * CELL_), get4(c, i * CELL_ + 4))
+    end_line(p)
+    a = p[P_MOSTX]
+    b = smaller(p[P_MOSTW], a)
+    for j in 0 .. 45 { p[j] = k[j] }
+    n = get2(c, i * CELL_ + 12)
+    col = get2(c, i * CELL_ + 10)
+    # what the columns before the last one take of it
+    for j in col .. col + n - 1 { a -= get4(x[X_WISH], j * 4) + 14 b -= get4(x[X_NEED], j * 4) + 14 }
+    j = col + n - 1
+    if a > get4(x[X_WISH], j * 4) or a > 0 and n == 1 { set4(x[X_WISH], j * 4, larger(a, get4(x[X_WISH], j * 4))) }
+    if b > get4(x[X_NEED], j * 4) { set4(x[X_NEED], j * 4, b) }
+}
+# The wishes become widths that fit into `room_`.
+fn widths(x, room_) {
+    a = 0
+    b = 0
+    for i in 0 .. x[X_COLUMNS] { a += get4(x[X_WISH], i * 4) b += get4(x[X_NEED], i * 4) }
+    if a <= room_ { return 0 }
+    for i in 0 .. x[X_COLUMNS] {
+        m = get4(x[X_NEED], i * 4)
+        if b >= room_ { m = larger(m * room_ / larger(b, 1), 20) } else { m += (get4(x[X_WISH], i * 4) - m) * (room_ - b) / (a - b) }
+        set4(x[X_WISH], i * 4, m)
+    }
+}
+fn rows_out(p, h, x) {
+    k = list(4)
+    k[0] = p[P_LEFT] k[1] = p[P_IN] k[2] = p[P_WIDE] k[3] = p[P_Y]
+    c = x[X_CELLS]
+    i = 0
+    while i < x[X_N] {
+        row = get2(c, i * CELL_ + 8)
+        high = k[3]
+        while i < x[X_N] {
+            if get2(c, i * CELL_ + 8) != row { break }
+            p[P_Y] = k[3]
+            cell_out(p, h, x, i | k[1] << 32)
+            high = larger(high, p[P_Y])
+            i += 1
+        }
+        if high - k[3] > p[P_TALL] { p[P_TALL] = high - k[3] }
+        p[P_LEFT] = k[0] p[P_IN] = k[1] p[P_WIDE] = k[2] p[P_X] = p[P_IN]
+        p[P_LINE] = p[P_N]
+        if x[X_HEADS] and high > k[3] { p[P_Y] = high + 1 set4(p[P_ITEMS], item(p, I_RULE, 0, 1) + 8, table_wide(x)) p[P_LINE] = p[P_N] high += 5 }
+        k[3] = high + 3
+    }
+    p[P_Y] = k[3]
+    p[P_X] = p[P_IN]
+    p[P_SPACE] = 3
+    p[P_GAP] = 0
+}
+fn table_wide(x) { w = -14 for i in 0 .. x[X_COLUMNS] { w += get4(x[X_WISH], i * 4) + 14 } return larger(w, 0) }
+fn cell_out(p, h, x, w) {
+    c = x[X_CELLS]
+    i = w & 0xffffffff
+    a = w >> 32
+    j = get2(c, i * CELL_ + 10)
+    for q in 0 .. j { a += get4(x[X_WISH], q * 4) + 14 }
+    w = -14
+    for q in j .. j + get2(c, i * CELL_ + 12) { w += get4(x[X_WISH], q * 4) + 14 }
+    p[P_LEFT] = a p[P_IN] = a p[P_X] = a
+    p[P_WIDE] = a + larger(w, 20) + 1
+    p[P_LINE] = p[P_N]
+    p[P_SPACE] = 1000 p[P_GAP] = 0
+    p[P_BOLD] = 0 p[P_LINK] = 0 p[P_SIZE] = 16 p[P_MONO] = 0 p[P_PRE] = 0
+    run_(p, h, get4(c, i * CELL_), get4(c, i * CELL_ + 4))
+    end_line(p)
+    p[P_BOLD] = 0 p[P_LINK] = 0 p[P_SIZE] = 16 p[P_MONO] = 0 p[P_PRE] = 0
+}
+# The value of name in the inside of a tag, or nil
+fn value_in(a, name) {
+    i = 0
+    loop {
+        i = where_is(a, name, i, 1)
+        if i < 0 { return nil }
+        k = i + len(name)
+        ok = 1
+        if i > 0 { ok = a[i - 1] <= ' ' }
+        while k < len(a) { if a[k] > ' ' { break } k += 1 }
+        if ok and k == len(a) { return "" }
+        if ok { if a[k] == '=' {
+            k += 1
+            while k < len(a) { if a[k] > ' ' { break } k += 1 }
+            if k == len(a) { return "" }
+            if a[k] == '"' or a[k] == 39 { return plain_text(a[k + 1 : find(a, a[k], k + 1)]) }
+            e = k
+            while e < len(a) { if a[e] <= ' ' { break } e += 1 }
+            return plain_text(a[k : e])
+        } else if k > i + len(name) { return "" } }
+        i += 1
+    }
+}
+fn heading(w) { if len(w) != 2 { return 0 } if w[0] != 'h' or w[1] < '1' or w[1] > '6' { return 0 } return w[1] - 48 }
+fn is_block(w) { return where_is(" p div section article header footer nav main aside ul ol dl dt dd table tr form fieldset blockquote pre figure figcaption address center details summary h1 h2 h3 h4 h5 h6 li hr body ", join3(" ", w, " "), 0, 0) >= 0 }
+fn opens_(p, w, a) {
+    n = value_in(a, "id")
+    if kind(n) == 2 and p[P_MARKN] < 2000 { m = p[P_MARKN] * 12 set4(p[P_MARKS], m, kept(p, n)) set4(p[P_MARKS], m + 4, len(n)) set4(p[P_MARKS], m + 8, p[P_Y]) p[P_MARKN] = p[P_MARKN] + 1 }
+    if w == "br" { return new_line_(p) }
+    if w == "main" and p[P_MAIN] == 0 { end_line(p) p[P_MAIN] = p[P_Y] }
+    if is_block(w) { block(p, w) }
+    k = heading(w)
+    if k > 0 { p[P_SIZE] = 32 - k * 3 - (k > 1) * 2 p[P_BOLD] = 2 return 0 }
+    if w == "a" { n = value_in(a, "href") if kind(n) == 2 and p[P_LINKN] < 20000 { m = p[P_LINKN] set4(p[P_LINKS], m * 8, kept(p, n)) set4(p[P_LINKS], m * 8 + 4, len(n)) p[P_LINKN] = m + 1 p[P_LINK] = m + 1 } return 0 }
+    if w == "b" or w == "strong" or w == "th" or w == "dt" { p[P_BOLD] = 1 }
+    if w == "code" or w == "kbd" or w == "samp" or w == "tt" { p[P_MONO] = p[P_MONO] + 1 }
+    if w == "small" or w == "sub" or w == "sup" { p[P_SIZE] = 13 }
+    if w == "pre" { p[P_PRE] = 1 p[P_MONO] = p[P_MONO] + 1 }
+    if w == "blockquote" or w == "dd" { p[P_IN] = p[P_IN] + 28 p[P_X] = p[P_IN] }
+    if w == "ul" or w == "ol" { d = smaller(p[P_DEEP], 31) set8(p[P_LISTS], d * 8, w == "ol") p[P_DEEP] = d + 1 p[P_IN] = p[P_IN] + 26 p[P_X] = p[P_IN] }
+    if w == "li" { entry_(p) }
+    if w == "td" or w == "th" { p[P_GAP] = 1 }
+    if w == "hr" { item(p, I_RULE, p[P_WIDE] - p[P_IN], 1) end_line(p) p[P_Y] = p[P_Y] + 10 }
+    if w == "img" { return pic(p, a) }
+    if w == "form" { return form_(p, a) }
+    if w == "input" { return input_(p, a) }
+}
+fn closes(p, w) {
+    if w == "a" { p[P_LINK] = 0 return 0 }
+    if w == "b" or w == "strong" or w == "th" or w == "dt" { p[P_BOLD] = 0 }
+    if w == "code" or w == "kbd" or w == "samp" or w == "tt" { p[P_MONO] = larger(p[P_MONO] - 1, 0) }
+    if w == "small" or w == "sub" or w == "sup" { p[P_SIZE] = 16 }
+    if w == "pre" { p[P_PRE] = 0 p[P_MONO] = larger(p[P_MONO] - 1, 0) }
+    if is_block(w) { block(p, w) }
+    if heading(w) { p[P_SIZE] = 16 p[P_BOLD] = 0 }
+    if w == "blockquote" or w == "dd" { p[P_IN] = larger(p[P_IN] - 28, p[P_LEFT]) p[P_X] = p[P_IN] }
+    if w == "ul" or w == "ol" { if p[P_DEEP] > 0 { p[P_DEEP] = p[P_DEEP] - 1 p[P_IN] = larger(p[P_IN] - 26, p[P_LEFT]) p[P_X] = p[P_IN] } }
+    if w == "form" { p[P_FORM] = -1 }
+}
+# A block begins or ends: a new line, and some space
+fn block(p, w) {
+    if p[P_N] > p[P_LINE] and p[P_N] != p[P_ENTRY] { end_line(p) }
+    s = 0
+    if w == "p" or w == "ul" or w == "ol" or w == "pre" or w == "blockquote" or w == "table" or w == "figure" or w == "dl" { s = 10 }
+    if heading(w) { s = 16 }
+    if w == "li" or w == "tr" { s = 3 }
+    if p[P_N] == p[P_ENTRY] { p[P_GAP] = 0 return 0 }
+    if s > p[P_SPACE] { p[P_Y] = p[P_Y] + s - p[P_SPACE] p[P_SPACE] = s }
+    p[P_GAP] = 0
+}
+fn entry_(p) {
+    d = p[P_DEEP]
+    k = 0
+    if d > 0 { k = get8(p[P_LISTS], d * 8 - 8) }
+    if k == 0 {
+        p[P_X] = p[P_IN] - 16
+        item(p, I_DOT, 6, 14)
+    } else {
+        set8(p[P_LISTS], d * 8 - 8, k + 1)
+        t = join3(decimal(k), ".", "")
+        p[P_X] = p[P_IN] - 24
+        word_(p, t)
+    }
+    p[P_X] = p[P_IN]
+    p[P_GAP] = 0
+    p[P_ENTRY] = p[P_N]
+}
+# One more item where we are. Its number
+fn item(p, k, w, h) {
+    if p[P_GAP] and k != I_WORD { if p[P_X] > p[P_IN] { p[P_X] = p[P_X] + 5 } p[P_GAP] = 0 }
+    if p[P_X] + w > p[P_WIDE] and p[P_X] > p[P_IN] and k != I_RULE { end_line(p) }
+    i = p[P_N]
+    b = p[P_ITEMS]
+    o = i * ITEM
+    set4(b, o, p[P_X] & 0xffffffff)
+    set4(b, o + 4, p[P_Y])
+    set4(b, o + 8, w)
+    set4(b, o + 12, h)
+    set4(b, o + 16, k)
+    set4(b, o + 20, p[P_FACE])
+    set4(b, o + 24, p[P_INK])
+    set4(b, o + 28, p[P_LINK])
+    set4(b, o + 40, p[P_PLACE])
+    p[P_N] = i + 1
+    p[P_X] = p[P_X] + w
+    if p[P_SIZING] and k != I_RULE { p[P_MOSTX] = larger(p[P_MOSTX], p[P_X]) if k != I_PIC { p[P_MOSTW] = larger(p[P_MOSTW], w) } }
+    p[P_SPACE] = 0
+    return o
+}
+# How much of an item of this kind is above the line its words stand on?
+fn above(k, h) { if k == I_WORD { return h * 3 / 4 } if k == I_FIELD or k == I_BUTTON or k == I_CHECK { return h * 13 / 20 } return h }
+# All items of the line stand on one line.
+fn end_line(p) {
+    b = p[P_ITEMS]
+    up_ = 0
+    down = 0
+    for i in p[P_LINE] .. p[P_N] {
+        h = get4(b, i * ITEM + 12)
+        u = above(get4(b, i * ITEM + 16), h)
+        up_ = larger(up_, u)
+        down = larger(down, h - u)
+    }
+    for i in p[P_LINE] .. p[P_N] {
+        h = get4(b, i * ITEM + 12)
+        u = above(get4(b, i * ITEM + 16), h)
+        set4(b, i * ITEM + 4, p[P_Y] + up_ - u)
+    }
+    if p[P_N] > p[P_LINE] { p[P_Y] = p[P_Y] + up_ + down + 3 }
+    p[P_LINE] = p[P_N]
+    p[P_X] = p[P_IN]
+    p[P_GAP] = 0
+}
+fn new_line_(p) { if p[P_N] == p[P_LINE] { p[P_Y] = p[P_Y] + 20 } end_line(p) }
+fn font_now(p) {
+    f = SANS
+    s = p[P_SIZE]
+    if p[P_BOLD] == 1 { f = BOLD }
+    if p[P_BOLD] == 2 { f = SERIF }
+    if p[P_MONO] > 0 { f = MONO s = s - 2 }
+    p[P_FACE] = f | s << 8
+    p[P_INK] = T_INK
+    if p[P_LINK] > 0 { p[P_INK] = T_SEA }
+    face(p[P_G], p[P_FACE])
+}
+fn word_(p, s) {
+    font_now(p)
+    c = p[P_G][G_C]
+    w = width(c, s)
+    # a word longer than a line is cut
+    while w > p[P_WIDE] - p[P_IN] and len(s) > 1 {
+        n = len(s)
+        while n > 1 { n -= 1 if s[n] & 0xc0 == 0x80 { continue } if width(c, s[0 : n]) <= p[P_WIDE] - p[P_IN] { break } }
+        one_word(p, s[0 : n], width(c, s[0 : n]))
+        s = s[n : len(s)]
+        w = width(c, s)
+    }
+    one_word(p, s, w)
+}
+fn one_word(p, s, w) {
+    o = item(p, I_WORD, w, (p[P_FACE] >> 8) * 4 / 3)
+    b = p[P_ITEMS]
+    set4(b, o + 32, kept(p, s))
+    set4(b, o + 36, len(s))
+}
+fn words_in(p, h) {
+    t = plain_text(h)
+    at = 0
+    if p[P_PRE] { return lines_in(p, t) }
+    while at < len(t) {
+        if t[at] <= ' ' { p[P_GAP] = 1 at += 1 continue }
+        e = at
+        while e < len(t) { if t[e] <= ' ' { break } e += 1 }
+        if p[P_GAP] and p[P_X] > p[P_IN] { p[P_X] = p[P_X] + 4 + p[P_SIZE] / 20 }
+        p[P_GAP] = 0
+        word_(p, t[at : e])
+        at = e
+    }
+}
+fn lines_in(p, t) {
+    at = 0
+    while at <= len(t) and p[P_N] < MOSTITEMS - 10 {
+        e = find(t, '\n', at)
+        if e > at { l = t[at : e] if l[len(l) - 1] == '\r' { l = l[0 : len(l) - 1] } l = tabs_out(l) if len(l) > 0 { word_(p, l) } }
+        if e < len(t) { new_line_(p) }
+        at = e + 1
+    }
+}
+fn tabs_out(s) {
+    if find(s, 9, 0) == len(s) { return s }
+    o = bytes(len(s) + count(s, 9) * 7)
+    n = 0
+    for i in 0 .. len(s) { if s[i] == 9 { k = 8 - n % 8 while k > 0 { o[n] = ' ' n += 1 k -= 1 } } else { o[n] = s[i] n += 1 } }
+    return o[0 : n]
+}
+data ENTITIES = " amp=& lt=< gt=> quot=\" apos=' nbsp=\xc2\xa0 mdash=\xe2\x80\x94 ndash=\xe2\x80\x93 hellip=\xe2\x80\xa6 ldquo=\xe2\x80\x9c rdquo=\xe2\x80\x9d lsquo=\xe2\x80\x98 rsquo=\xe2\x80\x99 laquo=\xc2\xab raquo=\xc2\xbb copy=\xc2\xa9 reg=\xc2\xae middot=\xc2\xb7 bull=\xe2\x80\xa2 euro=\xe2\x82\xac pound=\xc2\xa3 deg=\xc2\xb0 times=\xc3\x97 auml=\xc3\xa4 ouml=\xc3\xb6 uuml=\xc3\xbc Auml=\xc3\x84 Ouml=\xc3\x96 Uuml=\xc3\x9c szlig=\xc3\x9f eacute=\xc3\xa9 egrave=\xc3\xa8 agrave=\xc3\xa0 ccedil=\xc3\xa7 ntilde=\xc3\xb1 oacute=\xc3\xb3 iacute=\xc3\xad aacute=\xc3\xa1 uacute=\xc3\xba larr=\xe2\x86\x90 rarr=\xe2\x86\x92 "
+# Without signs like &amp;
+fn plain_text(h) {
+    if find(h, '&', 0) == len(h) { return h }
+    o = bytes(len(h) + 8)
+    n = 0
+    i = 0
+    while i < len(h) {
+        if h[i] != '&' { o[n] = h[i] n += 1 i += 1 continue }
+        e = find(h, ';', i)
+        if e - i > 9 or e == len(h) { o[n] = '&' n += 1 i += 1 continue }
+        w = h[i + 1 : e]
+        r = nil
+        if len(w) > 1 { if w[0] == '#' {
+            v = 0
+            if w[1] | 32 == 'x' { for k in 2 .. len(w) { d = w[k] | 32 if d >= 'a' { d -= 39 } v = v << 4 | d - 48 & 15 } } else { v = number(w[1 : len(w)]) }
+            if v == 0 or v > 0x10ffff { v = 0xfffd }
+            r = utf8(v)
+        } else { k = where_is(ENTITIES, join3(" ", w, "="), 0, 0) if k >= 0 { k += len(w) + 2 r = ENTITIES[k : find(ENTITIES, ' ', k)] } } }
+        if kind(r) == 0 or n + 8 > len(o) { o[n] = '&' n += 1 i += 1 continue }
+        paste(o, n, r)
+        n += len(r)
+        i = e + 1
+    }
+    return o[0 : n]
+}
+
+# ---- Pictures and forms
+fn pic(p, a) {
+    s = value_in(a, "src")
+    # some name the real one elsewhere, for scripts
+    if kind(s) != 2 { s = value_in(a, "data-src") } else if starts(s, "data:") { s = value_in(a, "data-src") }
+    if kind(s) != 2 or p[P_PICN] == 200 { return 0 }
+    if len(s) == 0 or starts(s, "data:") { return 0 }
+    i = p[P_PICN]
+    p[P_PICN] = i + 1
+    b = p[P_PICS]
+    w = 0
+    h = 0
+    v = value_in(a, "width")
+    if kind(v) == 2 { w = number(v) }
+    v = value_in(a, "height")
+    if kind(v) == 2 { h = number(v) }
+    r = p[P_READY][i]
+    if kind(r) == 1 {
+        # it did not come: its words
+        r = value_in(a, "alt")
+        if kind(r) == 2 { words_in(p, r) }
+        return 0
+    }
+    if kind(r) == 3 {
+        # its own size, unless the page wants another one
+        x = bw(r[C_SIZE])
+        y = bh(r[C_SIZE])
+        if w < 1 and h > 0 { w = x * h / y }
+        if w < 1 { w = x h = y } else if h < 1 or 1 { h = larger(y * w / x, 1) }
+    }
+    if w < 1 { w = 60 }
+    if h < 1 { h = 40 }
+    if w > p[P_WIDE] - p[P_IN] { h = larger(h * (p[P_WIDE] - p[P_IN]) / w, 1) w = p[P_WIDE] - p[P_IN] }
+    o = i * 20
+    set4(b, o, kept(p, s))
+    set4(b, o + 4, len(s))
+    set4(b, o + 8, w)
+    set4(b, o + 12, h)
+    k = item(p, I_PIC, w, h)
+    set4(p[P_ITEMS], k + 32, i)
+    p[P_X] = p[P_X] + 4
+}
+fn form_(p, a) {
+    if p[P_FORMN] == 50 { return 0 }
+    i = p[P_FORMN]
+    p[P_FORMN] = i + 1
+    p[P_FORM] = i
+    s = value_in(a, "action")
+    if kind(s) != 2 { s = "" }
+    m = value_in(a, "method")
+    post = 0
+    if kind(m) == 2 { if len(m) == 4 { post = small_(m[0]) == 'p' } }
+    set4(p[P_FORMS], i * 12, kept(p, s))
+    set4(p[P_FORMS], i * 12 + 4, len(s))
+    set4(p[P_FORMS], i * 12 + 8, post)
+}
+fn input_(p, a) {
+    t = value_in(a, "type")
+    k = 1
+    if kind(t) == 2 { if len(t) > 0 {
+        k = 0
+        if t == "hidden" { k = 2 } else if t == "submit" or t == "image" { k = 3 } else if t == "checkbox" { k = 5 } else if t == "radio" { k = 6 } else if t == "button" or t == "reset" or t == "file" { return 0 }
+        if k == 0 { k = 1 }
+    } }
+    v = value_in(a, "value")
+    if kind(v) != 2 { v = "" if k == 3 { v = "Send" } if k > 4 { v = "on" } }
+    field_(p, a, k, v)
+}
+# kinds: 1 text, 2 hidden, 3 a button, 4 one of several, 5 yes or no, 6 one of those with the same name
+fn field_(p, a, k, v) {
+    if p[P_FIELDN] == 200 { return 0 }
+    i = p[P_FIELDN]
+    p[P_FIELDN] = i + 1
+    n = value_in(a, "name")
+    if kind(n) != 2 { n = "" }
+    b = p[P_FIELDS]
+    set4(b, i * 24, kept(p, n))
+    set4(b, i * 24 + 4, len(n))
+    set4(b, i * 24 + 8, kept(p, v))
+    set4(b, i * 24 + 12, len(v))
+    set4(b, i * 24 + 16, k | (kind(value_in(a, "checked")) == 2) << 8)
+    set4(b, i * 24 + 20, p[P_FORM] + 1)
+    if k == 2 { return 0 }
+    face(p[P_G], SANS | 15 << 8)
+    c = p[P_G][G_C]
+    w = smaller(320, p[P_WIDE] - p[P_IN])
+    t = I_FIELD
+    if k == 1 { x = value_in(a, "size") if kind(x) == 2 { x = number(x) if x > 0 { w = smaller(w, x * 9 + 24) } } }
+    if k == 3 { t = I_BUTTON w = width(c, v) + 28 }
+    if k == 4 { t = I_BUTTON w = 40 at = 0 while at < len(v) { e = find(v, '\n', at) w = larger(w, width(c, v[find(v, '\t', at) + 1 : e]) + 48) at = e + 1 } w = smaller(w, 420) }
+    if k > 4 { t = I_CHECK w = 21 if p[P_X] > p[P_IN] { p[P_X] = p[P_X] + 8 } }
+    o = item(p, t, w, 34)
+    set4(p[P_ITEMS], o + 32, i)
+    if k < 5 { p[P_X] = p[P_X] + 6 }
+}

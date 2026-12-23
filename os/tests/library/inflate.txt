@@ -1,0 +1,2 @@
+use inflate
+fn main(b, most) { r = inflate(b, number(most)) if kind(r) == 0 { put("damaged") return 1 } put(r) return 0 }

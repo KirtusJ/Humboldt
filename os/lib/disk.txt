@@ -1,0 +1,7 @@
+# What the disks can be asked for: ask(DISK | READ << 8, ...). Data goes through a buffer of 1 MiB that both see.
+const DISKS = 1         # how many there are
+const ABOUT = 2         # disk a: 8 bytes sectors of 512 bytes, then its name
+const BUFFER = 3        # the sheet for data
+const READ = 4          # a: disk | sectors << 8, b: the first of them, c: where in the buffer. 1 if it worked
+const WRITE = 5
+const FLUSH = 6         # disk a: what was written is safe after this

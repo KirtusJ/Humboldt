@@ -1,0 +1,106 @@
+# The guide: a few pages of text with simple signs. # and ## are titles, four spaces are a program, | makes two columns.
+use os, gui, words
+const S_PAGE = 0
+const S_AT = 1
+const S_TEXT = 2
+const S_LONG = 3        # height of all of it
+data NAMES = "The system\0Write a program\0The language\0What the system offers\0What windows offer\0"
+data FROM = "pages/1.txt\0guide/2.txt\0page.txt\0lib/os.txt\0lib/gui.txt\0"
+fn main() {
+    g = ui("Guide", 820, 560, 0)
+    s = list(4)
+    s[S_LONG] = 0
+    s[S_TEXT] = sheet(200000)
+    turn_to(s, 0)
+    while step(g, EVER) { picture(g, s) }
+}
+fn nth(l, i) { at = 0 while i > 0 { at = find(l, 0, at) + 1 i -= 1 } return l[at : find(l, 0, at)] }
+fn turn_to(s, i) {
+    s[S_PAGE] = i
+    s[S_AT] = 0
+    d = host(5, 12, nth(FROM, i), 0)
+    paste(s[S_TEXT], 0, bytes(200000))
+    if kind(d) == 2 { paste(s[S_TEXT], 0, d) }
+}
+fn picture(g, s) {
+    clear(g)
+    c = g[G_C]
+    fill(c, box(0, 0, 190, g[G_HIGH]), tint(g, T_SHADE))
+    fill(c, box(190, 0, 1, g[G_HIGH]), tint(g, T_LINE))
+    face(g, SANS | 15 << 8)
+    for i in 0 .. 5 {
+        r = box(8, 12 + i * 36, 174, 32)
+        if i == s[S_PAGE] { pill(c, r, tint(g, T_CHOSEN), 6) } else if hot(g, r) { pill(c, r, mix(tint(g, T_SHADE), tint(g, T_INK), 16), 6) }
+        left(c, box(20, 12 + i * 36, 10, 32), nth(NAMES, i), tint(g, T_INK))
+        if clicked(g, r) { turn_to(s, i) again(g) }
+    }
+    r = box(196, 0, g[G_WIDE] - 200, g[G_HIGH])
+    n = 0
+    if key(g, K_PAGEDOWN) or key(g, 57) { n = bh(r) - 60 } if key(g, K_PAGEUP) { n = 60 - bh(r) }
+    if key(g, K_DOWN) { n = 40 } if key(g, K_UP) { n = -40 }
+    s[S_AT] = scroll(g, r, s[S_AT] + n + wheel(g, r) * 60, s[S_LONG] | bh(r) << 32)
+    k = c[C_CLIP]
+    c[C_CLIP] = common(k, r)
+    long = page(g, s, r)
+    c[C_CLIP] = k
+    if long != s[S_LONG] { s[S_LONG] = long again(g) }
+    show(g)
+}
+fn page(g, s, r) {
+    t = s[S_TEXT][0 : find(s[S_TEXT], 0, 0)]
+    y = 24 - s[S_AT]
+    x = bx(r) + 26
+    w = smaller(bw(r) - 64, 620)
+    at = 0
+    while at < len(t) {
+        e = find(t, '\n', at)
+        if s[S_PAGE] > 1 { y = code(g, t[at : e], xy(x, y + 18), 0) } else { y = one_line(g, t[at : e], xy(x, y), w) }
+        at = e + 1
+    }
+    return y + s[S_AT] + 40
+}
+# A line of a program. b: the width of what is behind it, or 0
+fn code(g, l, at, b) {
+    c = g[G_C]
+    y = by(at)
+    if y < -20 or y > g[G_HIGH] + 20 { return y }
+    face(g, MONO | 13 << 8)
+    if b { fill(c, box(bx(at) - 10, y - 14, b, 18), tint(g, T_SHADE)) }
+    k = tint(g, T_INK)
+    if starts(l, "#") { k = tint(g, T_MOSS) }
+    text(c, at, l, k)
+    return y
+}
+# Draws a line of text at `at`. Returns where the next one goes.
+fn one_line(g, l, at, w) {
+    c = g[G_C]
+    x = bx(at)
+    y = by(at)
+    if starts(l, "    ") { return code(g, l[4 : len(l)], xy(x, y + 18), w + 20) }
+    if len(l) == 0 { return y + 10 }
+    if starts(l, "# ") { face(g, SERIF | 32 << 8) text(c, xy(x, y + 40), l[2 : len(l)], tint(g, T_SEA)) return y + 52 }
+    if starts(l, "## ") { face(g, SERIF | 21 << 8) text(c, xy(x, y + 34), l[3 : len(l)], tint(g, T_INK)) return y + 40 }
+    face(g, SANS | 15 << 8)
+    i = find(l, '|', 0)
+    if i == len(l) { return paragraph(g, l, at, w) }
+    text(c, xy(x, y + 24), trim(l[0 : i]), tint(g, T_SEA))
+    text(c, xy(x + 170, y + 24), trim(l[i + 1 : len(l)]), tint(g, T_INK))
+    return y + 24
+}
+# Words in as many lines as they need. Returns where the last one stands.
+fn paragraph(g, l, at, w) {
+    c = g[G_C]
+    x = bx(at)
+    y = by(at) + 23
+    n = 0
+    i = 0
+    while i < len(l) {
+        e = find(l, ' ', i)
+        k = width(c, l[i : e])
+        if n > 0 and n + k > w { n = 0 y += 23 }
+        text(c, xy(x + n, y), l[i : e], tint(g, T_INK))
+        n += k + 4
+        i = e + 1
+    }
+    return y
+}

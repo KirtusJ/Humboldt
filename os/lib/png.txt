@@ -1,0 +1,45 @@
+# Writes a picture as PNG.
+use deflate
+fn png_table() { t = bytes(1024) for i in 0 .. 256 { c = i for k in 0 .. 8 { c = c >> 1 ^ (c & 1) * 0xedb88320 } set4(t, i * 4, c) } return t }
+fn png_part(o, at, name, n) {
+    # n bytes are at at + 8 already
+    set4b(o, at, n)
+    paste(o, at + 4, name)
+    t = png_table()
+    c = 0xffffffff
+    for i in at + 4 .. at + 8 + n { c = get4(t, ((c ^ o[i]) & 255) * 4) ^ c >> 8 }
+    set4b(o, at + 8 + n, c ^ 0xffffffff)
+    return at + 12 + n
+}
+# p: 4 bytes for each point, w wide
+fn png_of(p, w, h) {
+    all = bytes((w * 3 + 1) * h)
+    i = 0
+    for y in 0 .. h {
+        i += 1
+        for x in y * w .. (y + 1) * w { all[i] = p[x * 4 + 2] all[i + 1] = p[x * 4 + 1] all[i + 2] = p[x * 4] i += 3 }
+    }
+    d = deflate(all, 3, w * 3 + 1)
+    o = bytes(8 + 25 + 12 + 6 + len(d) + 12)
+    paste(o, 0, "\x89PNG\r\n\x1a\n")
+    set4b(o, 16, w)
+    set4b(o, 20, h)
+    o[24] = 8
+    o[25] = 2
+    from = png_part(o, 8, "IHDR", 13)
+    o[from + 8] = 0x78
+    o[from + 9] = 1
+    at = from + 10
+    paste(o, at, d)
+    at += len(d)
+    set4b(o, at, adler(all))
+    at = png_part(o, from, "IDAT", at + 4 - from - 8)
+    at = png_part(o, at, "IEND", 0)
+    return o[0 : at]
+}
+fn adler(d) {
+    a = 1
+    b = 0
+    for i in 0 .. len(d) { a += d[i] b += a if i & 4095 == 4095 { a = a % 65521 b = b % 65521 } }
+    return b % 65521 << 16 | a % 65521
+}

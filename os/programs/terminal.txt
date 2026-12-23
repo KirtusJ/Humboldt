@@ -1,0 +1,743 @@
+# The terminal: commands, and programs from their text.
+use os, gui, desk, files, words, make, net, url
+const S_G = 0
+const S_OUT = 1         # what was written. A byte below 8 says which colour follows.
+const S_LONG = 2
+const S_UP = 3          # how many rows it is scrolled up
+const S_LINE = 4        # what is being typed
+const S_OLD = 5         # earlier lines, each with "\0" behind it
+const S_OLDS = 6
+const S_BACK = 7        # how many lines back it is showing, 0 none
+const S_FOLDER = 8
+const S_CHILD = 9       # the process that works for us, or 0
+const S_STAGE = 10      # 1 it is the compiler, 2 the translator, 3 the program itself
+const S_TEXT = 11       # the text of that program
+const S_MORE = 12       # and its libraries
+const S_PROGRAM = 13
+const S_LINES = 14
+const S_WHAT = 15       # what was asked for: a list of words
+const S_CELL = 16       # how wide a letter is
+const S_SINCE = 17
+const S_DRAW = 18       # there is something new to see
+const S_THEN = 19       # `make` only writes the program
+const S_AHEAD = 20      # keys pressed while something runs: they count when it is over
+const S_KEYS = 21       # how many
+const AHEAD = 256
+const ROOM = 1000000
+
+
+fn main(first) {
+    g = ui("Terminal", 760, 470, 0)
+    s = list(24)
+    s[S_G] = g
+    s[S_OUT] = sheet(ROOM)
+    s[S_LONG] = 0
+    s[S_UP] = 0
+    s[S_LINE] = line_of("", 1000)
+    s[S_OLD] = bytes(20000)
+    s[S_OLDS] = 0
+    s[S_BACK] = 0
+    s[S_FOLDER] = bytes(256)
+    s[S_CHILD] = 0
+    s[S_STAGE] = 0
+    s[S_DRAW] = 1
+    s[S_AHEAD] = bytes(AHEAD * 8)
+    s[S_KEYS] = 0
+    g[G_FIELD] = s[S_LINE]
+    face(g, MONO | 15 << 8)
+    s[S_CELL] = width(g[G_C], "mmmmmmmmmm") / 10
+    paste(s[S_FOLDER], 0, "/")
+    say(s, "\x02Humboldt OS. Type help for the commands.\n")
+    attend(g)
+    if kind(first) == 2 { typed(s, first) }
+    while turn(s) { }
+}
+fn say(s, b) {
+    n = s[S_LONG]
+    o = s[S_OUT]
+    if len(b) > ROOM / 4 { b = b[0 : ROOM / 4] }
+    if n + len(b) > ROOM { k = find(o, '\n', ROOM / 2) + 1 if k > n { k = n } paste(o, 0, o[k : n]) n -= k }
+    paste(o, n, b)
+    s[S_LONG] = n + len(b)
+    s[S_UP] = 0
+    s[S_DRAW] = 1
+}
+fn line(s, b) { say(s, b) say(s, "\n") }
+fn wrong(s, b, c) { say(s, "\x04") say(s, b) say(s, c) say(s, "\n") }
+fn here(s) { f = s[S_FOLDER] return f[0 : find(f, 0, 0)] }
+fn full(s, n) { if len(n) > 0 { if n[0] == '/' { return n } } if n == "." { return here(s) } return inside_of(here(s), n) }
+
+fn turn(s) {
+    g = s[S_G]
+    while s[S_CHILD] == 0 and s[S_KEYS] > 0 { catch_up(s, g) }
+    loop {
+        r = next_event(g)
+        if r == 0 { if s[S_CHILD] > 0 { host(5, 8, s[S_CHILD]) } return 0 }
+        if r < 0 { break }
+        s[S_DRAW] = 1
+        keys(s, g)
+    }
+    if s[S_DRAW] { s[S_DRAW] = 0 paint(s, g) }
+    m = wait(-1)
+    w = what(m)
+    if w == 0xffff {
+        # what a program logs
+        say(s, "\x01")
+        b = arg(m, 0)
+        if kind(b) == 2 { say(s, b) }
+        reply(m, nil)
+        return 1
+    }
+    if w == -2 { if s[S_CHILD] > 0 { if arg(m, 0) >> (s[S_CHILD] & 255) & 1 { ended(s) } } return 1 }
+    if w >= 0 { reply(m, nil) }
+    return 1
+}
+# The first of the keys that wait
+fn catch_up(s, g) {
+    a = s[S_AHEAD]
+    k = get8(a, 0)
+    paste(a, 0, a[8 : AHEAD * 8])
+    s[S_KEYS] = s[S_KEYS] - 1
+    g[G_EVENT] = E_KEY
+    g[G_KEY] = k & 255
+    g[G_KEYS] = k >> 8 & 255
+    g[G_CHAR] = k >> 16
+    keys(s, g)
+    s[S_DRAW] = 1
+}
+fn keys(s, g) {
+    e = g[G_EVENT]
+    w = wheel(g, g[G_C][C_SIZE])
+    if w != 0 { s[S_UP] = larger(0, s[S_UP] - w * 3) }
+    if e != E_KEY { return 0 }
+    k = g[G_KEY]
+    if k == K_PAGEUP { s[S_UP] = s[S_UP] + 10 return 0 }
+    if k == K_PAGEDOWN { s[S_UP] = larger(0, s[S_UP] - 10) return 0 }
+    if s[S_CHILD] > 0 {
+        if command(g, 'c') { host(5, 8, s[S_CHILD]) s[S_KEYS] = 0 return 0 }
+        n = s[S_KEYS]
+        if n < AHEAD { set8(s[S_AHEAD], n * 8, k | g[G_KEYS] << 8 | g[G_CHAR] << 16) s[S_KEYS] = n + 1 }
+        return 0
+    }
+    l = s[S_LINE]
+    if command(g, 'c') and l[L_AT] == l[L_FROM] { prompt(s) say(s, line_text(l)) say(s, "\n") line_set(l, "") return 0 }
+    if command(g, 'l') { s[S_LONG] = 0 return 0 }
+    if k == K_UP { return remember(s, s[S_BACK] + 1) }
+    if k == K_DOWN { return remember(s, s[S_BACK] - 1) }
+    if k == K_TAB { return complete(s) }
+    s[S_UP] = 0
+    if line_keys(g, l) {
+        t = bytes(l[L_LONG])
+        paste(t, 0, line_text(l))
+        line_set(l, "")
+        typed(s, t)
+    }
+}
+# Earlier line n is shown again.
+fn remember(s, n) {
+    o = s[S_OLD]
+    c = count(o[0 : s[S_OLDS]], 0)
+    if n > c { return 0 }
+    if n < 1 { s[S_BACK] = 0 line_set(s[S_LINE], "") return 0 }
+    s[S_BACK] = n
+    at = 0
+    for i in 0 .. c - n { at = find(o, 0, at) + 1 }
+    line_set(s[S_LINE], o[at : find(o, 0, at)])
+}
+# The rest of a name
+fn complete(s) {
+    l = s[S_LINE]
+    t = line_text(l)
+    i = l[L_AT]
+    while i > 0 { if t[i - 1] == ' ' { break } i -= 1 }
+    w = t[i : l[L_AT]]
+    f = here(s)
+    k = len(w)
+    while k > 0 { if w[k - 1] == '/' { break } k -= 1 }
+    if k > 0 { f = full(s, w[0 : k]) if len(f) > 1 { f = f[0 : len(f) - 1] } }
+    w = w[k : len(w)]
+    a = list_of(f)
+    at = 0
+    best = nil
+    folder = 0
+    n = 0
+    while at < len(a) {
+        x = name_in(a, at)
+        if starts(x, w) { n += 1 if kind(best) == 0 { best = x folder = a[at + 2] == A_FOLDER } else { best = common_start(best, x) } }
+        at = after(a, at)
+    }
+    if n == 0 { return 0 }
+    line_put(l, best[len(w) : len(best)])
+    if n == 1 { if folder { line_put(l, "/") } else { line_put(l, " ") } }
+}
+fn common_start(a, b) { i = 0 while i < len(a) and i < len(b) { if a[i] != b[i] { break } i += 1 } return a[0 : i] }
+
+# ---- What it looks like
+fn paint(s, g) {
+    blank(g, tint(g, T_FIELD))
+    c = g[G_C]
+    face(g, MONO | 15 << 8)
+    h = 20
+    cols = larger((g[G_WIDE] - 28) / s[S_CELL], 10)
+    rows = (g[G_HIGH] - 14) / h
+    # The line that is typed is the last one.
+    n = s[S_LONG]
+    y = rows + s[S_UP]
+    o = s[S_OUT]
+    if s[S_CHILD] == 0 {
+        p = prompt_text(s)
+        l = s[S_LINE]
+        t = line_text(l)
+        k = letters(p) + letters(t)
+        y -= k / cols + 1
+        paint_line(s, g, y | cols << 32, p)
+        flow(g, y | cols << 32, letters(p), t)
+        a = letters(p) + letters(t[0 : l[L_AT]])
+        if y + a / cols < rows { mark(g, 14 + a % cols * s[S_CELL], 8 + (y + a / cols) * h, s[S_CELL]) }
+    } else if n > 0 { if o[n - 1] == '\n' { y -= 1 paint_line(s, g, y | cols << 32, "\x02\xe2\x80\xa6") } }
+    while n > 0 and y > 0 {
+        e = n
+        if o[n - 1] == '\n' { e = n - 1 }
+        i = e
+        while i > 0 { if o[i - 1] == '\n' { break } i -= 1 }
+        t = o[i : e]
+        y -= larger(letters(t) - 1, 0) / cols + 1
+        if y < rows { paint_line(s, g, y & 0xffffffff | cols << 32, t) }
+        n = i
+    }
+    if n == 0 and y > 0 { s[S_UP] = larger(0, s[S_UP] - y) if s[S_UP] > 0 { s[S_DRAW] = 1 } }
+    show(g)
+}
+fn mark(g, x, y, w) { k = tint(g, T_SEA) if not g[G_FOCUS] { k = tint(g, T_LINE) } veil(g[G_C], box(x, y, w, 20), k, 150) }
+# How many letters are to be seen in b?
+fn letters(b) {
+    n = 0
+    for i in 0 .. len(b) { if b[i] >= 32 and b[i] & 0xc0 != 0x80 { n += 1 } if b[i] == 9 { n += 4 } }
+    return n
+}
+# One line of output at row y, with its colours
+fn paint_line(s, g, yc, b) {
+    k = tint(g, T_INK)
+    at = 0
+    n = 0
+    while at < len(b) {
+        if b[at] < 8 { k = tint(g, colour_number(b[at])) at += 1 continue }
+        e = at
+        while e < len(b) { if b[e] < 8 { break } e += 1 }
+        flow_in(g, yc, n | k << 32, b[at : e])
+        n += letters(b[at : e])
+        at = e
+    }
+}
+fn colour_number(c) {
+    if c == 2 { return T_FAINT } if c == 3 { return T_SEA } if c == 4 { return T_CORAL } if c == 5 { return T_MOSS }
+    return T_INK
+}
+fn flow(g, yc, n, b) { flow_in(g, yc, n | tint(g, T_INK) << 32, b) }
+# Letters from column n on, in as many rows as they need
+fn flow_in(g, yc, w, b) {
+    c = g[G_C]
+    cols = yc >> 32
+    y = sar(yc << 32, 32)
+    n = w & 0xffffffff
+    cell = width(c, "mmmmmmmmmm") / 10
+    at = 0
+    while at < len(b) {
+        x = n % cols
+        e = at
+        while e < len(b) and x < cols { if b[e] == 9 { break } e += character(b, e) >> 32 x += 1 }
+        if e > at { text(c, xy(14 + n % cols * cell, 23 + (y + n / cols) * 20), b[at : e], w >> 32) n += x - n % cols }
+        if e < len(b) { if b[e] == 9 { e += 1 n += 4 } }
+        at = e
+    }
+}
+fn prompt_text(s) { return join3("\x03", here(s), "\x02 \xe2\x80\xba \x01") }
+fn prompt(s) { say(s, prompt_text(s)) }
+
+# ---- Commands
+fn typed(s, t) {
+    prompt(s)
+    line(s, t)
+    s[S_BACK] = 0
+    if len(trim(t)) == 0 { return 0 }
+    o = s[S_OLD]
+    n = s[S_OLDS]
+    if n + len(t) + 1 > len(o) { k = find(o, 0, len(o) / 2) + 1 paste(o, 0, o[k : n]) n -= k }
+    paste(o, n, t)
+    o[n + len(t)] = 0
+    s[S_OLDS] = n + len(t) + 1
+    w = words_of(t)
+    obey(s, w[0], w, count_words(w))
+}
+fn count_words(w) { n = 0 while n < len(w) { if kind(w[n]) == 0 { break } n += 1 } return n }
+# The words of t. Quotes hold several together.
+fn words_of(t) {
+    w = list(40)
+    n = 0
+    at = 0
+    while at < len(t) and n < 39 {
+        while at < len(t) { if t[at] != ' ' { break } at += 1 }
+        if at == len(t) { break }
+        if t[at] == '"' { e = find(t, '"', at + 1) w[n] = t[at + 1 : e] at = smaller(e + 1, len(t)) } else { e = find(t, ' ', at) w[n] = t[at : e] at = e }
+        n += 1
+    }
+    return w
+}
+data HELP = "\x03ls\x01 [folder]           what is in it         \x03cd\x01 folder       go there\n\x03cat\x01 file              show it               \x03edit\x01 file       change it\n\x03cp\x01 from to           copy a file           \x03mv\x01 from to      give it another name or place\n\x03rm\x01 name              remove it             \x03mkdir\x01 folder    make one\n\x03find\x01 text [folder]   files that have it    \x03write\x01 file text \x02one line into a file\n\x03run\x01 file [input...]  run a program         \x03make\x01 file       only turn text into a program\n\x03ps\x01                   what runs             \x03stop\x01 number     end it\n\x03open\x01 program [file]  start one with windows\n\x03get\x01 address [file]     fetch from the web    \x03ping\x01 name       is it there?\n\x03net\x01                  our address           \x03off  restart\x01\n\x03build\x01 [folder]        make the system anew   \x03boot\x01 file       start with it from now on\n\x03date  space  memory  log  clear  version\x01\n\nA program gets nothing but its inputs. Behind its name you can allow more:\n  --read FOLDER  --write FOLDER  --allow time random files windows net system programs\n  --steps N  --memory N  --output FILE\nAn input is a file, or =TEXT. Tab finishes names, Ctrl+C ends a program.\n"
+fn obey(s, c, w, n) {
+    a = w[1]
+    if c == "help" { return say(s, HELP) }
+    if c == "clear" { s[S_LONG] = 0 return 0 }
+    if c == "ls" { return ls(s, a) }
+    if c == "cd" { return cd(s, a) }
+    if c == "date" { return date_(s) }
+    if c == "version" { return line(s, "Humboldt OS 0.1, with Humboldt 0.4") }
+    if c == "ps" { return ps(s) }
+    if c == "log" { return line(s, host(5, 14)) }
+    if c == "space" { return space(s) }
+    if c == "memory" { return memory(s) }
+    if c == "net" { return net_state(s) }
+    if c == "build" { return build(s, a) }
+    if c == "off" or c == "restart" { ask(DESK | LEAVE << 8, (c == "off") * 2, nil, nil) return 0 }
+    if n < 2 {
+        if c == "run" or c == "cat" or c == "rm" or c == "mkdir" or c == "cp" or c == "mv" or c == "edit" or c == "find" or c == "stop" or c == "open" or c == "make" or c == "write" or c == "get" or c == "ping" or c == "boot" { return wrong(s, "this needs a name: ", c) }
+        return wrong(s, "there is no command ", c)
+    }
+    if c == "run" or c == "make" { return run(s, w) }
+    if c == "cat" { d = read(full(s, a)) if kind(d) == 0 { return wrong(s, "this cannot be read: ", a) } return cat(s, d) }
+    if c == "rm" { return rm(s, a) }
+    if c == "mkdir" { if kind(ask(FILES | FOLDER << 8, full(s, a), nil, nil)) == 0 { wrong(s, "this could not be made: ", a) } return 0 }
+    if c == "edit" { return edit(s, full(s, a)) }
+    if c == "open" { f = nil if n > 2 { f = full(s, w[2]) } if kind(ask(DESK | LAUNCH << 8, a, f, nil)) == 0 { wrong(s, "there is no program ", a) } return 0 }
+    if c == "stop" { return stop(s, number(a)) }
+    if c == "get" { return get_url(s, w) }
+    if c == "boot" { return boot(s, a) }
+    if c == "ping" { return ping(s, a) }
+    if c == "find" { f = here(s) if n > 2 { f = full(s, w[2]) } return find_in(s, a, f) }
+    if n < 3 { return wrong(s, "this needs two names: ", c) }
+    if c == "cp" { return cp(s, full(s, a), full(s, w[2])) }
+    if c == "mv" { return mv(s, full(s, a), full(s, w[2])) }
+    if c == "write" { return put_line(s, w, n) }
+    return wrong(s, "there is no command ", c)
+}
+fn put_line(s, w, n) {
+    o = bytes(2000)
+    k = 0
+    for i in 2 .. n { if k + len(w[i]) + 2 > len(o) { break } if i > 2 { o[k] = ' ' k += 1 } paste(o, k, w[i]) k += len(w[i]) }
+    o[k] = '\n'
+    if write(full(s, w[1]), o[0 : k + 1]) != 1 { wrong(s, "this could not be written: ", w[1]) }
+}
+fn cat(s, d) {
+    for i in 0 .. smaller(len(d), 4000) { if d[i] < 9 or d[i] == 127 { return dump(s, d) } }
+    say(s, d)
+    if len(d) > 0 { if d[len(d) - 1] != '\n' { say(s, "\n") } }
+}
+fn dump(s, d) {
+    for i in 0 .. smaller((len(d) + 15) / 16, 64) {
+        o = bytes(16 * 3 + 2 + 18 + 10)
+        for k in 0 .. len(o) { o[k] = ' ' }
+        paste(o, 0, hex_text(i * 16, 6))
+        for k in 0 .. 16 { if i * 16 + k < len(d) {
+            b = d[i * 16 + k]
+            paste(o, 8 + k * 3, hex_text(b, 2))
+            if b < 32 or b > 126 { b = '.' }
+            o[57 + k] = b
+        } }
+        line(s, o)
+    }
+    if len(d) > 1024 { line(s, join3("\x02", decimal(len(d)), " bytes in all")) }
+}
+fn ls(s, a) {
+    f = here(s)
+    if kind(a) == 2 { f = full(s, a) }
+    l = ask(FILES | LIST << 8, f, nil, nil)
+    if kind(l) != 2 { return wrong(s, "this is no folder: ", f) }
+    # in the order of their names
+    n = 0
+    at = 0
+    while at < len(l) { n += 1 at = after(l, at) }
+    o = bytes(n * 4)
+    at = 0
+    for i in 0 .. n {
+        k = i
+        while k > 0 { if not earlier(l, at, get4(o, k * 4 - 4)) { break } set4(o, k * 4, get4(o, k * 4 - 4)) k -= 1 }
+        set4(o, k * 4, at)
+        at = after(l, at)
+    }
+    for i in 0 .. n {
+        at = get4(o, i * 4)
+        if l[at + 2] == A_FOLDER { say(s, "\x03") line(s, name_in(l, at)) continue }
+        say(s, "\x01")
+        say(s, padded(name_in(l, at), 32))
+        say(s, "\x02")
+        line(s, size_text(get8(l, at + 3)))
+    }
+}
+# Folders first
+fn earlier(l, a, b) {
+    if l[a + 2] != l[b + 2] { return l[a + 2] == A_FOLDER }
+    return before_(name_in(l, a), name_in(l, b))
+}
+fn cd(s, a) {
+    if kind(a) != 2 { a = "/" }
+    f = full(s, a)
+    if a == ".." { f = folder_of(here(s)) }
+    if len(f) > 1 { if f[len(f) - 1] == '/' { f = f[0 : len(f) - 1] } }
+    x = ask(FILES | FACTS << 8, f, nil, nil)
+    ok = f == "/" or f == "/system"
+    if kind(x) == 2 { ok = x[0] == A_FOLDER }
+    if not ok or len(f) > 250 { return wrong(s, "this is no folder: ", a) }
+    f = copied(f)
+    paste(s[S_FOLDER], 0, bytes(256))
+    paste(s[S_FOLDER], 0, f)
+}
+fn date_(s) {
+    t = local_time()
+    d = date(t)
+    line(s, join4(join4(day_name(t), " ", decimal(d >> 16 & 255), " "), join3(month_name(d >> 24 & 255), " ", decimal(d >> 32)), join3("  ", two_digits(d >> 8 & 255), ":"), two_digits(d & 255)))
+}
+fn space(s) {
+    x = ask(FILES | SPACE << 8, nil, nil, nil)
+    if kind(x) != 2 { return 0 }
+    line(s, join3(size_text(get8(x, 8)), " free of ", size_text(get8(x, 0))))
+    if x[16] == 0 { line(s, "\x04Files are only in memory. They are gone when the machine is switched off.") }
+}
+fn memory(s) { line(s, join3(size_text(host(5, 20, 5) << 12), " free of ", size_text(host(5, 20, 6) << 12))) }
+fn ps(s) {
+    t = host(5, 11)
+    line(s, "\x02number  program          seconds   memory")
+    for p in 1 .. 63 {
+        r = p * 512
+        if get8(t, r) == 0 { continue }
+        n = t[r + 192 : r + 224]
+        say(s, "\x01")
+        say(s, padded(decimal(p), 8))
+        say(s, padded(n[0 : find(n, 0, 0)], 17))
+        ms = get8(t, r + 88) / 10000000
+        say(s, padded(join3(decimal(ms / 100), ".", two_digits(ms % 100)), 10))
+        line(s, size_text(get8(t, r + 96) << 12))
+    }
+}
+fn stop(s, n) {
+    if n < 1 or n > 62 { return wrong(s, "there is no such process", "") }
+    t = host(5, 11)
+    if host(5, 8, n | get8(t, n * 512 + 48) << 8) != 1 { wrong(s, "there is no such process", "") }
+}
+fn rm(s, a) {
+    f = full(s, a)
+    x = ask(FILES | FACTS << 8, f, nil, nil)
+    if kind(x) == 0 { return wrong(s, "there is nothing with this name: ", a) }
+    if kind(ask(FILES | REMOVE << 8, f, 0, nil)) == 0 {
+        if x[0] == A_FOLDER { return wrong(s, "this folder is not empty. Remove what is in it, or use the program Files: ", a) }
+        wrong(s, "this cannot be removed: ", a)
+    }
+}
+fn into(s, a, b) {
+    x = ask(FILES | FACTS << 8, b, nil, nil)
+    if kind(x) == 2 { if x[0] == A_FOLDER { return inside_of(b, last_of(a)) } }
+    return b
+}
+fn cp(s, a, b) {
+    x = ask(FILES | FACTS << 8, a, nil, nil)
+    if kind(x) == 2 { if x[0] == A_FOLDER {
+        if starts(join3(b, "/", ""), join3(a, "/", "")) { return wrong(s, "a folder cannot be copied into itself: ", b) }
+        n = copy_all(s, a, b)
+        return line(s, join3(decimal(n), " files", ""))
+    } }
+    d = read(a)
+    if kind(d) == 0 { return wrong(s, "this cannot be read: ", a) }
+    if kind(write(into(s, a, b), d)) == 0 { wrong(s, "this could not be written: ", b) }
+}
+# Folder a with everything in it. How many files
+fn copy_all(s, a, b) {
+    ask(FILES | FOLDER << 8, b, nil, nil)
+    l = list_of(a)
+    at = 0
+    n = 0
+    while at < len(l) {
+        x = inside_of(a, name_in(l, at))
+        y = inside_of(b, name_in(l, at))
+        if l[at + 2] == A_FOLDER { n += copy_all(s, x, y) } else if copy_one(x, y) { n += 1 } else { wrong(s, "this could not be copied: ", x) }
+        at = after(l, at)
+    }
+    return n
+}
+fn copy_one(x, y) { d = read(x) if kind(d) != 2 { return 0 } return kind(write(y, d)) == 1 }
+# The system in folder f, or the one that runs, becomes a new file for the next start.
+fn build(s, f) {
+    if kind(f) != 2 { f = "/system" } else { f = full(s, f) }
+    t = join4("run \"", f, "/build.txt\" \"", join4(f, "/system.txt\" =efi --read \"", f, "\" --allow programs log --memory 500000000 --steps 1000000000000 --output /new.efi"))
+    run(s, words_of(t))
+}
+# File f is what the machine starts with from now on. The one before is kept.
+fn boot(s, f) {
+    d = read(full(s, f))
+    if kind(d) != 2 { return wrong(s, "this cannot be read: ", f) }
+    if len(d) < 1000 { return wrong(s, "this is no system: ", f) }
+    if d[0 : 2] != "MZ" { return wrong(s, "this is no system: ", f) }
+    l = list_of("/disks")
+    at = 0
+    n = 0
+    o = ""
+    while at < len(l) { x = join3("/disks/", name_in(l, at), "/EFI/BOOT/BOOTX64.EFI") if kind(ask(FILES | FACTS << 8, x, nil, nil)) == 2 { n += 1 o = x } at = after(l, at) }
+    if n != 1 { return wrong(s, "there has to be one disk with a system, and there are ", decimal(n)) }
+    if not copy_one(o, join3(o[0 : len(o) - 11], "BEFORE.EFI", "")) or kind(write(o, d)) != 1 { return wrong(s, "it could not be written: ", o) }
+    line(s, "The next start uses it. The one before is BEFORE.EFI beside it.")
+}
+fn mv(s, a, b) { if kind(ask(FILES | RENAME << 8, a, into(s, a, b), nil)) == 0 { wrong(s, "this could not be moved: ", a) } }
+fn edit(s, f) { if kind(ask(DESK | LAUNCH << 8, "text", f, nil)) == 0 { wrong(s, "the program Text could not be started", "") } }
+fn find_in(s, w, f) {
+    l = list_of(f)
+    at = 0
+    while at < len(l) {
+        n = inside_of(f, name_in(l, at))
+        if l[at + 2] == A_FOLDER { if f != "/" or name_in(l, at) != "system" { find_in(s, w, n) } } else if get8(l, at + 3) < 5000000 { find_one(s, w, n) }
+        at = after(l, at)
+    }
+}
+fn find_one(s, w, n) {
+    d = read(n)
+    if kind(d) == 0 { return 0 }
+    i = where_is(d, w, 0, 1)
+    hits = 0
+    while i >= 0 and hits < 20 {
+        a = i
+        while a > 0 { if d[a - 1] == '\n' { break } a -= 1 }
+        e = find(d, '\n', i)
+        for k in a .. smaller(e, a + 200) { if d[k] < 9 { return 0 } }
+        say(s, "\x03") say(s, n) say(s, "\x02:") say(s, decimal(count(d[0 : a], '\n') + 1)) say(s, " \x01")
+        line(s, trim(d[a : smaller(e, a + 200)]))
+        hits += 1
+        i = where_is(d, w, e, 1)
+    }
+}
+
+# ---- The network
+fn net_state(s) {
+    x = ask(NET | STATE << 8, nil, nil, nil)
+    if kind(x) == 0 { return line(s, "There is no network.") }
+    line(s, join4("card ", hex_text(get4(x, 0), 8), " ", join4("address ", dotted(x, 6), ", way out ", dotted(x, 10))))
+    line(s, join4("names from ", dotted(x, 14), ", received ", join4(size_text(get8(x, 18)), ", sent ", size_text(get8(x, 26)), "")))
+}
+fn dotted(b, at) { return join4(join3(decimal(b[at]), ".", decimal(b[at + 1])), ".", join3(decimal(b[at + 2]), ".", decimal(b[at + 3])), "") }
+fn ping(s, n) {
+    t = ask(NET | PING << 8, n, now() + 3 * SECOND, nil)
+    if kind(t) == 0 { return wrong(s, "no answer from ", n) }
+    line(s, join3(decimal(t / 1000), " microseconds", ""))
+}
+fn get_url(s, w) {
+    u = w[1]
+    if where_is(u, "://", 0, 0) < 0 { u = join3("https://", u, "") }
+    o = options("fetch", SYSTEM | TIMES | RANDOMS | LOGS | 1 << 8 + NET, 1 << 29, one(u))
+    set4(o, 28, 1)
+    p = begin("fetch", o)
+    if p < 0 { return wrong(s, "it cannot be started", "") }
+    s[S_WHAT] = kept_words(w)
+    s[S_CHILD] = p
+    s[S_STAGE] = 4
+}
+fn got(s, d) {
+    x = answer_of(d)
+    if kind(x) == 0 { return wrong(s, "nothing came", "") }
+    if x[F_STATUS] == 0 { return wrong(s, x[F_TYPE], "") }
+    if x[F_STATUS] != 200 { line(s, join3("\x02The other side says ", decimal(x[F_STATUS]), "")) }
+    f = s[S_WHAT][2]
+    if kind(f) == 0 { say(s, "\x01") return cat(s, x[F_BODY]) }
+    if kind(write(full(s, f), x[F_BODY])) == 0 { return wrong(s, "this could not be written: ", f) }
+    line(s, join4(f, ": ", decimal(len(x[F_BODY])), " bytes"))
+}
+
+# ---- Programs
+fn run(s, w) {
+    f = full(s, w[1])
+    d = read(f)
+    if kind(d) == 0 { return wrong(s, "this cannot be read: ", w[1]) }
+    # what is kept here has to last until it is over
+    k = sheet(len(d) + 1)
+    if kind(k) == 0 { return wrong(s, "there is no memory left", "") }
+    paste(k, 0, d)
+    k = k[0 : len(d)]
+    s[S_WHAT] = kept_words(w)
+    s[S_THEN] = w[0] == "make"
+    s[S_LINES] = nil
+    s[S_MORE] = nil
+    s[S_TEXT] = nil
+    if starts(d, "HB03") { s[S_PROGRAM] = k return translate(s) }
+    s[S_TEXT] = k
+    miss = list(1)
+    more = libraries(d, folder_of(f), miss)
+    if kind(more) == 0 { wrong(s, "this library cannot be read: ", miss[0]) return clean(s) }
+    if len(more) > 0 { m = sheet(len(more)) paste(m, 0, more) s[S_MORE] = m }
+    p = start_compiler(k, more)
+    if p < 0 { wrong(s, "the compiler cannot be started", "") return clean(s) }
+    s[S_CHILD] = p
+    s[S_STAGE] = 1
+}
+fn kept_words(w) {
+    n = count_words(w)
+    o = list(40)
+    for i in 0 .. n { o[i] = copied(w[i]) }
+    return o
+}
+fn clean(s) {
+    s[S_CHILD] = 0
+    s[S_STAGE] = 0
+    for i in S_TEXT .. S_LINES + 1 { if kind(s[i]) == 2 { drop(s[i]) } s[i] = nil }
+    s[S_DRAW] = 1
+}
+fn translate(s) {
+    p = start_translator(s[S_PROGRAM])
+    if p < 0 { wrong(s, "the translator cannot be started", "") return clean(s) }
+    s[S_CHILD] = p
+    s[S_STAGE] = 2
+}
+# What worked for us has ended.
+fn ended(s) {
+    r = result_of(s[S_CHILD])
+    if kind(r) != 2 { return clean(s) }
+    why = get8(r, 0)
+    v = get8(r, 8)
+    out = r[32 : len(r)]
+    if s[S_STAGE] == 1 {
+        if why != 0 { wrong(s, "the compiler stopped: ", reason_text(why)) return clean(s) }
+        if v < 0 { mistake(s, out, 0 - v) return clean(s) }
+        k = sheet(v)
+        paste(k, 0, out[0 : v])
+        s[S_PROGRAM] = k
+        k = sheet(len(out) - v + 1)
+        paste(k, 0, out[v : len(out)])
+        s[S_LINES] = k[0 : len(out) - v]
+        if s[S_THEN] { save_program(s, out[0 : v]) return clean(s) }
+        return translate(s)
+    }
+    if s[S_STAGE] == 2 {
+        if why != 0 or get8(r, 16) == 1 { wrong(s, "this is no program, or a damaged one", "") return clean(s) }
+        return start_it(s, out)
+    }
+    if s[S_STAGE] == 4 { if why != 0 { wrong(s, reason_text(why), "") } else { got(s, out) } return clean(s) }
+    finish(s, why, r)
+    clean(s)
+}
+fn mistake(s, m, n) {
+    i = where_is(m, ", in the library, line ", 0, 0)
+    if i >= 0 {
+        l = number(m[i + 23 : len(m)])
+        m = join4(m[0 : i], ", ", within_(s[S_MORE], l), m[find(m, ':', i) : len(m)])
+        return wrong(s, m, "")
+    }
+    wrong(s, join4("line ", decimal(n), ": ", m), "")
+}
+fn save_program(s, p) {
+    f = full(s, s[S_WHAT][1])
+    if ends(f, ".txt") { f = f[0 : len(f) - 4] }
+    f = join3(f, ".hb", "")
+    if kind(write(f, p)) == 0 { return wrong(s, "this could not be written: ", f) }
+    line(s, join4(f, ": ", decimal(len(p)), " bytes"))
+}
+# The option behind word `name`, or nil
+fn option(w, name) { for i in 1 .. 38 { if kind(w[i]) == 0 { return nil } if w[i] == name { return w[i + 1] } } return nil }
+fn rights(s, w) {
+    r = LOGS
+    i = 1
+    while kind(w[i]) == 2 {
+        if starts(w[i], "--") {
+            # --allow can have several words
+            if w[i] == "--allow" { i += 1 while kind(w[i]) == 2 { k = allowed(w[i]) if k == 0 { break } r = r | k i += 1 } continue }
+            if w[i] == "--read" { r = r | READS }
+            if w[i] == "--write" { r = r | WRITES }
+            i += 1
+        }
+        i += 1
+    }
+    return r
+}
+fn allowed(w) {
+    if w == "time" { return TIMES }
+    if w == "random" { return RANDOMS }
+    if w == "log" { return LOGS }
+    if w == "files" { return READS | WRITES | SYSTEM | 1 << 8 + FILES }
+    if w == "windows" { return SYSTEM | TIMES | 1 << 8 + SCREEN | 1 << 8 + DESK }
+    if w == "net" { return SYSTEM | TIMES | RANDOMS | 1 << 8 + NET }
+    if w == "system" { return SYSTEM | SEES }
+    if w == "programs" { return 1 << 6 | 1 << 8 + MAKER }
+    return 0
+}
+fn start_it(s, code) {
+    w = s[S_WHAT]
+    x = list(4)
+    n = 0
+    i = 2
+    while kind(w[i]) == 2 {
+        a = w[i]
+        i += 1
+        if starts(a, "--") { if a == "--allow" { while kind(w[i]) == 2 { if allowed(w[i]) == 0 { break } i += 1 } } else { i += 1 } continue }
+        if n == 4 { wrong(s, "a program takes at most 4 inputs", "") return clean(s) }
+        if starts(a, "=") { x[n] = a[1 : len(a)] } else {
+            x[n] = read(full(s, a))
+            if kind(x[n]) == 0 { wrong(s, "this cannot be read: ", a) return clean(s) }
+        }
+        n += 1
+    }
+    y = list(n)
+    for k in 0 .. n { y[k] = x[k] }
+    m = 268435456
+    if kind(option(w, "--memory")) == 2 { m = number(option(w, "--memory")) }
+    r = rights(s, w)
+    o = options(last_of(w[1]), r, m + (1 << 20), y)
+    set4(o, 28, 3)
+    if r & 1 << 8 + SCREEN == 0 { set8(o, 16, 1000000000) set4(o, 24, 3) }
+    if kind(option(w, "--steps")) == 2 { set8(o, 16, number(option(w, "--steps"))) }
+    # its folders. Without them it has none.
+    if r & 1 << 8 + FILES == 0 {
+        scope(s, o, 64, option(w, "--read"))
+        scope(s, o, 128, option(w, "--write"))
+    }
+    p = begin(two(s[S_PROGRAM], code), o)
+    if p < 0 { wrong(s, "it cannot be started", "") return clean(s) }
+    s[S_CHILD] = p
+    s[S_STAGE] = 3
+}
+fn scope(s, o, at, f) {
+    b = "/-"
+    if kind(f) == 2 { b = full(s, f) if len(b) > 1 { if b[len(b) - 1] == '/' { b = b[0 : len(b) - 1] } } if b == "/" { return 0 } }
+    if len(b) < 64 { paste(o, at, b) }
+}
+fn finish(s, why, r) {
+    v = get8(r, 8)
+    out = r[32 : len(r)]
+    if why != 0 {
+        wrong(s, reason_text(why), "")
+        l = ""
+        if kind(s[S_LINES]) == 2 { m = s[S_MORE] if kind(m) != 2 { m = "" } l = line_of_offset(s[S_LINES], v >> 8, s[S_TEXT], m) }
+        if len(l) > 0 { line(s, join3("\x02", l, "")) }
+        return 0
+    }
+    f = option(s[S_WHAT], "--output")
+    if kind(f) == 2 { if kind(write(full(s, f), out)) == 0 { wrong(s, "this could not be written: ", f) } return 0 }
+    puts_ = writes_out(s[S_PROGRAM])
+    if len(out) > 0 { say(s, "\x01") cat(s, out) }
+    if get8(r, 16) == 1 and not puts_ { line(s, decimal(v)) }
+}
+# Does the program have a put? Then its answer is not shown.
+fn writes_out(p) {
+    at = 7
+    for i in 0 .. p[6] { at += 2 + get2(p, at) }
+    while at < len(p) - 1 {
+        b = p[at]
+        if b == 0x85 { return 1 }
+        at += size_of(b)
+    }
+    return 0
+}
+# How many bytes an instruction has, from its first
+fn size_of(b) {
+    if b < 3 { return 1 }
+    if b == 3 { return 2 }
+    h = b >> 4
+    if h == 1 { return 1 }
+    if h == 2 or h == 5 or h == 8 { return 2 }
+    if h == 6 { return 4 }
+    if h == 7 { return 5 }
+    if h == 15 { return 5 }
+    return 3
+}

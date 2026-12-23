@@ -1,0 +1,13 @@
+# Fetches an address of the web. It writes one line: status, kind, where it was in the end and how many bytes of cookies
+# follow, with tabs between them. Then come the cookies, and then what was fetched. See answer_of in lib/url.txt.
+use os, http, words
+fn main(url, way, form, jar) {
+    if kind(way) != 2 { way = "GET" }
+    if kind(form) != 2 { form = "" }
+    o = fetch(url, way, form, jar)
+    j = o[H_JAR]
+    if kind(j) != 2 { j = "" }
+    put(decimal(o[H_STATUS]), "\t", clean(o[H_TYPE]), "\t", clean(o[H_URL]), "\t", decimal(len(j)), "\n", j, o[H_BODY])
+    return 0
+}
+fn clean(b) { b = copied(b) for i in 0 .. len(b) { if b[i] < 32 { b[i] = ' ' } } return b }

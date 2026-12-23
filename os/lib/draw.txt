@@ -1,0 +1,295 @@
+# Drawing into a picture: 4 bytes for each point, 0xRRGGBB. A picture is a list, made by `canvas`.
+const C_BUF = 0         # its bytes
+const C_WIDE = 1        # points from one row to the next
+const C_CLIP = 2        # the box that can change
+const C_FONTS = 3       # a list of fonts, see font.txt
+const C_FONT = 4        # the one in use: its place there
+const C_SIZE = 5        # the box of all of it
+const C_MORE = 6        # for `missing`
+
+# A box in one number: x and y, which can be below 0, width and height below 32768
+fn box(x, y, w, h) { if w < 0 { w = 0 } if h < 0 { h = 0 } return (x & 0xffff) | (y & 0xffff) << 16 | w << 32 | h << 48 }
+fn bx(b) { return sar(b << 48, 48) }
+fn by(b) { return sar(b << 32, 48) }
+fn bw(b) { return b >> 32 & 0xffff }
+fn bh(b) { return b >> 48 }
+fn moved(b, x, y) { return box(bx(b) + x, by(b) + y, bw(b), bh(b)) }
+fn inner(b, n) { return box(bx(b) + n, by(b) + n, bw(b) - 2 * n, bh(b) - 2 * n) }
+fn within(b, x, y) { return x >= bx(b) and y >= by(b) and x < bx(b) + bw(b) and y < by(b) + bh(b) }
+fn larger(a, b) { if a > b { return a } return b }
+fn smaller(a, b) { if a < b { return a } return b }
+# What two boxes have in common, or 0
+fn common(a, b) {
+    x = larger(bx(a), bx(b))
+    y = larger(by(a), by(b))
+    w = smaller(bx(a) + bw(a), bx(b) + bw(b)) - x
+    h = smaller(by(a) + bh(a), by(b) + bh(b)) - y
+    if w < 1 or h < 1 { return 0 }
+    return box(x, y, w, h)
+}
+# The smallest box around both. 0 is no box.
+fn around(a, b) {
+    if a == 0 { return b }
+    if b == 0 { return a }
+    x = smaller(bx(a), bx(b))
+    y = smaller(by(a), by(b))
+    return box(x, y, larger(bx(a) + bw(a), bx(b) + bw(b)) - x, larger(by(a) + bh(a), by(b) + bh(b)) - y)
+}
+
+fn canvas(b, wide, w, h) {
+    c = list(7)
+    c[C_BUF] = b
+    c[C_WIDE] = wide
+    c[C_CLIP] = box(0, 0, w, h)
+    c[C_SIZE] = c[C_CLIP]
+    c[C_FONTS] = list(32)
+    c[C_FONT] = 0
+    return c
+}
+# Between two colours. a: 0 the first, 256 the second
+fn mix(d, s, a) {
+    b = 256 - a
+    return ((s & 0xff00ff) * a + (d & 0xff00ff) * b >> 8 & 0xff00ff) | ((s & 0xff00) * a + (d & 0xff00) * b >> 8 & 0xff00)
+}
+fn fill(c, b, colour) {
+    b = common(b, c[C_CLIP])
+    if b == 0 { return 0 }
+    p = c[C_BUF]
+    row = c[C_WIDE] * 4
+    at = by(b) * row + bx(b) * 4
+    n = bw(b) * 4
+    # eight points, then twice as many each time
+    k = smaller(n, 32)
+    i = 0
+    while i < k { set4(p, at + i, colour) i += 4 }
+    while k < n { i = smaller(k, n - k) paste(p, at + k, p[at : at + i]) k += i }
+    for y in 1 .. bh(b) { paste(p, at + y * row, p[at : at + n]) }
+}
+# The colour over what is there. a: 0 to 256
+fn veil(c, b, colour, a) {
+    b = common(b, c[C_CLIP])
+    if b == 0 { return 0 }
+    p = c[C_BUF]
+    for y in by(b) .. by(b) + bh(b) {
+        at = (y * c[C_WIDE] + bx(b)) * 4
+        end = at + bw(b) * 4
+        while at < end { set4(p, at, mix(get4(p, at), colour, a)) at += 4 }
+    }
+}
+fn dot(c, x, y, w) {
+    # w: colour | how much, 0 to 256, << 32
+    if not within(c[C_CLIP], x, y) { return 0 }
+    at = (y * c[C_WIDE] + x) * 4
+    p = c[C_BUF]
+    if w >> 32 >= 256 { set4(p, at, w & 0xffffff) } else { set4(p, at, mix(get4(p, at), w & 0xffffff, w >> 32)) }
+}
+# The lines around a box, inside it
+fn frame(c, b, colour) {
+    fill(c, box(bx(b), by(b), bw(b), 1), colour)
+    fill(c, box(bx(b), by(b) + bh(b) - 1, bw(b), 1), colour)
+    fill(c, box(bx(b), by(b), 1, bh(b)), colour)
+    fill(c, box(bx(b) + bw(b) - 1, by(b), 1, bh(b)), colour)
+}
+fn root(n) {
+    if n < 2 { return n }
+    x = 1
+    m = n
+    while m > 0 { m = m >> 2 x = x << 1 }
+    loop { y = (x + n / x) >> 1 if y >= x { return x } x = y }
+}
+# How much of the point at distance dx, dy from the middle a disc with radius r covers, 0 to 256. All in half points.
+fn cover_disc(dx, dy, r) {
+    d = root((dx * dx + dy * dy) * 64)
+    n = (r * 8 - d + 8) * 16
+    if n < 0 { return 0 }
+    if n > 256 { return 256 }
+    return n
+}
+# A box with round corners of radius r
+fn pill(c, b, colour, r) {
+    r = smaller(r, smaller(bw(b), bh(b)) / 2)
+    fill(c, box(bx(b), by(b) + r, bw(b), bh(b) - 2 * r), colour)
+    fill(c, box(bx(b) + r, by(b), bw(b) - 2 * r, r), colour)
+    fill(c, box(bx(b) + r, by(b) + bh(b) - r, bw(b) - 2 * r, r), colour)
+    for y in 0 .. r { for x in 0 .. r {
+        a = cover_disc(2 * (r - x) - 1, 2 * (r - y) - 1, 2 * r)
+        if a > 0 { four(c, b, x | y << 16, colour | a << 32) }
+    } }
+}
+# The same point in all four corners
+fn four(c, b, xy, w) {
+    x = xy & 0xffff
+    y = xy >> 16
+    r = bx(b) + bw(b) - 1 - x
+    d = by(b) + bh(b) - 1 - y
+    dot(c, bx(b) + x, by(b) + y, w)
+    dot(c, r, by(b) + y, w)
+    dot(c, bx(b) + x, d, w)
+    dot(c, r, d, w)
+}
+# The line around such a box, `colour` outside and `within_` inside
+fn plate(c, b, colours, r) {
+    pill(c, b, colours & 0xffffff, r)
+    pill(c, inner(b, 1), colours >> 32, r - 1)
+}
+fn disc(c, x, y, w) {
+    # x and y of the middle and the radius in half points. w: colour | radius << 32
+    r = w >> 32
+    colour = w & 0xffffff
+    for j in sar(y - r, 1) .. sar(y + r, 1) + 1 { for i in sar(x - r, 1) .. sar(x + r, 1) + 1 {
+        a = cover_disc(2 * i + 1 - x, 2 * j + 1 - y, r)
+        if a > 0 { dot(c, i, j, colour | a << 32) }
+    } }
+}
+# A place in 1/16 points, for stroke. Both numbers can be below 0.
+fn at16(x, y) { return x & 0xffffffff | y << 32 }
+# A line from a to b. w: colour | width in 1/16 points << 32
+fn stroke(c, a, b, w) {
+    x = sar(a << 32, 32)
+    y = sar(a, 32)
+    dx = sar(b << 32, 32) - x
+    dy = sar(b, 32) - y
+    n = larger(larger(dx, 0 - dx), larger(dy, 0 - dy)) / 8 + 1
+    if n > 100000 { return 0 }
+    for i in 0 .. n + 1 { spot_(c, x + dx * i / n, y + dy * i / n, w) }
+}
+fn spot_(c, x, y, w) {
+    r = w >> 32
+    for j in sar(y - r, 4) .. sar(y + r, 4) + 1 { for i in sar(x - r, 4) .. sar(x + r, 4) + 1 {
+        d = root((i * 16 + 8 - x) * (i * 16 + 8 - x) + (j * 16 + 8 - y) * (j * 16 + 8 - y))
+        a = (r / 2 - d + 8) * 16
+        if a > 0 { dot(c, i, j, w & 0xffffff | smaller(a, 256) << 32) }
+    } }
+}
+# Copies box b of picture d to x, y of c.
+fn copy(c, d, b, xy) {
+    x = bx(xy)
+    y = by(xy)
+    t = common(box(x, y, bw(b), bh(b)), c[C_CLIP])
+    if t == 0 { return 0 }
+    o = c[C_BUF]
+    s = d[C_BUF]
+    from = ((by(b) + by(t) - y) * d[C_WIDE] + bx(b) + bx(t) - x) * 4
+    at = (by(t) * c[C_WIDE] + bx(t)) * 4
+    n = bw(t) * 4
+    i = bh(t)
+    x = d[C_WIDE] * 4
+    y = c[C_WIDE] * 4
+    while i > 0 {
+        paste(o, at, s[from : from + n])
+        from += x
+        at += y
+        i -= 1
+    }
+}
+
+# ---- Text, in UTF-8
+fn xy(x, y) { return box(x, y, 0, 0) }
+# The character at i of s: its number | how many bytes << 32. Damaged text is taken byte by byte.
+fn character(s, i) {
+    b = s[i]
+    if b < 0x80 { return b | 1 << 32 }
+    n = 2
+    if b >= 0xe0 { n = 3 }
+    if b >= 0xf0 { n = 4 }
+    if b < 0xc2 or b > 0xf4 or i + n > len(s) { return 0xfffd | 1 << 32 }
+    v = b & 0xff >> n + 1
+    for k in 1 .. n {
+        if s[i + k] & 0xc0 != 0x80 { return 0xfffd | 1 << 32 }
+        v = v << 6 | s[i + k] & 63
+    }
+    return v | n << 32
+}
+# Where letter v (character * 4 + quarter) is in font f. `missing` gets one that is not there yet.
+fn glyph(c, f, v) {
+    if v >= 0xc000 { v = 0x25a1 * 4 }
+    g = get4(f, 64 + v * 4)
+    if g == 0 { g = missing(c, c[C_FONT], v) }
+    return g
+}
+# Writes s with its line at y (where most letters stand). Returns the x behind it.
+fn text(c, at, s, colour) {
+    x = bx(at) << 6
+    y = by(at)
+    f = c[C_FONTS][c[C_FONT]]
+    i = 0
+    while i < len(s) {
+        v = s[i]
+        if v < 0x80 { i += 1 } else { v = character(s, i) i += v >> 32 v = v & 0xffffff }
+        g = glyph(c, f, v * 4 | x >> 4 & 3)
+        if g > 0 {
+            if v > 32 { ink(c, sar(x, 6) & 0xffff | y << 32, g, colour) }
+            x += get2(f, g)
+        }
+    }
+    return x + 32 >> 6
+}
+fn width(c, s) {
+    x = 0
+    f = c[C_FONTS][c[C_FONT]]
+    i = 0
+    while i < len(s) {
+        v = s[i]
+        if v < 0x80 { i += 1 } else { v = character(s, i) i += v >> 32 v = v & 0xffffff }
+        g = glyph(c, f, v * 4 | x >> 4 & 3)
+        if g > 0 { x += get2(f, g) }
+    }
+    return x + 32 >> 6
+}
+# One letter, g, of the font in use
+fn ink(c, at, g, colour) {
+    f = c[C_FONTS][c[C_FONT]]
+    b = box(sar(at << 48, 48) + get2(f, g + 2) - 256, sar(at, 32) - get2(f, g + 4) + 256, get2(f, g + 6), get2(f, g + 8))
+    t = common(b, c[C_CLIP])
+    if t == 0 { return 0 }
+    w = bw(b)
+    g += 10 + (by(t) - by(b)) * w + bx(t) - bx(b)
+    at = (by(t) * c[C_WIDE] + bx(t)) * 4
+    row = c[C_WIDE] * 4
+    p = c[C_BUF]
+    for y in 0 .. bh(t) {
+        inked(p, at, f[g : g + bw(t)], colour)
+        g += w
+        at += row
+    }
+}
+fn inked(p, at, s, colour) {
+    rb = colour & 0xff00ff
+    gg = colour & 0xff00
+    for i in 0 .. len(s) {
+        a = s[i]
+        if a > 0 {
+            if a == 255 { set4(p, at, colour) } else {
+                a += a >> 7
+                d = get4(p, at)
+                n = 256 - a
+                set4(p, at, (rb * a + (d & 0xff00ff) * n >> 8 & 0xff00ff) | (gg * a + (d & 0xff00) * n >> 8 & 0xff00))
+            }
+        }
+        at += 4
+    }
+}
+fn up(c) { return get4(c[C_FONTS][c[C_FONT]], 4) }
+fn line_height(c) { return get4(c[C_FONTS][c[C_FONT]], 8) }
+# Text in the middle of a box, or at its left side
+fn centred(c, b, s, colour) {
+    w = width(c, s)
+    return text(c, xy(bx(b) + (bw(b) - w) / 2, base(c, b)), s, colour)
+}
+fn left(c, b, s, colour) { return text(c, xy(bx(b), base(c, b)), s, colour) }
+# Where letters stand if they are to be in the middle of b
+fn base(c, b) {
+    s = get4(c[C_FONTS][c[C_FONT]], 0)
+    return by(b) + (bh(b) + s * 7 / 10) / 2
+}
+# As much of s as fits into n points, with … if that is not all
+fn fitting(c, s, n) {
+    if width(c, s) <= n { return s }
+    n -= width(c, "\xe2\x80\xa6")
+    k = len(s)
+    while k > 0 { k -= 1 if s[k] & 0xc0 == 0x80 { continue } if width(c, s[0 : k]) <= n { break } }
+    o = bytes(k + 3)
+    paste(o, 0, s[0 : k])
+    paste(o, k, "\xe2\x80\xa6")
+    return o
+}

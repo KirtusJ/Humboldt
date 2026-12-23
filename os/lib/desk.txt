@@ -1,0 +1,39 @@
+# What the desk can be asked for: ask(DESK | GET << 8, ...)
+const GET = 1           # setting a: bytes, or nil
+const SET = 2           # setting a is b
+const LAUNCH = 3        # start program a with argument b
+const NOTIFY = 4        # show the text a for a moment
+const CHOOSE = 5        # the person picks a file. a: 0 one to open, 1 where to save, 2 one that
+                        # opens in a window of its own; b: a name to begin with. Its name, or nil
+const APPS = 6          # the list of programs, see assets/apps.txt
+const LEAVE = 7         # switch off (2) or start again (0)
+const OPENS = 8         # file a, with the program that knows its kind
+const RUN = 9           # the program in file a, in a terminal, without rights. b: 1 with windows
+const KEEP = 10         # the bytes a, for this program and nobody else. At most 64 KiB
+const KEPT_ = 11        # what it kept
+# SET, LAUNCH, LEAVE and OPENS are only for programs with the right MANAGES.
+fn setting(name, other_) { v = ask(DESK | GET << 8, name, nil, nil) if kind(v) != 2 { return other_ } return v }
+# Milliseconds since 1970, where the person is
+fn local_time() { return host(0) + number(setting("zone", "0")) * 60000 }
+# year << 32 | month << 24 | day << 16 | hour << 8 | minute
+fn date(ms) {
+    d = ms / 86400000
+    m = ms / 60000 % 1440
+    # days since the first of March of the year 0, in eras of 400 years
+    z = d + 719468
+    e = z / 146097
+    o = z % 146097
+    y = (o - o / 1460 + o / 36524 - o / 146096) / 365
+    n = o - (365 * y + y / 4 - y / 100)
+    p = (5 * n + 2) / 153
+    day = n - (153 * p + 2) / 5 + 1
+    month = p + 3
+    y += e * 400
+    if month > 12 { month -= 12 y += 1 }
+    return y << 32 | month << 24 | day << 16 | m / 60 << 8 | m % 60
+}
+data MONTHS = "JanFebMarAprMayJunJulAugSepOctNovDec"
+data DAYS = "ThuFriSatSunMonTueWed"
+fn month_name(m) { return MONTHS[m * 3 - 3 : m * 3] }
+fn day_name(ms) { d = ms / 86400000 % 7 return DAYS[d * 3 : d * 3 + 3] }
+fn two_digits(n) { b = bytes(2) b[0] = n / 10 % 10 + '0' b[1] = n % 10 + '0' return b }

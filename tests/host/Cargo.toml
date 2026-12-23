@@ -1,7 +1,7 @@
 [package]
 name = "humboldt-host"
 description = "Runs Humboldt programs through the portable machine and through Emperor machine code, and compares them"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "MIT"
 publish = false

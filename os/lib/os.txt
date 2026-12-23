@@ -1,0 +1,79 @@
+# What a program can ask Humboldt OS for. The kernel, programs/kernel.txt, says more about each.
+const FILES = 1
+const SCREEN = 2
+const NET = 3
+const DESK = 4
+const DISK = 5
+const CARD = 6
+const STICKS = 8        # 7 is USB, see usb.txt
+const MAKER = 9
+const TIMES = 1
+const RANDOMS = 2
+const LOGS = 4
+const READS = 8
+const WRITES = 16
+const SYSTEM = 32
+const STARTS = 1 << 24
+const DEVICES = 1 << 25
+const SERVES = 1 << 26
+const SEES = 1 << 27
+const SWITCHES = 1 << 28
+const MANAGES = 1 << 29   # the desk does what it says: settings, starting programs, switching off
+const ALLRIGHTS = 0x3fffffff
+const EVER = -1
+const SECOND = 1000000000
+
+# Ask a server for something: `to` is the server | what it should do << 8. Values can be integers, bytes or nil.
+# The answer is nil if there is no such server, or if it had to refuse.
+fn ask(to, a, b, c) { return host(5, 1 | to << 8, a, b, c) }
+fn wait(until) { return host(5, 2, until) }
+fn reply(m, v) { return host(5, 3, get8(m, 0), v) }
+fn lend(m, sheet) { return host(5, 4, get8(m, 0), sheet) }
+fn lend_to_read(m, sheet) { return host(5, 4, get8(m, 0), sheet, 1) }
+fn sheet(n) { return host(5, 5, n, 0) }
+fn piece(n) { return host(5, 5, n, 1) }
+fn drop(s) { return host(5, 6, s) }
+fn now() { return host(0, 1) }
+fn serve(n) { return host(5, 10, n) }
+# What a message asks for, and value i of it, from 0
+fn what(m) { return get8(m, 8) }
+fn arg(m, i) {
+    v = get8(m, 16 + i * 8)
+    k = m[40 + i]
+    if k == 1 { return v }
+    if k == 2 { return m[v & 0xffffffff : (v & 0xffffffff) + (v >> 32)] }
+    return nil
+}
+# The same if it is an integer, otherwise 0
+fn int(m, i) { if m[40 + i] == 1 { return get8(m, 16 + i * 8) } return 0 }
+# Starts a program: its name in the system, or [program, machine code]. o comes from `options`. Its number, or -1.
+fn begin(p, o) {
+    if kind(p) == 3 { return host(5, 7, p[0], p[1], o) }
+    return host(5, 7, p, nil, o)
+}
+# name: for lists. rights: the sum of what it may do. memory in bytes. x: a list of inputs
+fn options(name, rights, memory, x) {
+    n = 256
+    for i in 0 .. len(x) { if kind(x[i]) == 2 { n += len(x[i]) + 7 & -8 } }
+    o = bytes(n)
+    set8(o, 0, rights)
+    set8(o, 8, memory)
+    set8(o, 16, 1 << 62)
+    set4(o, 24, 2)
+    if len(name) > 31 { name = name[0 : 31] }
+    paste(o, 32, name)
+    set8(o, 192, len(x))
+    n = 256
+    for i in 0 .. len(x) {
+        if kind(x[i]) != 2 { set8(o, 200 + i * 8, -1) continue }
+        set8(o, 200 + i * 8, len(x[i]))
+        paste(o, n, x[i])
+        n += len(x[i]) + 7 & -8
+    }
+    return o
+}
+fn none() { return list(0) }
+fn one(a) { l = list(1) l[0] = a return l }
+fn two(a, b) { l = list(2) l[0] = a l[1] = b return l }
+# Nothing for so many nanoseconds. Messages stay where they are until the next wait.
+fn sleep(ns) { return host(5, 23, now() + ns) }

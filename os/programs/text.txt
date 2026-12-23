@@ -1,0 +1,118 @@
+# Text: write notes and programs. It can only touch the file it was opened with, or one that is chosen on the desk.
+use os, gui, edit, desk, files, words
+const S_E = 0
+const S_NAME = 1        # path of the file, with "\0" behind it
+const S_SAYS = 2
+const S_FIND = 3        # what to look for
+const S_SEEKS = 4       # that line is shown
+const S_ASKS = 5        # it was changed: really close?
+
+fn main(name) {
+    g = ui("Text", 760, 540, 0)
+    s = list(8)
+    d = ""
+    s[S_NAME] = bytes(300)
+    s[S_SAYS] = ""
+    if kind(name) == 2 {
+        d = read(name)
+        paste(s[S_NAME], 0, name)
+        if kind(d) == 0 { d = "" s[S_SAYS] = "This is a new file." }
+    }
+    if len(d) > 100000000 { d = "" s[S_SAYS] = "This file is too large." s[S_NAME][0] = 0 }
+    s[S_E] = editor(g, d)
+    s[S_FIND] = line_of("", 100)
+    s[S_SEEKS] = 0
+    s[S_ASKS] = 0
+    titled(g, s)
+    loop {
+        if step(g, EVER) { picture(g, s) } else {
+            if not s[S_E][E_CHANGED] { return 0 }
+            s[S_ASKS] = 1
+            g[G_EVENT] = 0
+            picture(g, s)
+        }
+        if s[S_ASKS] == 2 { return 0 }
+    }
+}
+fn path_(s) { n = s[S_NAME] return n[0 : find(n, 0, 0)] }
+fn titled(g, s) {
+    n = path_(s)
+    if len(n) == 0 { n = "Something new" }
+    if s[S_E][E_CHANGED] { n = join3(n, " \xe2\x80\xa2", "") }
+    ask(SCREEN | TITLE << 8, g[G_WINDOW], n, nil)
+    n = path_(s)
+    s[S_E][E_COLOURS] = ends(n, ".txt") and where_is(s[S_E][E_TEXT][0 : smaller(s[S_E][E_LONG], 20000)], "fn main(", 0, 0) >= 0 or ends(n, ".hn") or starts(n, "/system/lib") or starts(n, "/system/programs")
+}
+fn picture(g, s) {
+    e = s[S_E]
+    was = e[E_CHANGED]
+    if s[S_ASKS] == 0 { if g[G_FIELD] == 0 { edit_keys(g, e) } orders(g, s, e) }
+    blank(g, tint(g, T_FIELD))
+    c = g[G_C]
+    low = 0
+    if s[S_SEEKS] or s[S_ASKS] { low = 48 }
+    editing(g, e, box(0, 50, g[G_WIDE], g[G_HIGH] - 50 - low))
+    face(g, SANS | 14 << 8)
+    fill(c, box(0, 0, g[G_WIDE], 44), tint(g, T_SHADE))
+    fill(c, box(0, 44, g[G_WIDE], 1), tint(g, T_LINE))
+    if button(g, box(10, 7, 64, 30), "Open") { open_another(s) }
+    if button(g, box(80, 7, 64, 30), "Save") { save(g, s, 0) }
+    if button(g, box(150, 7, 76, 30), "Save as") { save(g, s, 1) }
+    if button(g, box(232, 7, 64, 30), "Find") { s[S_SEEKS] = not s[S_SEEKS] if s[S_SEEKS] { g[G_FIELD] = s[S_FIND] } else { g[G_FIELD] = 0 } again(g) }
+    x = 306
+    if e[E_COLOURS] { if main_button(g, box(302, 7, 60, 30), "Run") { run_it(g, s) } x = 372 }
+    left(c, box(x, 7, 10, 30), fitting(c, s[S_SAYS], larger(20, g[G_WIDE] - x - 150)), tint(g, T_FAINT))
+    t = all_text(e)
+    a = line_start(t, e[E_AT])
+    p = join4("line ", decimal(count(t[0 : a], '\n') + 1), ", ", decimal(column(t, a, e[E_AT]) + 1))
+    text(c, xy(g[G_WIDE] - 14 - width(c, p), 27), p, tint(g, T_FAINT))
+    if low { lower(g, s, box(0, g[G_HIGH] - 48, g[G_WIDE], 48)) }
+    if e[E_CHANGED] != was { titled(g, s) }
+    show(g)
+}
+fn orders(g, s, e) {
+    if g[G_EVENT] == E_KEY { s[S_SAYS] = "" }
+    if command(g, 's') { save(g, s, 0) }
+    if command(g, 'o') { open_another(s) }
+    if command(g, 'r') and e[E_COLOURS] { run_it(g, s) }
+    if command(g, 'f') { s[S_SEEKS] = 1 g[G_FIELD] = s[S_FIND] if from_(e) != to_(e) and to_(e) - from_(e) < 100 { line_set(s[S_FIND], e[E_TEXT][from_(e) : to_(e)]) } }
+    if key(g, K_ESC) and s[S_SEEKS] { s[S_SEEKS] = 0 g[G_FIELD] = 0 }
+}
+fn lower(g, s, r) {
+    c = g[G_C]
+    fill(c, r, tint(g, T_SHADE))
+    fill(c, box(0, by(r), bw(r), 1), tint(g, T_LINE))
+    y = by(r) + 9
+    if s[S_ASKS] {
+        left(c, box(14, y, 10, 30), "This text was changed.", tint(g, T_INK))
+        if main_button(g, box(190, y, 130, 30), "Save and close") { if save(g, s, 0) { s[S_ASKS] = 2 } else { s[S_ASKS] = 0 } again(g) }
+        if button(g, box(328, y, 150, 30), "Close without saving") { s[S_ASKS] = 2 }
+        if button(g, box(486, y, 90, 30), "Go on") { s[S_ASKS] = 0 again(g) }
+        return 0
+    }
+    go = field(g, box(12, y - 1, 280, 32), s[S_FIND], "Find in this text")
+    if button(g, box(300, y, 70, 30), "Next") or go { if not seek(s[S_E], line_text(s[S_FIND])) { s[S_SAYS] = "It is not in this text." } again(g) }
+}
+fn save(g, s, other_) {
+    n = path_(s)
+    if len(n) == 0 or other_ {
+        n = ask(DESK | CHOOSE << 8, 1, n, nil)
+        if kind(n) == 0 { return 0 }
+        paste(s[S_NAME], 0, bytes(300))
+        paste(s[S_NAME], 0, n)
+    }
+    e = s[S_E]
+    if write(n, all_text(e)) != 1 { s[S_SAYS] = "It could not be saved." again(g) return 0 }
+    e[E_CHANGED] = 0
+    s[S_SAYS] = "Saved."
+    titled(g, s)
+    return 1
+}
+# Another text gets a window of its own.
+fn open_another(s) {
+    ask(DESK | CHOOSE << 8, 2, path_(s), nil)
+}
+fn run_it(g, s) {
+    if s[S_E][E_CHANGED] or len(path_(s)) == 0 { if not save(g, s, 0) { return 0 } }
+    ask(DESK | RUN << 8, path_(s), where_is(all_text(s[S_E]), "use gui", 0, 0) >= 0, nil)
+}

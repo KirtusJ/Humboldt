@@ -1,0 +1,81 @@
+# Addresses of the web, and the answers of the program `fetch`
+use words
+# secure, name, port, path; or nil
+fn parts_of(url) {
+    u = list(4)
+    if starts(url, "https://") { u[0] = 1 at = 8 u[2] = 443 } else if starts(url, "http://") { u[0] = 0 at = 7 u[2] = 80 } else { return nil }
+    e = at
+    while e < len(url) { if url[e] == '/' or url[e] == '?' or url[e] == '#' { break } e += 1 }
+    n = url[at : e]
+    if find(n, '@', 0) < len(n) { return nil }
+    i = find(n, ':', 0)
+    if i < len(n) { u[2] = number(n[i + 1 : len(n)]) n = n[0 : i] }
+    if len(n) == 0 or u[2] < 1 or u[2] > 65535 { return nil }
+    m = copied(n)
+    for i in 0 .. len(m) { m[i] = small_(m[i]) if m[i] <= ' ' or m[i] > 126 { return nil } }
+    u[1] = m
+    p = url[e : find(url, '#', e)]
+    if len(p) == 0 { p = "/" } else if p[0] == '?' { p = join3("/", p, "") }
+    u[3] = plain_path(p)
+    return u
+}
+fn odd(c) { return c <= ' ' or c > 126 or c == '"' or c == '<' or c == '>' }
+# Bytes that may not be in a path as they are
+fn plain_path(p) {
+    n = 0
+    for i in 0 .. len(p) { n += odd(p[i]) * 2 }
+    if n == 0 { return p }
+    o = bytes(len(p) + n)
+    at = 0
+    for i in 0 .. len(p) { if odd(p[i]) { o[at] = '%' paste(o, at + 1, hex_text(p[i], 2)) at += 3 } else { o[at] = p[i] at += 1 } }
+    return o
+}
+# Link r on page `url` as a whole address
+fn whole_url(url, r) {
+    r = trim(r)
+    k = where_is(r, ":", 0, 0)
+    if k > 0 { if kind(find_odd(r[0 : k])) == 0 { return copied(r) } }
+    i = where_is(url, "://", 0, 0)
+    if i < 0 { return copied(r) }
+    if starts(r, "//") { return join3(url[0 : i + 1], r, "") }
+    e = find(url, '/', i + 3)
+    if len(r) == 0 { return copied(url) }
+    q = smaller_(find(url, '#', i + 3), find(url, '?', i + 3))
+    e = smaller_(e, q)
+    if r[0] == '/' { return join3(url[0 : e], r, "") }
+    if r[0] == '#' { return join3(url[0 : find(url, '#', 0)], r, "") }
+    if r[0] == '?' { return join3(url[0 : q], r, "") }
+    # its folder, without ./ and ../
+    k = q
+    while k > e { if url[k - 1] == '/' { break } k -= 1 }
+    if k <= e { return join4(url[0 : e], "/", r, "") }
+    loop {
+        if starts(r, "./") { r = r[2 : len(r)] continue }
+        if not starts(r, "../") { break }
+        r = r[3 : len(r)]
+        if k > e + 1 { k -= 1 while k > e + 1 { if url[k - 1] == '/' { break } k -= 1 } }
+    }
+    return join3(url[0 : k], r, "")
+}
+# nil if b could be the name of a way, like https or mailto
+fn find_odd(b) { for i in 0 .. len(b) { c = b[i] | 32 if c < 'a' or c > 'z' { if i == 0 or c < '0' or c > '9' { return i } } } return nil }
+
+# What `fetch` writes, in parts
+const F_STATUS = 0
+const F_TYPE = 1        # what kind of thing it is, or why it did not work
+const F_URL = 2         # where it was in the end
+const F_JAR = 3         # the cookies from now on
+const F_BODY = 4
+fn answer_of(d) {
+    e = find(d, '\n', 0)
+    if e == len(d) { return nil }
+    o = list(5)
+    at = 0
+    for i in 0 .. 4 { k = smaller_(find(d, '\t', at), e) o[i] = d[at : k] at = smaller_(k + 1, e) }
+    o[F_STATUS] = number(o[F_STATUS])
+    n = e + 1 + number(o[F_JAR])
+    if n > len(d) { return nil }
+    o[F_JAR] = d[e + 1 : n]
+    o[F_BODY] = d[n : len(d)]
+    return o
+}

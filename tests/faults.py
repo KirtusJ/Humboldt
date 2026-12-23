@@ -28,14 +28,18 @@ faults = [
     ('a zero byte hides the end of a name', 'gate.s', '    test  ecx, ecx\n    jnz   refuse\n    pop   rdx', '    pop   rdx', GATE),
     ('the last cell looks for another behind it', 'gate.s', '    cmp   r12, rdx\n    jae   1f\n', '    cmp   r12, rdx\n    ja    1f\n', GATE),
     ('older code stays behind the new', 'gate.s', '    movabs rdi, CODE\n    add   rdi, r12\n    mov   esi, CODEMAX + 4096\n', '    movabs rdi, CODE\n    mov   esi, CODEMAX + 4096\n', GATE),
+    ('a cell remembers how the last program ended', 'gate.s', '    mov   [rbp + ANSWER], rax\n    mov   [rbp + KIND], rax\n    mov   [rbp + HOW], rax\n', '', GATE),
+    ('older code can be run again', 'gate.s', '    mov   dword ptr [rbp + SETTLED], 0\n', '', GATE),
+    ('vector registers are not cleared', 'gate.s', '    pxor  xmm\\n, xmm\\n\n', '', GATE),
+    ('a program says how much memory it has', 'gate.s', '    cmp   edx, eax\n    ja    full\n    cmp   edi, HEAP', '    cmp   edi, HEAP', GATE),
     ('received code is not asked for', 'gate.s', '    cmp   qword ptr [rbx + ANSWER], 1\n    jne   2f\n', '', GATE),
     ('arguments beyond 4 GiB', 'gate.s', '    lea   rax, [rsi + rcx]\n    shr   rax, 32\n    jnz   refuse\n', '', GATE),
     ('files outside the folder', 'linux.s', '1:  push  10 ', '1:  push  2 ', COMMAND),
     ('code can be written', 'linux.s', '    mov   edx, 5\n', '    mov   edx, 7\n', GATE),
     ('no second wall', 'linux.s', '    mov   edi, 22                       # PR_SET_SECCOMP\n', '    mov   edi, 21\n', GATE),
-    ('the wall does not know which files are needed', 'gate.s', '    mov   edi, [rbp + 8]\n    call  os_lock\n', '    call  os_lock\n', WALL),
     ('the wall has a gap for one way to open files', 'linux.s', '    mov   [rsp + BYNAME - FILTER + 12], ecx\n', '', WALL),
-    ('the kernel does not know the folders', 'linux.s', '    cmp   dword ptr [rsp], 1\n    jne   3f\n', '    jmp   3f\n', WALL),
+    ('the kernel does not know the folders', 'linux.s', '1:  cmp   dword ptr [rbp + 8], 0\n    je    filter\n', '1:  jmp   filter\n', WALL),
+    ('memory can be written and run', 'linux.s', '    op 0x54 0 0 6 ', '    op 0x54 0 0 2 ', WALL),
     ('files in the folder for reading can be emptied', 'linux.s', '    or    r12d, 0x4000\n', '', WALL),
     ('code of any size', 'gate.s', '    cmp   ecx, CODEMAX\n    ja    refuse\n', '', GATE),
     ('commands get what the gate has open', 'linux.s', '    mov   esi, 1\n    mov   eax, 319', '    mov   esi, 2\n    mov   eax, 319', GATE),
@@ -58,6 +62,7 @@ faults = [
     ('a register is free before its last use', 'make.hn', 'if i < out { set4(t, k, out) } else { set4(t, k, i) }', 'set4(t, k, i)', TEXT),
     ('a loop counts two', 'make.hn', '    three(s, 0xd0, r << 4 | r, 1)\n    emit(s, 0xc0', '    three(s, 0xd0, r << 4 | r, 2)\n    emit(s, 0xc0', TEXT),
     ('constants are compared the wrong way', 'make.hn', "if k == '>' { return a > b }", "if k == '>' { return a >= b }", TEXT),
+    ('nil shares its register', 'make.hn', '    s[USED] = s[VARS] | s[USED] & 0x8000\n', '    s[USED] = s[VARS]\n', COMMAND),
     ('a missing brace is not noticed', 'make.hn', '    if brackets(s) != 0 { return 0 }\n', '', COMMAND),
     ('a client raises the limit of steps', 'humboldt.hn', 'if number(t) < n { o[STEPS] = number(t) }', 'o[STEPS] = number(t)', MESSAGES),
     ('numbers with leading zeros', 'humboldt.hn', "if e == at or e > at + 1 and j[at] == '0' { return -1 }", 'if e == at { return -1 }', MESSAGES),
@@ -67,6 +72,7 @@ faults = [
     ('an answer is shown beside no output', 'humboldt.hn', 'if w or len(out) > 0 {', 'if len(out) > 0 {', COMMAND),
     ('output before its steps', '../core/src/machine.rs', '        self.work(if v.kind == INT { 0 } else { v.len() })?;\n        if host.put(if v.kind == INT { &one } else { self.bytes(v)? }) { Ok(()) } else { Err(Stop::Output) }', '        if !host.put(if v.kind == INT { &one } else { self.bytes(v)? }) { return Err(Stop::Output) }\n        self.work(if v.kind == INT { 0 } else { v.len() })', CORE),
     ('a host says it wrote more than there is', '../core/src/machine.rs', 'if n > free || round', 'if round', CORE),
+    ('what a function between keeps is not in order', '../core/src/machine.rs', '                    from = f.base;\n', '', SECOND),
     ('a place just behind the end', '../core/src/machine.rs', 'i as u64 + w as u64 <= n as u64', 'i as u64 + w as u64 <= n as u64 + 1', SECOND),
 ]
 HH = 'target/release/hh'
@@ -97,7 +103,7 @@ def change(R, f, s):
 missed = []; done = 0
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))          # so that nothing started here stays
 with tempfile.TemporaryDirectory() as d:
-    shutil.copytree(ROOT, d + '/h', ignore=shutil.ignore_patterns('target', '.git', '__pycache__')); os.chdir(d + '/h'); env = dict(os.environ, CARGO_TARGET_DIR=d + '/h/target', PYTHONDONTWRITEBYTECODE='1', HUMBOLDT_TEST_SECONDS='20')
+    shutil.copytree(ROOT, d + '/h', ignore=shutil.ignore_patterns('target', 'os', '.git', '__pycache__')); os.chdir(d + '/h'); env = dict(os.environ, CARGO_TARGET_DIR=d + '/h/target', PYTHONDONTWRITEBYTECODE='1', HUMBOLDT_TEST_SECONDS='20')
     def sh(*a):
         with subprocess.Popen([sys.executable, *a] if a[0].endswith('.py') else a, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors='replace', env=env, start_new_session=True) as p:
             try: o, e = p.communicate(timeout=120 if RANDOM else 600)

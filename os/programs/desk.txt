@@ -1,0 +1,568 @@
+# The desk: the map behind all windows, the bar above them, the list of programs, and messages. It is also server 4, which
+# starts programs for others and keeps settings.
+use os, gui, icon, wallpaper, desk, browse, files, words
+const D_BACK = 0        # windows
+const D_BAR = 1
+const D_MENU = 2        # nil while it is closed
+const D_NOTE = 3
+const D_WINDOWS = 4     # the list the screen gave
+const D_FIND = 5        # what is typed in the menu
+const D_APPS = 6        # assets/apps.txt
+const D_ICONS = 7       # pictures of 52 x 52, one for each program
+const D_SETS = 8        # settings: name, 0, value, 0, ...
+const D_LONG = 9        # how much of it is used
+const D_NOTEEND = 10    # when the message goes
+const D_BIRD = 11       # the penguin in the bar
+const D_CHOICE = 12     # the program chosen by keys
+const D_NIGHT = 13
+const D_PICK = 14       # the window where a file is chosen, or nil
+const D_LOOK = 15       # what is in it: see lib/browse.txt
+const D_NAME = 16       # the name typed there
+const D_FOR = 17        # who asked: its token
+const D_SAVE = 18       # what for: see CHOOSE in lib/desk.txt
+const D_KIDS = 20       # programs started from here: number, which one of the list
+const D_SURE = 21       # the file that is really to be replaced
+const HIGH = 32         # of the bar
+const N_APPS = 32
+
+fn main() {
+    s = list(22)
+    s[D_SURE] = ""
+    s[D_KIDS] = bytes(64 * 16)
+    s[D_SETS] = bytes(16384)
+    s[D_LONG] = 0
+    s[D_NOTEEND] = 0
+    s[D_CHOICE] = 0
+    s[D_APPS] = host(5, 12, "apps.txt", 0)
+    s[D_NIGHT] = 0
+    set_(s, "zone", "-420")
+    size = ask(SCREEN | WIDTH << 8, nil, nil, nil)
+    s[D_BACK] = ui_at("", box(0, 0, size & 0xffff, size >> 16), BARE | BELOW)
+    s[D_BAR] = ui_at("", box(0, 0, size & 0xffff, HIGH), BARE | ABOVE)
+    s[D_BIRD] = canvas(bytes(24 * 24 * 4), 24, 24, 24)
+    s[D_WINDOWS] = bytes(2048)
+    s[D_FIND] = line_of("", 60)
+    s[D_NAME] = line_of("", 200)
+    s[D_LOOK] = nil
+    s[D_FOR] = 0
+    pictures(s)
+    paint_back(s)
+    list_windows(s)
+    ask(SCREEN | EVENT << 8, -2, nil, nil)
+    serve(DESK)
+    remember(s)
+    log("ready after ") log(decimal(now() / 1000000)) log(" ms\n")
+    loop { turn(s) }
+}
+# The settings from the last time
+fn remember(s) {
+    n = 0
+    while not host(5, 26, FILES) and n < 200 { sleep(20000000) n += 1 }
+    d = read(KEPT)
+    if kind(d) != 2 { return 0 }
+    at = 0
+    while at < len(d) {
+        e = find(d, 0, at)
+        n = find(d, 0, e + 1)
+        if n >= len(d) { break }
+        k = d[at : e]
+        set_(s, k, d[e + 1 : n])
+        changed(s, k)
+        at = n + 1
+    }
+}
+data KEPT = "/settings/desk"
+fn turn(s) {
+    until = (host(0) / 60000 + 1) * 60000 - host(0)
+    t = now() + until * 1000000
+    if s[D_NOTEEND] > 0 and s[D_NOTEEND] < t { t = s[D_NOTEEND] }
+    m = wait(t)
+    if kind(m) == 0 {
+        if s[D_NOTEEND] > 0 and now() >= s[D_NOTEEND] { note_off(s) }
+        paint_bar(s)
+        return happened(s)
+    }
+    w = what(m)
+    if w == -2 { return 0 }
+    if w == -1 { return happened(s) }
+    answer(s, m, w)
+}
+# Events of all windows of the desk
+fn happened(s) {
+    loop {
+        e = ask(SCREEN | EVENT << 8, 0, nil, nil)
+        if kind(e) == 0 { return 0 }
+        one_event(s, e)
+    }
+}
+fn one_event(s, e) {
+    w = e >> 56
+    k = e & 255
+    if w == s[D_BACK][G_WINDOW] {
+        if k == E_WINDOWS { return list_windows(s) }
+        if k == E_LAUNCH { return shortcut(s, e >> 8 & 255) }
+        if k == E_THEME { return new_colours(s) }
+        if k == E_DOWN and e >> 40 & 15 == 2 { return menu(s) }
+        return 0
+    }
+    if w == s[D_BAR][G_WINDOW] {
+        if k == E_THEME { return 0 }
+        r = take(s[D_BAR], e)
+        if r > 0 { paint_bar(s) }
+        return 0
+    }
+    if kind(s[D_MENU]) == 3 { if w == s[D_MENU][G_WINDOW] {
+        r = take(s[D_MENU], e)
+        if r == 0 { return menu_off(s) }
+        if r > 0 { paint_menu(s) if kind(s[D_MENU]) == 3 { if s[D_MENU][G_AGAIN] { s[D_MENU][G_AGAIN] = 0 s[D_MENU][G_EVENT] = 0 paint_menu(s) } } }
+        return 0
+    } }
+    if kind(s[D_PICK]) == 3 { if w == s[D_PICK][G_WINDOW] {
+        g = s[D_PICK]
+        r = take(g, e)
+        if r == 0 { return picked(s, nil) }
+        if r > 0 { paint_pick(s, g) }
+        while kind(s[D_PICK]) == 3 { if not g[G_AGAIN] { break } g[G_AGAIN] = 0 g[G_EVENT] = 0 paint_pick(s, g) }
+        return 0
+    } }
+    if kind(s[D_NOTE]) == 3 { if w == s[D_NOTE][G_WINDOW] and k == E_DOWN { note_off(s) } }
+}
+# The key for the menu, alone or with another one
+fn shortcut(s, k) {
+    if k == 0 { return menu(s) }
+    # Super with T, E, W, L: terminal, files, web, light or dark
+    if k == 20 { return launch(s, "terminal", nil) }
+    if k == 18 { return launch(s, "files_", nil) }
+    if k == 17 { return launch(s, "web", nil) }
+    if k == 38 { set_(s, "theme", "dark") if s[D_NIGHT] { set_(s, "theme", "light") } changed(s, "theme") write(KEPT, s[D_SETS][0 : s[D_LONG]]) }
+}
+
+# ---- The programs in the list
+# Line i, or nil
+fn app(s, i) {
+    a = s[D_APPS]
+    at = 0
+    while at < len(a) {
+        e = find(a, '\n', at)
+        if e > at { if a[at] != '#' { if i == 0 { return a[at : e] } i -= 1 } }
+        at = e + 1
+    }
+    return nil
+}
+# Part n of a line, between the signs |
+fn piece_of(l, n) {
+    at = 0
+    while n > 0 { at = find(l, '|', at) + 1 n -= 1 }
+    if at > len(l) { return "" }
+    return l[at : find(l, '|', at)]
+}
+fn app_called(s, name) {
+    for i in 0 .. N_APPS { l = app(s, i) if kind(l) == 0 { return -1 } if piece_of(l, 0) == name { return i } }
+    return -1
+}
+fn has(words, w) {
+    at = 0
+    while at < len(words) { e = find(words, ' ', at) if words[at : e] == w { return 1 } at = e + 1 }
+    return 0
+}
+fn rights_of(words) {
+    r = SYSTEM | TIMES | RANDOMS | LOGS | 1 << 8 + SCREEN | 1 << 8 + DESK
+    if has(words, "files") { r = r | READS | WRITES | 1 << 8 + FILES }
+    if has(words, "own") { r = r | READS | WRITES }
+    if has(words, "net") { r = r | 1 << 8 + NET }
+    if has(words, "sees") { r = r | SEES }
+    if has(words, "start") { r = r | STARTS }
+    if has(words, "space") { r = r | 1 << 8 + FILES }
+    if has(words, "programs") { r = r | 1 << 6 | 1 << 8 + MAKER }
+    if has(words, "manages") { r = r | MANAGES }
+    return r
+}
+fn launch(s, name, a) {
+    i = app_called(s, name)
+    if i < 0 { return nil }
+    l = app(s, i)
+    x = none()
+    if kind(a) == 2 { x = one(a) }
+    r = rights_of(piece_of(l, 3))
+    o = options(name, r, number(piece_of(l, 4)) << 20, x)
+    if has(piece_of(l, 3), "files") == 0 {
+        # Nothing, or only the file it is about
+        paste(o, 64, "/-") paste(o, 128, "/-")
+        if kind(a) == 2 { if len(a) < 63 and len(a) > 1 { paste(o, 64, a) paste(o, 128, a) o[64 + len(a)] = 0 o[128 + len(a)] = 0 } }
+    }
+    p = begin(name, o)
+    if p < 0 { notify(s, join(piece_of(l, 1), " could not be started", "")) return nil }
+    set8(s[D_KIDS], (p & 63) * 16, p)
+    set8(s[D_KIDS], (p & 63) * 16 + 8, i)
+    return p
+}
+
+# ---- What others ask for
+fn answer(s, m, w) {
+    a = arg(m, 0)
+    b = arg(m, 1)
+    if w == GET {
+        if kind(a) != 2 { return reply(m, nil) }
+        return reply(m, get_(s, a))
+    }
+    if get8(m, 56) & MANAGES == 0 and (w == SET or w == LAUNCH or w == OPENS or w == LEAVE) { return reply(m, nil) }
+    if w == RUN { if kind(a) != 2 { return reply(m, nil) } return reply(m, run_file(s, a, b)) }
+    if w == KEEP or w == KEPT_ { return reply(m, kept_by(s, get8(m, 0), w, a)) }
+    if w == SET {
+        if kind(a) == 2 and kind(b) == 2 { set_(s, a, b) changed(s, a) write(KEPT, s[D_SETS][0 : s[D_LONG]]) }
+        return reply(m, 1)
+    }
+    if w == LAUNCH { if kind(a) != 2 { return reply(m, nil) } return reply(m, launch(s, a, b)) }
+    if w == NOTIFY { reply(m, 1) if kind(a) == 2 { notify(s, a) } return 0 }
+    if w == OPENS { if kind(a) != 2 { return reply(m, nil) } return reply(m, opens(s, a)) }
+    if w == CHOOSE { return choose_file(s, m) }
+    if w == APPS { return reply(m, s[D_APPS]) }
+    if w == LEAVE { reply(m, 1) return leave(s, a) }
+    return reply(m, nil)
+}
+fn run_file(s, f, windows) {
+    if find(f, '"', 0) < len(f) or len(f) > 255 { return nil }
+    if len(f) == 0 { return nil }
+    if f[0] != '/' { return nil }
+    a = ""
+    if windows == 1 { a = " --allow windows" }
+    return launch(s, "terminal", join("run \"", f, join("\"", a, "")))
+}
+# What the program with this number keeps for itself
+fn kept_by(s, who, w, a) {
+    k = s[D_KIDS]
+    if get8(k, (who & 63) * 16) != who { return nil }
+    n = join("/settings/kept/", piece_of(app(s, get8(k, (who & 63) * 16 + 8)), 0), "")
+    if w == KEPT_ { return read(n) }
+    if kind(a) != 2 { return nil }
+    if len(a) > 65536 { return nil }
+    return write(n, a)
+}
+fn leave(s, how) {
+    host(5, 22, how)
+}
+fn get_(s, name) {
+    d = s[D_SETS]
+    at = 0
+    while at < s[D_LONG] {
+        e = find(d, 0, at)
+        n = find(d, 0, e + 1)
+        if d[at : e] == name { return d[e + 1 : n] }
+        at = n + 1
+    }
+    return nil
+}
+fn set_(s, name, v) {
+    d = s[D_SETS]
+    at = 0
+    while at < s[D_LONG] {
+        e = find(d, 0, at)
+        n = find(d, 0, e + 1)
+        if d[at : e] == name { paste(d, at, d[n + 1 : s[D_LONG]]) s[D_LONG] = s[D_LONG] - (n + 1 - at) break }
+        at = n + 1
+    }
+    at = s[D_LONG]
+    if at + len(name) + len(v) + 2 > len(d) { return 0 }
+    paste(d, at, name)
+    d[at + len(name)] = 0
+    at += len(name) + 1
+    paste(d, at, v)
+    d[at + len(v)] = 0
+    s[D_LONG] = at + len(v) + 1
+}
+# A setting that changes something at once
+fn changed(s, name) {
+    v = get_(s, name)
+    if name == "theme" { ask(SCREEN | THEME << 8, v == "dark", nil, nil) }
+    if name == "keyboard" { ask(SCREEN | LAYOUT << 8, number(v), nil, nil) }
+    if name == "zone" or name == "clock" { paint_bar(s) }
+}
+
+fn opens(s, f) {
+    k = sort_of(f, A_FILE)
+    if k == 2 or k == 5 { return launch(s, "text", f) }
+    if k == 3 { return launch(s, "pictures", f) }
+    if k == 4 { return launch(s, "terminal", join3("run ", f, "")) }
+    return nil
+}
+# ---- Choosing a file. Only the desk sees all of them. Who asked gets one name, and may use that file from then on.
+fn choose_file(s, m) {
+    if kind(s[D_PICK]) == 3 { return reply(m, nil) }
+    s[D_FOR] = get8(m, 0)
+    s[D_SAVE] = int(m, 0)
+    s[D_SURE] = ""
+    n = arg(m, 1)
+    t = "Open a file"
+    if s[D_SAVE] == 1 { t = "Save as" }
+    if kind(n) != 2 { n = "" }
+    f = "/notes"
+    if len(n) > 0 { if n[0] == '/' { f = folder_of(n) n = last_of(n) } }
+    if kind(s[D_LOOK]) == 0 { s[D_LOOK] = browser("/") }
+    s[D_LOOK][B_ZONE] = number(get_(s, "zone"))
+    if not browse(s[D_LOOK], f) { browse(s[D_LOOK], "/") }
+    line_set(s[D_NAME], n)
+    s[D_PICK] = ui(t, 620, 430, FIXED)
+    s[D_PICK][G_AGAIN] = 0
+    if s[D_SAVE] == 1 { s[D_PICK][G_FIELD] = s[D_NAME] }
+    paint_pick(s, s[D_PICK])
+}
+fn paint_pick(s, g) {
+    clear(g)
+    c = g[G_C]
+    b = s[D_LOOK]
+    face(g, SANS | 15 << 8)
+    if link(g, box(10, 8, 34, 30), "\xe2\x86\x90") { up_from(b) again(g) }
+    face(g, BOLD | 15 << 8)
+    left(c, box(52, 8, 10, 30), fitting(c, browsed(b), 540), tint(g, T_INK))
+    face(g, SANS | 14 << 8)
+    fill(c, box(0, 44, 620, 1), tint(g, T_LINE))
+    r = box(8, 50, 604, 316)
+    old = b[B_CHOSEN]
+    if pressed(g, r) { g[G_FIELD] = 0 }
+    go = browsing(g, b, r)
+    if b[B_CHOSEN] != old and b[B_CHOSEN] >= 0 and not chosen_folder(b) { line_set(s[D_NAME], chosen_name(b)) }
+    fill(c, box(0, 372, 620, 1), tint(g, T_LINE))
+    if field(g, box(12, 384, 408, 32), s[D_NAME], "name") { go = 1 }
+    if key(g, K_ESC) or button(g, box(428, 384, 84, 32), "Leave it") { return picked(s, nil) }
+    t = "Open"
+    if s[D_SAVE] == 1 { t = "Save" }
+    if main_button(g, box(520, 384, 88, 32), t) { go = 1 }
+    show(g)
+    n = line_text(s[D_NAME])
+    if go and len(n) > 0 {
+        p = inside_of(browsed(b), n)
+        x = ask(FILES | FACTS << 8, p, nil, nil)
+        if kind(x) == 2 { if x[0] == A_FOLDER { browse(b, p) line_set(s[D_NAME], "") return again(g) } } else if s[D_SAVE] != 1 { return notify(s, "There is no such file") }
+        if len(p) > 62 { return notify(s, "This name and its folders are too long together") }
+        if s[D_SAVE] == 1 and kind(x) == 2 { if s[D_SURE] != p { s[D_SURE] = p return notify(s, "This file is there already. Save once more to replace it.") } }
+        picked(s, p)
+    }
+}
+fn picked(s, p) {
+    g = s[D_PICK]
+    s[D_PICK] = nil
+    ask(SCREEN | CLOSE << 8, g[G_WINDOW], nil, nil)
+    drop(g[G_C][C_BUF])
+    if kind(p) == 2 and s[D_SAVE] == 2 { host(5, 3, s[D_FOR], nil) opens(s, p) return 0 }
+    if kind(p) == 2 { if len(p) > 62 or host(5, 24, s[D_FOR], p, p) != 1 { p = nil } }
+    host(5, 3, s[D_FOR], p)
+}
+
+# ---- Pictures
+fn pictures(s) {
+    l = list(N_APPS)
+    g = s[D_BACK]
+    for i in 0 .. N_APPS {
+        a = app(s, i)
+        if kind(a) == 0 { break }
+        c = canvas(bytes(52 * 52 * 4), 52, 52, 52)
+        fill(c, c[C_SIZE], tint(g, T_PAPER))
+        d = host(5, 12, join(piece_of(a, 0), ".icon", ""), 0)
+        if kind(d) == 2 { icon(c, d, box(0, 0, 52, 52)) }
+        l[i] = c
+    }
+    s[D_ICONS] = l
+}
+fn new_colours(s) {
+    colours(s[D_BACK])
+    colours(s[D_BAR])
+    s[D_NIGHT] = get4(s[D_BACK][G_COLOURS], 0) == 0x151d20
+    for i in 0 .. N_APPS { if kind(s[D_ICONS][i]) == 0 { break } repaint(s, i) }
+    paint_back(s)
+    paint_bar(s)
+}
+fn repaint(s, i) {
+    c = s[D_ICONS][i]
+    fill(c, c[C_SIZE], tint(s[D_BACK], T_PAPER))
+    d = host(5, 12, join(piece_of(app(s, i), 0), ".icon", ""), 0)
+    if kind(d) == 2 { icon(c, d, box(0, 0, 52, 52)) }
+}
+fn paint_back(s) {
+    g = s[D_BACK]
+    c = g[G_C]
+    c[C_CLIP] = c[C_SIZE]
+    wallpaper(c, s[D_NIGHT])
+    # The highest mountain has a name.
+    x = bw(c[C_SIZE]) * 70 / 100
+    y = bh(c[C_SIZE]) * 44 / 100
+    ink_ = 0x1d2b2f
+    if s[D_NIGHT] { ink_ = 0xf5f2ea }
+    for i in 0 .. 6 { fill(c, box(x - i, y + i - 4, 2 * i + 1, 1), ink_) }
+    face(g, SERIF | 13 << 8)
+    text(c, xy(x + 12, y + 2), "Chimborazo", ink_)
+    text(c, xy(x + 12, y + 18), "6263 m", ink_)
+    show(g)
+}
+
+# ---- The bar
+fn list_windows(s) {
+    l = ask(SCREEN | WINDOWS << 8, nil, nil, nil)
+    paste(s[D_WINDOWS], 0, bytes(2048))
+    paste(s[D_WINDOWS], 0, l)
+    s[D_WINDOWS][2047] = len(l) / 64
+    paint_bar(s)
+}
+fn paint_bar(s) {
+    g = s[D_BAR]
+    c = g[G_C]
+    blank(g, tint(g, T_NIGHT))
+    snow = tint(g, T_SNOW)
+    b = box(6, 3, 114, 26)
+    k = tint(g, T_NIGHT)
+    if hot(g, b) or kind(s[D_MENU]) == 3 { k = mix(k, snow, 50) }
+    pill(c, b, k, 7)
+    # the penguin is painted once for each colour behind it
+    i = s[D_BIRD]
+    if get4(i[C_BUF], 0) != k + 1 { fill(i, i[C_SIZE], k) icon(i, host(5, 12, "humboldt.icon", 0), i[C_SIZE]) set4(i[C_BUF], 0, k + 1) }
+    copy(c, i, box(0, 1, 24, 23), xy(11, 5))
+    face(g, BOLD | 14 << 8)
+    left(c, box(42, 0, 100, HIGH), "Humboldt", snow)
+    # it draws the bar again, which must not see this click
+    if clicked(g, b) { g[G_EVENT] = 0 g[G_ACTIVE] = 0 menu(s) return 0 }
+    face(g, SANS | 14 << 8)
+    x = 130
+    n = s[D_WINDOWS][2047]
+    w = smaller(170, (g[G_WIDE] - 330) / larger(n, 1))
+    for k in 0 .. n { x = chip(s, g, k * 64, x | w << 32) }
+    t = host(0) + number(get_(s, "zone")) * 60000
+    show_time(g, c, t, snow)
+    show(g)
+}
+# One window in the bar
+fn chip(s, g, at, xw) {
+    c = g[G_C]
+    l = s[D_WINDOWS]
+    x = xw & 0xffffffff
+    w = xw >> 32
+    b = box(x, 4, w - 6, HIGH - 8)
+    k = mix(tint(g, T_NIGHT), tint(g, T_SNOW), 22 + (l[at + 2] >> 1) * 40)
+    if hot(g, b) { k = mix(k, tint(g, T_SNOW), 30) }
+    pill(c, b, k, 6)
+    ink_ = tint(g, T_SNOW)
+    if l[at + 2] & 1 { ink_ = mix(k, ink_, 130) }
+    left(c, box(x + 10, 4, 10, HIGH - 8), fitting(c, l[at + 8 : find(l, 0, at + 8)], w - 26), ink_)
+    if clicked(g, b) { ask(SCREEN | PLACE << 8, l[at], nil, RAISE) }
+    return x + w
+}
+fn show_time(g, c, t, k) {
+    d = date(t)
+    o = bytes(24)
+    paste(o, 0, day_name(t))
+    n = 4
+    o[3] = ' '
+    v = decimal(d >> 16 & 255)
+    paste(o, n, v)
+    n += len(v)
+    o[n] = ' '
+    paste(o, n + 1, month_name(d >> 24 & 255))
+    paste(o, n + 4, "   ")
+    paste(o, n + 7, two_digits(d >> 8 & 255))
+    o[n + 9] = ':'
+    paste(o, n + 10, two_digits(d & 255))
+    o = o[0 : n + 12]
+    w = width(c, o)
+    text(c, xy(g[G_WIDE] - 16 - w, base(c, box(0, 0, 10, HIGH))), o, k)
+}
+
+# ---- The menu
+fn menu(s) {
+    if kind(s[D_MENU]) == 3 { return menu_off(s) }
+    line_set(s[D_FIND], "")
+    s[D_CHOICE] = 0
+    s[D_MENU] = ui_at("", box(8, HIGH + 8, 592, 452), BARE | ABOVE | POPUP | ROUND_)
+    s[D_MENU][G_FIELD] = s[D_FIND]
+    s[D_MENU][G_AGAIN] = 0
+    paint_menu(s)
+    paint_bar(s)
+}
+fn menu_off(s) {
+    g = s[D_MENU]
+    s[D_MENU] = nil
+    ask(SCREEN | CLOSE << 8, g[G_WINDOW], nil, nil)
+    drop(g[G_C][C_BUF])
+    drop(g[G_PICTURE])
+    paint_bar(s)
+}
+# Does line l have what is typed?
+fn fits(l, t) {
+    if len(t) == 0 { return 1 }
+    for i in 0 .. len(l) - len(t) + 1 {
+        k = 0
+        while k < len(t) { if small(l[i + k]) != small(t[k]) { break } k += 1 }
+        if k == len(t) { return 1 }
+    }
+    return 0
+}
+fn small(c) { if c >= 'A' and c <= 'Z' { return c + 32 } return c }
+fn paint_menu(s) {
+    g = s[D_MENU]
+    c = g[G_C]
+    clear(g)
+    if g[G_EVENT] == E_KEY {
+        n = g[G_KEY]
+        i = s[D_CHOICE]
+        if n == K_DOWN { i += 5 } if n == K_UP { i -= 5 }
+        if n == K_TAB or n == K_RIGHT { i += 1 } if n == K_LEFT { i -= 1 }
+        if g[G_CHAR] >= 32 or n == K_BACK { i = 0 }
+        s[D_CHOICE] = larger(i, 0)
+        if n == K_ESC { return menu_off(s) }
+    }
+    face(g, SANS | 15 << 8)
+    go = field(g, box(20, 20, 552, 34), s[D_FIND], "Find a program")
+    t = line_text(s[D_FIND])
+    n = 0
+    start_ = nil
+    for i in 0 .. N_APPS {
+        l = app(s, i)
+        if kind(l) == 0 { break }
+        if not fits(piece_of(l, 1), t) and not fits(piece_of(l, 2), t) { continue }
+        if tile(s, g, l, i | n << 32) or go and n == s[D_CHOICE] { start_ = piece_of(l, 0) }
+        n += 1
+    }
+    if n > 0 and s[D_CHOICE] >= n { s[D_CHOICE] = n - 1 again(g) }
+    fill(c, box(20, 396, 552, 1), tint(g, T_LINE))
+    face(g, SANS | 13 << 8)
+    left(c, box(24, 402, 300, 40), "Humboldt OS 0.1", tint(g, T_FAINT))
+    if link(g, box(372, 406, 96, 32), "Start again") { leave(s, 0) }
+    if link(g, box(476, 406, 96, 32), "Switch off") { leave(s, 2) }
+    show(g)
+    if kind(start_) == 2 { menu_off(s) launch(s, start_, nil) }
+}
+# One program in the menu. 1 if it was clicked
+fn tile(s, g, l, w) {
+    c = g[G_C]
+    n = w >> 32
+    b = box(20 + n % 5 * 111, 68 + n / 5 * 106, 108, 102)
+    h = hot(g, b)
+    if h or n == s[D_CHOICE] { pill(c, inner(b, 1), mix(tint(g, T_PAPER), tint(g, T_CHOSEN), 120 + h * 80), 10) }
+    p = s[D_ICONS][w & 0xffffffff]
+    # its round corners show the menu
+    copy(c, p, box(5, 0, 42, 52), xy(bx(b) + 33, by(b) + 12))
+    copy(c, p, box(0, 5, 52, 42), xy(bx(b) + 28, by(b) + 17))
+    centred(c, box(bx(b), by(b) + 70, bw(b), 26), piece_of(l, 1), tint(g, T_INK))
+    return clicked(g, b)
+}
+
+# ---- Messages
+fn notify(s, t) {
+    if kind(s[D_NOTE]) == 3 { note_off(s) }
+    face(s[D_BAR], SANS | 14 << 8)
+    w = smaller(width(s[D_BAR][G_C], t) + 40, 600)
+    g = ui_at("", box(s[D_BAR][G_WIDE] - w - 14, HIGH + 12, w, 44), BARE | ABOVE | ROUND_)
+    s[D_NOTE] = g
+    clear(g)
+    c = g[G_C]
+    fill(c, c[C_SIZE], tint(g, T_NIGHT))
+    face(g, SANS | 14 << 8)
+    centred(c, c[C_SIZE], fitting(c, t, w - 30), tint(g, T_SNOW))
+    show(g)
+    s[D_NOTEEND] = now() + 5 * SECOND
+}
+fn note_off(s) {
+    g = s[D_NOTE]
+    s[D_NOTE] = nil
+    s[D_NOTEEND] = 0
+    if kind(g) != 3 { return 0 }
+    ask(SCREEN | CLOSE << 8, g[G_WINDOW], nil, nil)
+    drop(g[G_C][C_BUF])
+}

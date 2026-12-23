@@ -1,0 +1,20 @@
+# A first program with a window: run hello.txt --allow windows
+use gui
+
+fn main() {
+    g = ui("Hello", 320, 180, 0)
+    s = list(1)
+    s[0] = 0
+    while step(g, EVER) { picture(g, s) }
+}
+# This is drawn again after everything that happens.
+fn picture(g, s) {
+    clear(g)
+    c = g[G_C]
+    face(g, SERIF | 30 << 8)
+    text(c, xy(24, 56), "Hello!", tint(g, T_SEA))
+    face(g, SANS | 15 << 8)
+    if main_button(g, box(24, 90, 130, 34), "Click me") { s[0] = s[0] + 1 again(g) }
+    left(c, box(170, 90, 100, 34), decimal(s[0]), tint(g, T_INK))
+    show(g)
+}

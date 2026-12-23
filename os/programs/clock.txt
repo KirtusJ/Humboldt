@@ -1,0 +1,129 @@
+# The clock, a month, and a stopwatch.
+use os, gui, desk, words
+const S_VIEW = 0
+const S_MONTH = 1       # how many months from this one
+const S_RUNS = 2        # since when the stopwatch runs, or 0
+const S_SUM = 3         # what it had before
+const S_ZONE = 4
+const S_DIAL = 5        # the picture without hands
+const S_INK = 6         # the colour it has
+fn main() {
+    g = ui("Clock", 330, 400, FIXED)
+    s = list(7)
+    for i in 0 .. 7 { s[i] = 0 }
+    s[S_DIAL] = bytes(330 * 400 * 4)
+    s[S_ZONE] = number(setting("zone", "0"))
+    while step(g, soon(s)) { picture(g, s) }
+}
+fn soon(s) {
+    if s[S_VIEW] == 2 { if s[S_RUNS] > 0 { return now() + 50000000 } return EVER }
+    return now() + (1000 - host(0) % 1000) * 1000000
+}
+fn picture(g, s) {
+    clear(g)
+    face(g, SANS | 14 << 8)
+    v = choice(g, box(12, 12, 306, 32), "Time\0Month\0Stopwatch\0", s[S_VIEW])
+    if v >= 0 { s[S_VIEW] = v s[S_MONTH] = 0 again(g) }
+    t = host(0) + s[S_ZONE] * 60000
+    if s[S_VIEW] == 0 { dial(g, t, s) }
+    if s[S_VIEW] == 1 { month(g, s, t) }
+    if s[S_VIEW] == 2 { stopwatch(g, s) }
+    show(g)
+}
+# Direction i of 240, as cosine and sine times 2^20: turned step by step
+fn direction(i) {
+    x = 1048576
+    y = 0
+    # first by quarters
+    q = i / 60
+    i = i % 60
+    while i > 0 {
+        a = x * 1048217 - y * 27449
+        y = x * 27449 + y * 1048217
+        x = sar(a, 20)
+        y = sar(y, 20)
+        i -= 1
+    }
+    while q > 0 { a = x x = 0 - y y = a q -= 1 }
+    return (x & 0xffffffff) | y << 32
+}
+# A hand from radius a to b in direction i, 0 is up. ab: a | b << 16 | width in 1/16 << 32
+fn hand(c, i, ab, colour) {
+    d = direction((i + 180) % 240)
+    x = sar(d << 32, 32)
+    y = sar(d, 32)
+    a = ab & 0xffff
+    b = ab >> 16 & 0xffff
+    p = 165 * 16 + sar(x * a * 16, 20) | 205 * 16 + sar(y * a * 16, 20) << 32
+    q = 165 * 16 + sar(x * b * 16, 20) | 205 * 16 + sar(y * b * 16, 20) << 32
+    stroke(c, p, q, colour | (ab >> 32) << 32)
+}
+fn face_of(g, s) {
+    c = g[G_C]
+    # it takes a while, and it is always the same
+    n = 330 * 280 * 4
+    if s[S_INK] == tint(g, T_INK) { paste(c[C_BUF], 330 * 4 * 65, s[S_DIAL][0 : n]) return 0 }
+    disc(c, 330, 410, tint(g, T_LINE) | 266 << 32)
+    disc(c, 330, 410, tint(g, T_FIELD) | 262 << 32)
+    for i in 0 .. 60 { if i % 5 == 0 { hand(c, i * 4, 108 | 122 << 16 | 48 << 32, tint(g, T_INK)) } else { hand(c, i * 4, 117 | 122 << 16 | 20 << 32, tint(g, T_FAINT)) } }
+    paste(s[S_DIAL], 0, c[C_BUF][330 * 4 * 65 : 330 * 4 * 65 + n])
+    s[S_INK] = tint(g, T_INK)
+}
+fn dial(g, t, s) {
+    c = g[G_C]
+    face_of(g, s)
+    d = date(t)
+    h = d >> 8 & 255
+    m = d & 255
+    s = t / 1000 % 60
+    hand(c, (h % 12) * 20 + m / 3, 0 | 66 << 16 | 96 << 32, tint(g, T_INK))
+    hand(c, m * 4 + s / 15, 0 | 98 << 16 | 64 << 32, tint(g, T_INK))
+    hand(c, s * 4, 0 | 106 << 16 | 28 << 32, tint(g, T_CORAL))
+    disc(c, 330, 410, tint(g, T_CORAL) | 10 << 32)
+    face(g, SERIF | 20 << 8)
+    centred(c, box(0, 346, 330, 40), join4(join3(two_digits(h), ":", two_digits(m)), "   ", join4(day_name(t), " ", decimal(d >> 16 & 255), " "), join3(month_name(d >> 24 & 255), " ", decimal(d >> 32))), tint(g, T_SEA))
+}
+# Days from 1970 to a date
+fn days_to(y, m, d) {
+    if m < 3 { y -= 1 m += 12 }
+    return 365 * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + d - 1 - 719468
+}
+fn month(g, s, t) {
+    c = g[G_C]
+    d = date(t)
+    n = (d >> 32) * 12 + (d >> 24 & 255) - 1 + s[S_MONTH]
+    y = n / 12
+    m = n % 12 + 1
+    if link(g, box(12, 58, 36, 32), "\xe2\x86\x90") { s[S_MONTH] = s[S_MONTH] - 1 again(g) }
+    if link(g, box(282, 58, 36, 32), "\xe2\x86\x92") { s[S_MONTH] = s[S_MONTH] + 1 again(g) }
+    face(g, SERIF | 20 << 8)
+    centred(c, box(50, 58, 230, 32), join3(month_name(m), " ", decimal(y)), tint(g, T_SEA))
+    face(g, SANS | 13 << 8)
+    for i in 0 .. 7 { centred(c, box(17 + i * 42, 98, 42, 24), "MoTuWeThFrSaSu"[i * 2 : i * 2 + 2], tint(g, T_FAINT)) }
+    first = days_to(y, m, 1)
+    if m == 12 { last = days_to(y + 1, 1, 1) } else { last = days_to(y, m + 1, 1) }
+    today = t / 86400000
+    face(g, SANS | 15 << 8)
+    for i in 0 .. last - first {
+        # the first of January 1970 was a Thursday
+        k = (first + 3) % 7 + i
+        b = box(17 + k % 7 * 42, 126 + k / 7 * 40, 42, 36)
+        ink_ = tint(g, T_INK)
+        if k % 7 > 4 { ink_ = tint(g, T_CORAL) }
+        if first + i == today { disc(c, (bx(b) + 21) * 2, (by(b) + 18) * 2, tint(g, T_SEA) | 32 << 32) ink_ = tint(g, T_ONSEA) }
+        centred(c, b, decimal(i + 1), ink_)
+    }
+}
+fn stopwatch(g, s) {
+    c = g[G_C]
+    n = s[S_SUM]
+    if s[S_RUNS] > 0 { n += now() - s[S_RUNS] }
+    n = n / 10000000
+    face(g, MONO | 40 << 8)
+    centred(c, box(0, 120, 330, 60), join4(join3(two_digits(n / 6000), ":", two_digits(n / 100 % 60)), ".", two_digits(n % 100), ""), tint(g, T_INK))
+    face(g, SANS | 15 << 8)
+    t = "Start"
+    if s[S_RUNS] > 0 { t = "Stop" }
+    if main_button(g, box(45, 230, 114, 40), t) or key(g, 57) { if s[S_RUNS] > 0 { s[S_SUM] = s[S_SUM] + now() - s[S_RUNS] s[S_RUNS] = 0 } else { s[S_RUNS] = now() } again(g) }
+    if button(g, box(171, 230, 114, 40), "To zero") { s[S_SUM] = 0 if s[S_RUNS] > 0 { s[S_RUNS] = now() } again(g) }
+}

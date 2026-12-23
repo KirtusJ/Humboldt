@@ -156,3 +156,57 @@ pub fn bulk(r: &mut Random) -> Vec<u8> {
     f.push(0xff);
     f
 }
+/// Functions that call each other and store what they make in lists they were given, for the rules about what is
+/// released when a function returns. Every function knows what is in its registers, so few of these stop early.
+pub fn nested(r: &mut Random) -> Vec<u8> {
+    let mut f = b"HB03\0\0\0".to_vec();
+    let functions = 2 + r.of(4) as u8;
+    // What function i takes in r0 to r3 and gives back: 1 an integer, 2 bytes, 3 a list.
+    let kind = |r: &mut Random| [3u8, 3, 3, 2, 2, 1][r.of(6) as usize];
+    let shape: Vec<[u8; 5]> = (0..functions).map(|_| [kind(r), kind(r), kind(r), kind(r), kind(r)]).collect();
+    for i in 0..functions {
+        f.push(1);
+        let mut k = [0u8; 16];
+        if i > 0 { k[..4].copy_from_slice(&shape[i as usize][..4]) } else { f.extend([0x20, 5, 0x83, 0x00, 0x21, 9, 0x82, 0x11]); (k[0], k[1]) = (3, 2) }
+        // r13 to r15 are for numbers on the way.
+        let of = |r: &mut Random, k: &[u8; 16], want: u8| { let all: Vec<u8> = (0..13).filter(|x| k[*x as usize] == want).collect(); if all.is_empty() { None } else { Some(all[r.of(all.len() as u64) as usize]) } };
+        let fresh = |r: &mut Random, f: &mut Vec<u8>, k: &mut [u8; 16], want: u8| {
+            let x = 2 + r.of(11) as u8;
+            let n = r.of(5) as u8 + (r.of(6) == 0) as u8 * 20;
+            match want { 1 => f.extend([0x20 | x, r.of(256) as u8]), 2 => f.extend([0x2d, n + 8, 0x82, x << 4 | 13, 0x7e, 1 + r.of(255) as u8, 2, 3, r.of(128) as u8, 0x2d, 0, 0xa7, x << 4 | 13, 0xe8]), _ => f.extend([0x2d, n + 1, 0x83, x << 4 | 13]) }
+            k[x as usize] = want;
+            x
+        };
+        for _ in 0..3 + r.of(9) {
+            match r.of(10) {
+                0 | 1 => { let want = 2 + r.of(2) as u8; fresh(r, &mut f, &mut k, want); }
+                2..=4 => if let Some(o) = of(r, &k, 3) {
+                    let want = 1 + r.of(3) as u8;
+                    let v = match of(r, &k, want) { Some(v) if r.of(3) > 0 => v, _ => fresh(r, &mut f, &mut k, want) };
+                    if k[o as usize] == 3 { f.extend([0x2d, r.of(3) as u8 * (r.of(4) == 0) as u8, 0xa1, o << 4 | 13, v]) }
+                }
+                5..=7 => if i + 1 < functions {
+                    let g = i + 1 + r.of((functions - i - 1) as u64) as u8;
+                    let s = shape[g as usize];
+                    let mut v = [0u8; 4];
+                    for (v, want) in v.iter_mut().zip(s) { *v = match of(r, &k, want) { Some(v) => v, None => fresh(r, &mut f, &mut k, want) } }
+                    // Making one value can have replaced another.
+                    for (v, want) in v.iter_mut().zip(s) { if k[*v as usize] != want { *v = fresh(r, &mut f, &mut k, want) } }
+                    let x = 2 + r.of(11) as u8;
+                    f.extend([0x60 | x, g, v[0] << 4 | v[1], v[2] << 4 | v[3]]);
+                    k[x as usize] = s[4];
+                }
+                8 => if let Some(o) = of(r, &k, 3) { f.extend([0xa8, 0xe0 | o, 0, 0x84, 0xee, 0x85, 14]) }
+                _ => if let Some(o) = of(r, &k, 2) { f.extend([0x85, o]) }
+            }
+            if r.of(3) == 0 { f.push(2) }
+        }
+        // What is left, as far as this function can see it.
+        for x in 0..13u8 { match k[x as usize] { 2 => f.extend([0x85, x]), 3 => f.extend([0xa8, 0xe0 | x, 0, 0x84, 0xee, 0x85, 14, 2]), _ => {} } }
+        let y = match of(r, &k, shape[i as usize][4]) { Some(y) => y, None => fresh(r, &mut f, &mut k, shape[i as usize][4]) };
+        f.push(2);
+        f.push(0x10 | y);
+    }
+    f.push(0xff);
+    f
+}

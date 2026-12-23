@@ -1,0 +1,46 @@
+# Starts `attack` again and again with what a program in a window may do and more, and looks whether the others still live.
+use os, files, words, net
+fn main(n, seed) {
+    while not host(5, 26, FILES) or not host(5, 26, NET) { sleep(50000000) }
+    sleep(500000000)
+    o = options("watch", SYSTEM | LOGS | SEES, 1 << 22, none())
+    set4(o, 24, 0)
+    begin("watch", o)
+    write("/keep/this", "it is still here")
+    before = names()
+    log(before) log("\n")
+    seen = bytes(64)
+    for i in 1 .. 121 {
+        x = list(3)
+        x[0] = decimal(i)
+        x[1] = "1500"
+        r = SYSTEM | TIMES | RANDOMS | 1 << 8 + FILES | 1 << 8 + SCREEN | 1 << 8 + NET | 1 << 8 + DESK | READS | WRITES
+        if i % 3 == 0 { r = r | STARTS }
+        if i % 10 == 0 { r = r | SERVES }
+        x[2] = decimal(r)
+        o = options("attack", r, 1 << 26, x)
+        paste(o, 64, "/attack") paste(o, 128, "/attack")
+        set8(o, 16, 2000000000)
+        set4(o, 28, 1)
+        p = begin("attack", o)
+        if p < 0 { log("it could not be started\n") continue }
+        end = now() + 20 * SECOND
+        r = nil
+        while kind(r) == 0 and now() < end { sleep(2000000) r = host(5, 9, p) }
+        if kind(r) == 0 { log("round ") log(decimal(i)) log(" takes too long\n") host(5, 8, p) r = host(5, 9, p) }
+        if kind(r) == 2 { k = get8(r, 0) & 63 seen[k] = seen[k] + (seen[k] < 255) if k == 0 and get8(r, 8) != 7 { log("odd answer\n") } }
+        if read("/keep/this") != "it is still here" { log("a file outside of its folder has changed\n") }
+        if i % 20 == 0 { log(decimal(i)) log("\n") }
+    }
+    after_ = names()
+    if after_ != before { log("other processes: ") log(after_) log("\n") }
+    log("how they ended:") for i in 0 .. 64 { if seen[i] > 0 { log(" ") log(decimal(i)) log(":") log(decimal(seen[i])) } } log("\n")
+    l = list_of("") at = 0 while at < len(l) { log(" ") log(name_in(l, at)) at = after(l, at) } log("\nend of test\n")
+}
+# Who runs, with their numbers, so that one that was started again is seen
+fn names() {
+    t = host(5, 11)
+    o = ""
+    for i in 1 .. 63 { if get8(t, i * 512) != 0 { n = t[i * 512 + 192 : i * 512 + 224] n = n[0 : find(n, 0, 0)] if n != "attack" and n != "" { o = join4(o, " ", n, decimal(get8(t, i * 512 + 48))) } } }
+    return o
+}

@@ -1,0 +1,397 @@
+# Disks: virtio (emulators), AHCI (SATA), NVMe, and those the USB driver has. Server 5. It asks the devices whether they are done instead of being told.
+use os, devices, disk, usb
+# What is known of a disk
+const D_KIND = 0        # 1 virtio, 2 AHCI, 3 NVMe, 4 USB
+const D_SECTORS = 1
+const D_NAME = 2
+const D_REGS = 3        # memory of the device
+const D_RINGS = 4       # memory it shares with this program
+const D_BASE = 5        # the physical address of that
+const D_NOTE = 6        # where to tell it that there is something to do
+const D_NEXT = 7
+const D_SHIFT = 8       # a sector of the device has 512 << this bytes
+const D_MOST = 9        # sectors in one go
+const D_PORT = 10
+const LIMIT = 10000000000    # nanoseconds
+
+fn main() {
+    s = list(13)
+    # for each program that asks its number, a buffer, and where that is
+    s[8] = list(4)
+    s[9] = bytes(64)
+    s[10] = 0
+    s[11] = 0
+    find_all(s)
+    n = 0
+    while not host(5, 26, USB) and n < 250 { sleep(20000000) n += 1 }
+    from_usb(s)
+    serve(DISK)
+    loop { turn(s) }
+}
+fn find_all(s) {
+    d = pci_next(0)
+    while d >= 0 {
+        id = pci(d, 0)
+        c = pci_class(d)
+        if id == 0x10011af4 or id == 0x10421af4 { virtio(s, d) }
+        if c == 0x010601 { ahci(s, d) }
+        if c == 0x010802 { nvme(s, d) }
+        d = pci_after(d)
+    }
+}
+# Disks that were plugged in since the last time
+fn from_usb(s) {
+    n = ask(USB | USB_COUNT << 8, nil, nil, nil)
+    if kind(n) != 1 { return 0 }
+    while s[11] < n {
+        b = ask(USB | USB_ABOUT << 8, s[11], nil, nil)
+        if kind(b) == 2 {
+            d = list(12)
+            d[D_KIND] = 4
+            d[D_SECTORS] = get8(b, 0)
+            d[D_NAME] = copy_(b[16 : len(b)])
+            d[D_PORT] = s[11]
+            d[D_MOST] = 256
+            keep_disk(s, d)
+        }
+        s[11] = s[11] + 1
+    }
+}
+fn keep_disk(s, d) {
+    if s[10] == 8 { return 0 }
+    log("disk ") log(decimal(s[10])) log(": ") log(d[D_NAME]) log(", ") log(decimal(d[D_SECTORS] >> 11)) log(" MiB\n")
+    s[s[10]] = d
+    s[10] = s[10] + 1
+}
+fn turn(s) {
+    m = wait(-1)
+    w = what(m)
+    if w < 0 { return 0 }
+    if w == DISKS { from_usb(s) return reply(m, s[10]) }
+    if w == BUFFER { return buffer(s, m) }
+    a = int(m, 0)
+    i = a & 255
+    if i >= s[10] { return reply(m, nil) }
+    d = s[i]
+    q = buffer_of(s, m)
+    if w == ABOUT {
+        o = bytes(8 + len(d[D_NAME]))
+        set8(o, 0, d[D_SECTORS])
+        paste(o, 8, d[D_NAME])
+        return reply(m, o)
+    }
+    n = a >> 8
+    at = int(m, 1)
+    b = int(m, 2)
+    if w == FLUSH { return reply(m, done(run(d, 2, 0, 0))) }
+    if q < 0 or w != READ and w != WRITE or n < 1 or at < 0 or at + n > d[D_SECTORS] or b < 0 or b + n * 512 > 1 << 20 or b & 511 != 0 { return reply(m, nil) }
+    while n > 0 {
+        k = least_(n, d[D_MOST])
+        if not run(d, w - READ, at, k | q + b << 32) { return reply(m, nil) }
+        at += k
+        n -= k
+        b += k * 512
+    }
+    reply(m, 1)
+}
+# Every program that asks has a buffer of its own, up to 4 of them.
+fn buffer(s, m) {
+    t = s[9]
+    who = get8(m, 0)
+    free = -1
+    for i in 0 .. 4 {
+        o = get8(t, i * 16)
+        if o == who { return lend(m, s[8][i]) }
+        # one that is no longer there leaves its place to the next of its kind
+        if o == 0 or free < 0 and o & 63 == who & 63 { free = i }
+    }
+    if free < 0 { free = 3 }
+    if kind(s[8][free]) == 0 { s[8][free] = piece(1 << 20) }
+    if kind(s[8][free]) == 0 { return reply(m, nil) }
+    set8(t, free * 16, who)
+    set8(t, free * 16 + 8, physical(s[8][free]))
+    return lend(m, s[8][free])
+}
+fn buffer_of(s, m) { for i in 0 .. 4 { if get8(s[9], i * 16) == get8(m, 0) { return get8(s[9], i * 16 + 8) } } return -1 }
+fn done(r) { if r { return 1 } return nil }
+# how: 0 read, 1 write, 2 make safe. at: first sector. w: how many | physical address << 32. 1 if it worked
+fn run(d, how, at, w) {
+    if d[D_KIND] == 1 { return virtio_run(d, how, at, w) }
+    if d[D_KIND] == 2 { return ahci_run(d, how, at, w) }
+    if d[D_KIND] == 4 { return kind(ask(USB | USB_RUN << 8, d[D_PORT] | how << 8 | (w & 0xffffffff) << 16, at, w >> 32)) == 1 }
+    return nvme_run(d, how, at, w)
+}
+# Waits a little: first awake, then asleep.
+fn pause(n) { if n > 200 { host(5, 23, now() + 100000) } }
+fn text_of(b) {
+    # without spaces at its end
+    n = len(b)
+    while n > 0 { if b[n - 1] > ' ' { break } n -= 1 }
+    return b[0 : n]
+}
+
+# ---- virtio 1.0
+fn virtio(s, p) {
+    c = virtio_part(p, 1)
+    v = virtio_part(p, 4)
+    n = virtio_part(p, 2)
+    if kind(c) == 0 or kind(v) == 0 or kind(n) == 0 { return 0 }
+    c[20] = 0
+    c[20] = 1
+    c[20] = 3
+    # what it can do: 9 it can make writes safe, 32 it follows version 1
+    set4(c, 0, 0)
+    a = get4(c, 4) & 1 << 9
+    set4(c, 8, 0)
+    set4(c, 12, a)
+    set4(c, 8, 1)
+    set4(c, 12, 1)
+    c[20] = 11
+    if c[20] & 8 == 0 { return 0 }
+    set2(c, 22, 0)
+    r = piece(16384)
+    b = physical(r)
+    size = least_(get2(c, 24), 64)
+    set2(c, 24, size)
+    set8(c, 32, b)
+    set8(c, 40, b + 4096)
+    set8(c, 48, b + 8192)
+    set2(c, 28, 1)
+    c[20] = 15
+    d = list(12)
+    d[D_KIND] = 1
+    d[D_SECTORS] = get8(v, 0)
+    d[D_NAME] = "virtio disk"
+    d[D_REGS] = c
+    d[D_RINGS] = r
+    d[D_BASE] = b
+    d[D_NOTE] = n[get2(c, 30) * virtio_step(p) : len(n)]
+    d[D_NEXT] = 0
+    d[D_SHIFT] = size
+    d[D_MOST] = 2048
+    d[D_PORT] = a
+    keep_disk(s, d)
+}
+# Part `type` of its memory: 1 settings, 2 for notes, 4 what is special
+fn virtio_part(p, type) {
+    at = pci_ability(p, 9, 0)
+    while at != 0 {
+        v = pci(p, at)
+        if v >> 24 == type {
+            b = pci_memory(p, pci(p, at + 4) & 255, 0x1000000)
+            o = pci(p, at + 8)
+            return b[o : o + pci(p, at + 12)]
+        }
+        at = pci_ability(p, 9, at)
+    }
+    return nil
+}
+fn virtio_step(p) {
+    at = pci_ability(p, 9, 0)
+    while at != 0 {
+        if pci(p, at) >> 24 == 2 { return pci(p, at + 16) }
+        at = pci_ability(p, 9, at)
+    }
+    return 0
+}
+fn virtio_run(d, how, at, w) {
+    r = d[D_RINGS]
+    b = d[D_BASE] + 12288
+    if how == 2 and d[D_PORT] == 0 { return 1 }
+    set4(r, 12288, "\0\x01\x04"[how])
+    set4(r, 12292, 0)
+    set8(r, 12296, at)
+    r[12304] = 255
+    entry(r, 0, b, 16 | 1 << 32 | 1 << 48)
+    n = 1
+    if how < 2 { entry(r, 1, w >> 32, (w & 0xffffffff) * 512 | 1 + (how == 0) * 2 << 32 | 2 << 48) n = 2 }
+    if how == 2 { entry(r, 0, b, 16 | 1 << 32 | 2 << 48) }
+    entry(r, 2, b + 16, 1 | 2 << 32)
+    i = d[D_NEXT]
+    set2(r, 4096 + 4 + i % d[D_SHIFT] * 2, 0)
+    i = i + 1 & 0xffff
+    d[D_NEXT] = i
+    set2(r, 4098, i)
+    set2(d[D_NOTE], 0, 0)
+    n = 0
+    end = now() + LIMIT
+    while get2(r, 8194) != i { n += 1 pause(n) if now() > end { return 0 } }
+    return r[12304] == 0
+}
+# w: length | flags << 32 | next << 48
+fn entry(r, i, a, w) {
+    set8(r, i * 16, a)
+    set4(r, i * 16 + 8, w & 0xffffffff)
+    set2(r, i * 16 + 12, w >> 32 & 0xffff)
+    set2(r, i * 16 + 14, w >> 48)
+}
+
+# ---- AHCI
+fn ahci(s, p) {
+    m = pci_memory(p, 5, 0x2000)
+    if kind(m) == 0 { return 0 }
+    set4(m, 4, get4(m, 4) | 1 << 31)
+    for i in 0 .. 32 { if get4(m, 12) >> i & 1 { if len(m) >= 0x180 + i * 0x80 { ahci_port(s, m[0x100 + i * 0x80 : 0x180 + i * 0x80]) } } }
+}
+fn ahci_port(s, r) {
+    if get4(r, 0x28) & 15 != 3 { return 0 }
+    # stop it, tell it where its memory is, and start it
+    set4(r, 0x18, get4(r, 0x18) & 0xffffffee)
+    end = now() + SECOND
+    while get4(r, 0x18) & 0xc000 != 0 and now() < end { }
+    m = piece(8192)
+    b = physical(m)
+    set8(r, 0, b)
+    set8(r, 8, b + 1024)
+    set4(r, 0x30, 0xffffffff)
+    set4(r, 0x10, 0xffffffff)
+    set4(r, 0x14, 0)
+    set4(r, 0x18, get4(r, 0x18) | 0x10)
+    set4(r, 0x18, get4(r, 0x18) | 1)
+    if get4(r, 0x24) != 0x101 {
+        # no disk, or it has not said yet what it is
+        end = now() + SECOND
+        while get4(r, 0x24) == 0xffffffff and now() < end { sleep(1000000) }
+        if get4(r, 0x24) != 0x101 { return 0 }
+    }
+    d = list(12)
+    d[D_KIND] = 2
+    d[D_REGS] = r
+    d[D_RINGS] = m
+    d[D_BASE] = b
+    d[D_MOST] = 2048
+    if not ahci_order(d, 0xec, 0, 1 | b + 4096 << 32) { return 0 }
+    i = m[4096 : 4608]
+    d[D_SECTORS] = get8(i, 200)
+    if d[D_SECTORS] == 0 { d[D_SECTORS] = get4(i, 120) }
+    # letters come in pairs, the second one first
+    o = bytes(40)
+    for k in 0 .. 40 { o[k] = i[54 + (k ^ 1)] }
+    d[D_NAME] = text_of(o)
+    keep_disk(s, d)
+}
+fn ahci_run(d, how, at, w) { return ahci_order(d, "\x25\x35\xea"[how], at, w) }
+fn ahci_order(d, order, at, w) {
+    m = d[D_RINGS]
+    r = d[D_REGS]
+    n = w & 0xffffffff
+    some = order != 0xea
+    # the list of orders: this one has 5 words and one piece of memory
+    set4(m, 0, 5 | (order == 0x35) << 6 | some << 16)
+    set4(m, 4, 0)
+    set8(m, 8, d[D_BASE] + 2048)
+    f = m[2048 : 2048 + 160]
+    set4(f, 0, 0x8027 | order << 16)
+    set4(f, 4, at & 0xffffff | 1 << 30)
+    set4(f, 8, at >> 24 & 0xffffff)
+    set4(f, 12, n)
+    set4(f, 16, 0)
+    if some { set8(f, 128, w >> 32) set4(f, 136, 0) set4(f, 140, n * 512 - 1) }
+    end = now() + LIMIT
+    while get4(r, 0x20) & 0x88 != 0 { if now() > end { return 0 } }
+    set4(r, 0x10, 0xffffffff)
+    set4(r, 0x38, 1)
+    n = 0
+    while get4(r, 0x38) & 1 {
+        n += 1
+        pause(n)
+        if get4(r, 0x10) & 1 << 30 != 0 or now() > end { return 0 }
+    }
+    return get4(r, 0x20) & 1 == 0
+}
+
+# ---- NVMe. Two pairs of queues: orders and data. A page for each, and one for lists of pages
+fn nvme(s, p) {
+    r = pci_memory(p, 0, 0x4000)
+    if kind(r) == 0 { return 0 }
+    set4(r, 0x14, 0)
+    end = now() + 5 * SECOND
+    while get4(r, 0x1c) & 1 { if now() > end { return 0 } }
+    m = piece(7 * 4096)
+    b = physical(m)
+    set4(r, 0x24, 0x3f003f)
+    set8(r, 0x28, b)
+    set8(r, 0x30, b + 4096)
+    set4(r, 0x14, 0x460001)
+    while get4(r, 0x1c) & 1 == 0 { if now() > end or get4(r, 0x1c) & 2 { return 0 } }
+    d = list(12)
+    d[D_KIND] = 3
+    d[D_REGS] = r
+    d[D_RINGS] = m
+    d[D_BASE] = b
+    # the places of the two queues, and the sign the next answer has
+    d[D_NEXT] = bytes(32)
+    d[D_NEXT][8] = 1
+    d[D_NEXT][24] = 1
+    d[D_PORT] = 4 << (get8(r, 0) >> 32 & 15)
+    # who are you, and what is the first disk like?
+    if not nvme_order(d, 0, nvme_what(6, 0, b + 5 * 4096, 1)) { return 0 }
+    d[D_NAME] = text_of(copy_(m[5 * 4096 + 24 : 5 * 4096 + 64]))
+    most = m[5 * 4096 + 77]
+    if not nvme_order(d, 0, nvme_what(6, 1, b + 5 * 4096, 0)) { return 0 }
+    i = m[5 * 4096 : 6 * 4096]
+    f = get4(i, 128 + (i[26] & 15) * 4)
+    d[D_SHIFT] = (f >> 16 & 255) - 9
+    d[D_SECTORS] = get8(i, 0) << d[D_SHIFT]
+    d[D_MOST] = 1024
+    if most > 0 and most < 7 { d[D_MOST] = 8 << most }
+    q = nvme_what(5, 0, b + 3 * 4096, 0x3f0001)
+    set4(q, 44, 1)
+    if not nvme_order(d, 0, q) { return 0 }
+    q = nvme_what(1, 0, b + 2 * 4096, 0x3f0001)
+    set4(q, 44, 0x10001)
+    if not nvme_order(d, 0, q) { return 0 }
+    keep_disk(s, d)
+}
+fn copy_(b) { o = bytes(len(b)) paste(o, 0, b) return o }
+fn nvme_what(order, disk, a, w) {
+    q = bytes(64)
+    q[0] = order
+    set4(q, 4, disk)
+    set8(q, 24, a)
+    set4(q, 40, w)
+    return q
+}
+# Order o in queue i, 0 or 1
+fn nvme_order(d, i, o) {
+    m = d[D_RINGS]
+    n = d[D_NEXT]
+    r = d[D_REGS]
+    at = get4(n, i * 16)
+    set2(o, 2, at)
+    paste(m, i * 8192 + at * 64, o)
+    k = (at + 1) % 64
+    set4(n, i * 16, k)
+    set4(r, 0x1000 + i * 2 * d[D_PORT], k)
+    c = m[i * 8192 + 4096 + get4(n, i * 16 + 4) * 16 : i * 8192 + 4112 + get4(n, i * 16 + 4) * 16]
+    sign = get4(n, i * 16 + 8)
+    end = now() + LIMIT
+    k = 0
+    while get2(c, 14) & 1 != sign { k += 1 pause(k) if now() > end { return 0 } }
+    ok = get2(c, 14) >> 1 == 0
+    k = (get4(n, i * 16 + 4) + 1) % 64
+    if k == 0 { set4(n, i * 16 + 8, sign ^ 1) }
+    set4(n, i * 16 + 4, k)
+    set4(r, 0x1000 + (i * 2 + 1) * d[D_PORT], k)
+    return ok
+}
+fn nvme_run(d, how, at, w) {
+    o = nvme_what("\x02\x01\0"[how], 1, w >> 32, 0)
+    n = w & 0xffffffff
+    if how < 2 {
+        s = d[D_SHIFT]
+        if (at | n) & (1 << s) - 1 { return 0 }
+        set8(o, 40, at >> s)
+        set4(o, 48, (n >> s) - 1)
+        a = w >> 32
+        if n > 8 {
+            # more than one page: the second one, or a list of them
+            if n <= 16 { set8(o, 32, a + 4096) } else {
+                l = d[D_RINGS]
+                for i in 1 .. (n + 7) / 8 { set8(l, 6 * 4096 + i * 8 - 8, a + i * 4096) }
+                set8(o, 32, d[D_BASE] + 6 * 4096)
+            }
+        }
+    }
+    return nvme_order(d, 1, o)
+}

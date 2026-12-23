@@ -1,0 +1,35 @@
+# Lays out damaged pages: none may stop the program or take for ever
+use os, net, gui, html, http, words, url
+fn main() {
+    loop { s = ask(NET | STATE << 8, nil, nil, nil) if kind(s) == 2 { if get4(s, 6) != 0 { break } } sleep(100000000) }
+    g = ui("pages", 900, 600, 0)
+    p = new_page(g)
+    x = list(1)
+    x[0] = 88172645463325252
+    n = 0
+    most = 0
+    for i in 0 .. 3 {
+        o = fetch(join3("http://10.0.2.2:8098/", pick(i), ""), "GET", "", nil)
+        h = o[H_BODY]
+        log(pick(i)) log(" ") log(decimal(len(h))) log("\n")
+        k = 400
+        if len(h) > 100000 { k = 25 }
+        for j in 0 .. k { t = now() damaged(p, h, x) n += 1 most = larger(most, now() - t) }
+    }
+    log(decimal(n)) log(" pages, the longest took ") log(decimal(most / 1000000)) log(" ms\nend of test\n")
+}
+fn pick(i) { if i == 0 { return "test.html" } if i == 1 { return "test2.html" } return "big.html" }
+fn next(x, n) { v = x[0] v = v ^ v << 13 v = v ^ v >> 7 v = v ^ v << 17 x[0] = v return (v >> 11) % n }
+data BITS = "<table><tr><td></td></table><table></tr>\"'<>&#x;&#99999999999999;<ul><li><pre></pre><h1 id=x><a href=><img src=x width=99999999 height=-5><td colspan=1000 rowspan=99999><select><option><textarea><form action=><input type=radio checked>\0\xff\xc3\xe2\x82<!--<title>"
+fn damaged(p, h, x) {
+    b = copied(h)
+    for i in 0 .. 1 + next(x, 30) {
+        k = next(x, 4)
+        at = next(x, len(b))
+        if k == 0 { b[at] = next(x, 256) }
+        if k == 1 { a = next(x, len(BITS)) t = BITS[a : a + next(x, len(BITS) - a + 1)] if at + len(t) <= len(b) { paste(b, at, t) } }
+        if k == 2 { n = next(x, 300) a = next(x, len(b)) if a + n < len(b) and at + n < len(b) { paste(b, at, b[a : a + n]) } }
+        if k == 3 { b = b[0 : len(b) - next(x, smaller(len(b) - 10, 200))] }
+    }
+    lay_out(p, b, 200 + next(x, 1500))
+}

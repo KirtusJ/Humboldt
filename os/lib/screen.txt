@@ -1,0 +1,85 @@
+# What the screen can be asked for, `ask(SCREEN | OPEN << 8, ...)`, and what it tells.
+const OPEN = 1          # a window: width | height << 16 | flags << 32, title, box to put it at or nil. Its number
+const PICTURE = 2       # the sheet of window a. Its rows are as wide as the screen
+const SHOW = 3          # box b of window a has changed. c: 1 answers when it is to be seen
+const EVENT = 4         # the next event for any window of the program, or nil at time a. a = -2: from now on sign 1 tells of events
+const CLOSE = 5
+const TITLE = 6         # window a is called b
+const PLACE = 7         # window a goes to box b. c: see below
+const FONT = 8          # the sheet of font a, see lib/font.txt. a: which | size << 8
+const LETTER = 9        # letter b of font a is needed
+const COPY = 10         # text a can be inserted elsewhere
+const PASTE = 11        # that text
+const THEME = 12        # 16 colours. a: 0 light, 1 dark from now on
+const INPUT = 13        # from the drivers: a kind, b values
+const WINDOWS = 14      # all windows, 64 bytes each: number, flags, state, title
+const POINTER = 15      # how the pointer looks over window a: b
+const LAYOUT = 16       # which keyboard: a
+const COPYOF = 17       # what is on the screen: its sheet
+const WIDTH = 18        # width | height << 16 of the screen
+
+# Flags of a window
+const BARE = 1          # no frame
+const BELOW = 2         # behind all others
+const ABOVE = 4         # before all others
+const FIXED = 8         # its size stays
+const POPUP = 16        # gone when something else is clicked
+const ROUND_ = 32       # with BARE: a thin line and a shadow around it
+# What PLACE can do beside that (c)
+const MOVE = 0
+const HIDE = 1
+const LARGE = 2         # as large as it can be, or as before
+const RAISE = 3
+const ASKCLOSE = 4      # as if its cross was clicked
+
+# Events: kind | x << 8 | y << 24 | button or number << 40 | keys held << 48 | window << 56
+# A key: kind | key << 8 | character << 16 | keys held << 48 | window << 56
+const E_KEY = 1
+const E_MOVE = 2
+const E_DOWN = 3        # number: which button, 1 left, 2 right, 3 middle, + 16 if it is the second click
+const E_UP = 4
+const E_WHEEL = 5       # number: 128 + how far down
+const E_FOCUS = 6       # number: 1 keys come here now, 0 no longer
+const E_SIZE = 7        # x and y: the new width and height
+const E_CLOSE = 8       # its cross was clicked
+const E_THEME = 9
+const E_WINDOWS = 10    # for the window behind all others: the list has changed
+const E_LEAVE = 11      # the pointer left the window
+const E_LAUNCH = 12     # the same: the key for the menu was pressed
+const SHIFT = 1
+const CTRL = 2
+const ALT = 4
+const SUPER = 8
+
+# Keys without a character
+const K_ESC = 1
+const K_BACK = 14
+const K_TAB = 15
+const K_ENTER = 28
+const K_F1 = 59
+const K_F5 = 63
+const K_UP = 200
+const K_DOWN = 208
+const K_LEFT = 203
+const K_RIGHT = 205
+const K_HOME = 199
+const K_END = 207
+const K_PAGEUP = 201
+const K_PAGEDOWN = 209
+const K_INSERT = 210
+const K_DELETE = 211
+
+const T_PAPER = 0
+const T_SHADE = 1
+const T_LINE = 2
+const T_INK = 3
+const T_FAINT = 4
+const T_SEA = 5
+const T_ONSEA = 6
+const T_CHOSEN = 7
+const T_FIELD = 8
+const T_MOSS = 9
+const T_OCHRE = 10
+const T_CORAL = 11
+const T_NIGHT = 12
+const T_SNOW = 13

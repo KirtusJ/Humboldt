@@ -1,0 +1,8 @@
+# Packs a picture as PNG: d is a PPM without its head, w its width
+use png
+fn main(d, w, h) {
+    n = len(d) / 3
+    p = bytes(n * 4)
+    for i in 0 .. n { p[i * 4] = d[i * 3 + 2] p[i * 4 + 1] = d[i * 3 + 1] p[i * 4 + 2] = d[i * 3] }
+    put(png_of(p, number(w), number(h)))
+}

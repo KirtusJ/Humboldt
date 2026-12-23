@@ -400,8 +400,8 @@ backnone:
     mov    rax,rdx
     ret
 
-# A list gets a newer object: rdx = list, r13 = object. Every function that started after the list
-# leaves behind what it made so far.
+# A list gets a newer object: rdx = list, r13 = object. Every function that started after the list and would
+# release the object leaves behind what is older than the next function's own objects, or everything so far. ecx: from where.
 pin:
     sub    r14,0x1
     {disp32} jb STOP
@@ -409,6 +409,7 @@ pin:
     mov    [r15+riz+0x28],r12
     {rex} mov edx,edx
     mov    r13d,r13d
+    {disp8} mov    ecx,DWORD PTR [r15+riz]
     {disp32} jmp pin1
 pin16:
     sub    r14,0x1
@@ -419,9 +420,11 @@ pin1:
     {disp32} jbe pinned
     cmp    r12,r13
     {disp32} ja pin2
-    {disp8} mov    ecx,DWORD PTR [r15+riz]
     mov    [r15+rbx+0x10],rcx
+    {rex} sub ebx,0xd8
+    {disp32} jmp pin16
 pin2:
+    mov    ecx,r12d
     {rex} sub ebx,0xd8
     {disp32} jmp pin16
 pinned:

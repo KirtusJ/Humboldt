@@ -1,0 +1,80 @@
+# Drawing: paint with a pen, and keep it as a PNG file.
+use os, gui, picture, png, desk, words, files
+const S_P = 0           # the picture
+const S_INK = 1
+const S_PEN = 2
+const S_X = 3           # where the pen was
+const S_Y = 4
+const S_OLD = 5         # how it was before the last lines
+const S_NAME = 6
+const S_SAYS = 7
+const WIDE = 900
+const HIGH = 560
+data INKS = 2f 2b 1d 00 7a 61 17 00 4a 7a 4f 00 24 7f b9 00 35 4b b3 00 72 56 dc 00 8a 5a 6b 00 a0 a0 a0 00 ff ff ff 00
+fn main(name) {
+    g = ui("Drawing", 900, 612, 0)
+    s = list(8)
+    s[S_P] = canvas(sheet(WIDE * HIGH * 4), WIDE, WIDE, HIGH)
+    s[S_OLD] = sheet(WIDE * HIGH * 4)
+    s[S_INK] = 0
+    s[S_PEN] = 1
+    s[S_SAYS] = ""
+    fill(s[S_P], s[S_P][C_SIZE], 0xffffff)
+    if kind(name) == 2 { p = picture_of(read(name), 0xffffff) if kind(p) == 3 { copy(s[S_P], p, p[C_SIZE], 0) } }
+    paste(s[S_OLD], 0, s[S_P][C_BUF])
+    while step(g, EVER) { paint(g, s) }
+}
+fn paint(g, s) {
+    c = g[G_C]
+    r = box(0, 52, g[G_WIDE], g[G_HIGH] - 52)
+    p = s[S_P]
+    x = g[G_X] * 16
+    y = (g[G_Y] - 52) * 16
+    if pressed(g, r) and g[G_BUTTON] & 15 == 1 { paste(s[S_OLD], 0, p[C_BUF]) s[S_X] = x s[S_Y] = y draw_to(s, x, y) } else if held(g, r) and g[G_EVENT] == E_MOVE { draw_to(s, x, y) }
+    if command(g, 'z') { undo_(s) }
+    blank(g, tint(g, T_SHADE))
+    copy(c, p, p[C_SIZE], xy(0, 52))
+    tools(g, s, c)
+    show(g)
+}
+fn draw_to(s, x, y) {
+    w = (4 + s[S_PEN] * s[S_PEN] * 5) * 8
+    if larger(x, y) < 30000 and smaller(x, y) > -2000 { stroke(s[S_P], larger(s[S_X], 0) | larger(s[S_Y], 0) << 32, larger(x, 0) | larger(y, 0) << 32, get4(INKS, s[S_INK] * 4) | w << 32) }
+    s[S_X] = x
+    s[S_Y] = y
+}
+fn undo_(s) {
+    o = bytes(WIDE * HIGH * 4)
+    paste(o, 0, s[S_P][C_BUF])
+    paste(s[S_P][C_BUF], 0, s[S_OLD])
+    paste(s[S_OLD], 0, o)
+}
+fn tools(g, s, c) {
+    fill(c, box(0, 0, g[G_WIDE], 51), tint(g, T_SHADE))
+    fill(c, box(0, 51, g[G_WIDE], 1), tint(g, T_LINE))
+    for i in 0 .. 9 {
+        b = box(10 + i * 32, 10, 30, 32)
+        hot(g, b)
+        if i == s[S_INK] { disc(c, (bx(b) + 15) * 2, 52, tint(g, T_INK) | 28 << 32) disc(c, (bx(b) + 15) * 2, 52, tint(g, T_SHADE) | 25 << 32) }
+        disc(c, (bx(b) + 15) * 2, 52, tint(g, T_LINE) | 21 << 32)
+        disc(c, (bx(b) + 15) * 2, 52, get4(INKS, i * 4) | 20 << 32)
+        if clicked(g, b) { s[S_INK] = i again(g) }
+    }
+    for i in 0 .. 4 {
+        b = box(312 + i * 34, 10, 32, 32)
+        if i == s[S_PEN] { pill(c, b, tint(g, T_CHOSEN), 6) } else { hot(g, b) }
+        disc(c, (bx(b) + 16) * 2, 52, tint(g, T_INK) | (4 + i * i * 2) << 32)
+        if clicked(g, b) { s[S_PEN] = i again(g) }
+    }
+    face(g, SANS | 14 << 8)
+    if button(g, box(460, 11, 64, 30), "Undo") { undo_(s) again(g) }
+    if button(g, box(530, 11, 84, 30), "Clear all") { paste(s[S_OLD], 0, s[S_P][C_BUF]) fill(s[S_P], s[S_P][C_SIZE], 0xffffff) again(g) }
+    if button(g, box(620, 11, 64, 30), "Save") or command(g, 's') { save(s) again(g) }
+    left(c, box(694, 11, 10, 30), s[S_SAYS], tint(g, T_FAINT))
+}
+fn save(s) {
+    n = ask(DESK | CHOOSE << 8, 1, "/pictures/Drawing.png", nil)
+    if kind(n) != 2 { return 0 }
+    s[S_SAYS] = "It could not be saved."
+    if write(n, png_of(s[S_P][C_BUF], WIDE, HIGH)) == 1 { s[S_SAYS] = "Saved." }
+}

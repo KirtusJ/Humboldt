@@ -1,2 +1,6 @@
 target/
 __pycache__/
+os/*.img
+os/*.efi
+os/firmware.vars
+os/tests/tmp/

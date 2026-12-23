@@ -1,0 +1,155 @@
+# Unpacks what deflate has packed (RFC 1951), as in PNG, gzip and web pages.
+const Z_IN = 0
+const Z_AT = 1          # next byte
+const Z_BITS = 2        # bits that are left of the last ones
+const Z_LEFT = 3        # how many
+const Z_OUT = 4
+const Z_LONG = 5
+const Z_LETTERS = 6     # two tables: for each 15 bits | the letter << 4 | how many bits it has
+const Z_WAYS = 7
+const Z_BAD = 8
+
+# most: at most so many bytes come out. nil if it is damaged or larger
+fn inflate(b, most) {
+    z = list(9)
+    z[Z_IN] = b
+    z[Z_AT] = 0
+    z[Z_BITS] = 0
+    z[Z_LEFT] = 0
+    z[Z_OUT] = bytes(most)
+    z[Z_LONG] = 0
+    z[Z_BAD] = 0
+    z[Z_LETTERS] = bytes(65536)
+    z[Z_WAYS] = bytes(65536)
+    loop {
+        last = bits(z, 1)
+        k = bits(z, 2)
+        if k == 0 { plain_part(z) } else if k == 3 { z[Z_BAD] = 1 } else {
+            if k == 1 { fixed_tables(z) } else { own_tables(z) }
+            if not z[Z_BAD] { packed_part(z) }
+        }
+        if z[Z_BAD] { return nil }
+        if last { break }
+    }
+    return z[Z_OUT][0 : z[Z_LONG]]
+}
+fn bits(z, n) {
+    if n == 0 { return 0 }
+    v = z[Z_BITS]
+    k = z[Z_LEFT]
+    while k < n {
+        at = z[Z_AT]
+        if at >= len(z[Z_IN]) { z[Z_BAD] = 1 return 0 }
+        v = v | z[Z_IN][at] << k
+        z[Z_AT] = at + 1
+        k += 8
+    }
+    z[Z_BITS] = v >> n
+    z[Z_LEFT] = k - n
+    return v & (1 << n) - 1
+}
+fn plain_part(z) {
+    # from a whole byte on
+    at = z[Z_AT] - z[Z_LEFT] / 8
+    z[Z_BITS] = 0
+    z[Z_LEFT] = 0
+    if at + 4 > len(z[Z_IN]) { z[Z_BAD] = 1 return 0 }
+    n = get2(z[Z_IN], at)
+    if at + 4 + n > len(z[Z_IN]) or z[Z_LONG] + n > len(z[Z_OUT]) or n ^ 0xffff != get2(z[Z_IN], at + 2) { z[Z_BAD] = 1 return 0 }
+    paste(z[Z_OUT], z[Z_LONG], z[Z_IN][at + 4 : at + 4 + n])
+    z[Z_LONG] = z[Z_LONG] + n
+    z[Z_AT] = at + 4 + n
+}
+# t gets for each 15 bits which letter begins there. l: how many bits each letter has, 0 none
+fn table(t, l) {
+    n = bytes(64)
+    for i in 0 .. len(l) { set4(n, l[i] * 4, get4(n, l[i] * 4) + 1) }
+    set4(n, 0, 0)
+    c = bytes(68)
+    v = 0
+    for i in 1 .. 16 { v = v + get4(n, i * 4 - 4) << 1 set4(c, i * 4, v) if v + get4(n, i * 4) > 1 << i { return 0 } }
+    paste(t, 0, bytes(65536))
+    for i in 0 .. len(l) {
+        k = l[i]
+        if k == 0 { continue }
+        v = get4(c, k * 4)
+        set4(c, k * 4, v + 1)
+        # its bits come in the other order
+        r = 0
+        for j in 0 .. k { r = r | (v >> j & 1) << k - 1 - j }
+        while r < 32768 { set2(t, r * 2, i << 4 | k) r += 1 << k }
+    }
+    return 1
+}
+fn fixed_tables(z) {
+    l = bytes(288)
+    for i in 0 .. 288 { l[i] = 8 + (i > 143) - (i > 255) * 2 + (i > 279) }
+    table(z[Z_LETTERS], l)
+    l = bytes(30)
+    for i in 0 .. 30 { l[i] = 5 }
+    table(z[Z_WAYS], l)
+}
+data ORDER = "\x10\x11\x12\0\x08\x07\x09\x06\x0a\x05\x0b\x04\x0c\x03\x0d\x02\x0e\x01\x0f"
+fn own_tables(z) {
+    a = bits(z, 5) + 257
+    b = bits(z, 5) + 1
+    n = bits(z, 4) + 4
+    l = bytes(19)
+    for i in 0 .. n { l[ORDER[i]] = bits(z, 3) }
+    t = z[Z_WAYS]
+    if not table(t, l) { z[Z_BAD] = 1 return 0 }
+    l = bytes(330)
+    i = 0
+    while i < a + b and not z[Z_BAD] {
+        k = letter_of(z, t)
+        if k < 16 { l[i] = k i += 1 continue }
+        v = 0
+        if k == 16 { if i == 0 { z[Z_BAD] = 1 return 0 } v = l[i - 1] n = bits(z, 2) + 3 } else if k == 17 { n = bits(z, 3) + 3 } else { n = bits(z, 7) + 11 }
+        if i + n > a + b { z[Z_BAD] = 1 return 0 }
+        while n > 0 { l[i] = v i += 1 n -= 1 }
+    }
+    if not table(z[Z_LETTERS], l[0 : a]) { z[Z_BAD] = 1 }
+    if not table(t, l[a : a + b]) { z[Z_BAD] = 1 }
+}
+# The next letter, by table t
+fn letter_of(z, t) {
+    v = z[Z_BITS]
+    k = z[Z_LEFT]
+    while k < 15 {
+        at = z[Z_AT]
+        # zeros behind the end, which may not be used
+        if at < len(z[Z_IN]) { v = v | z[Z_IN][at] << k }
+        z[Z_AT] = at + 1
+        k += 8
+    }
+    e = get2(t, (v & 32767) * 2)
+    n = e & 15
+    if n == 0 or z[Z_AT] - (k - n) / 8 > len(z[Z_IN]) { z[Z_BAD] = 1 return 256 }
+    z[Z_BITS] = v >> n
+    z[Z_LEFT] = k - n
+    return e >> 4
+}
+# How long a repetition is and how far back: first number, and how many bits more
+data LONGS = 03 00 04 00 05 00 06 00 07 00 08 00 09 00 0a 00 0b 01 0d 01 0f 01 11 01 13 02 17 02 1b 02 1f 02 23 03 2b 03 33 03 3b 03 43 04 53 04 63 04 73 04 83 05 a3 05 c3 05 e3 05 00 00
+fn packed_part(z) {
+    o = z[Z_OUT]
+    n = z[Z_LONG]
+    t = z[Z_LETTERS]
+    loop {
+        k = letter_of(z, t)
+        if k < 256 { if n == len(o) { z[Z_BAD] = 1 break } o[n] = k n += 1 continue }
+        if k == 256 { break }
+        k -= 257
+        if k > 28 { z[Z_BAD] = 1 break }
+        l = LONGS[k * 2] + bits(z, LONGS[k * 2 + 1])
+        if k == 28 { l = 258 }
+        k = letter_of(z, z[Z_WAYS])
+        if k > 29 { z[Z_BAD] = 1 break }
+        d = k + 1
+        if k > 3 { d = (2 + (k & 1) << (k >> 1) - 1) + 1 + bits(z, (k >> 1) - 1) }
+        if d > n or n + l > len(o) { z[Z_BAD] = 1 break }
+        # what it repeats may begin with what it writes
+        while l > 0 { c = d if c > l { c = l } paste(o, n, o[n - d : n - d + c]) n += c l -= c }
+    }
+    z[Z_LONG] = n
+}

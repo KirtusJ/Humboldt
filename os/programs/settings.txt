@@ -1,0 +1,111 @@
+# Settings. The desk keeps them.
+use os, gui, desk, words, files, screen
+const S_VIEW = 0
+const S_FIELD = 1
+fn main() {
+    g = ui("Settings", 560, 420, FIXED)
+    s = list(4)
+    s[S_VIEW] = 0
+    while step(g, now() + 5 * SECOND) { picture(g, s) }
+}
+fn set_to(name, v) { ask(DESK | SET << 8, name, v, nil) }
+fn picture(g, s) {
+    clear(g)
+    c = g[G_C]
+    fill(c, box(0, 0, 150, 420), tint(g, T_SHADE))
+    fill(c, box(150, 0, 1, 420), tint(g, T_LINE))
+    face(g, SANS | 15 << 8)
+    at = 0
+    names = "Look\0Keyboard\0Time\0Network\0This machine\0"
+    for i in 0 .. 5 {
+        e = find(names, 0, at)
+        r = box(8, 12 + i * 36, 134, 32)
+        if i == s[S_VIEW] { pill(c, r, tint(g, T_CHOSEN), 6) } else if hot(g, r) { pill(c, r, mix(tint(g, T_SHADE), tint(g, T_INK), 16), 6) }
+        left(c, box(20, 12 + i * 36, 10, 32), names[at : e], tint(g, T_INK))
+        if clicked(g, r) { s[S_VIEW] = i again(g) }
+        at = e + 1
+    }
+    k = s[S_VIEW]
+    if k == 0 { look(g, c) }
+    if k == 1 { keyboard(g, c) }
+    if k == 2 { zone(g, c) }
+    if k == 3 { network(g, c) }
+    if k == 4 { machine(g, c) }
+    show(g)
+}
+fn head(g, c, t) { face(g, SERIF | 24 << 8) text(c, xy(174, 46), t, tint(g, T_SEA)) face(g, SANS | 15 << 8) }
+fn look(g, c) {
+    head(g, c, "Look")
+    dark_ = setting("theme", "light") == "dark"
+    text(c, xy(174, 86), "Colours", tint(g, T_INK))
+    v = choice(g, box(174, 98, 240, 34), "Day\0Night\0", dark_)
+    if v == 0 { set_to("theme", "light") again(g) }
+    if v == 1 { set_to("theme", "dark") again(g) }
+    face(g, SANS | 14 << 8)
+    text(c, xy(174, 166), "The map behind the windows is calculated when the", tint(g, T_FAINT))
+    text(c, xy(174, 186), "machine starts. No such place exists.", tint(g, T_FAINT))
+}
+fn keyboard(g, c) {
+    head(g, c, "Keyboard")
+    v = choice(g, box(174, 72, 330, 34), "US\0UK\0Deutsch\0", number(setting("keyboard", "0")))
+    if v >= 0 { set_to("keyboard", decimal(v)) again(g) }
+    face(g, SANS | 14 << 8)
+    k = tint(g, T_FAINT)
+    text(c, xy(174, 142), "Try it here:", k)
+    if g[G_EVENT] == E_KEY and g[G_CHAR] > 32 { g[21] = g[G_CHAR] }
+    if g[21] > 32 { face(g, SERIF | 60 << 8) text(c, xy(174, 214), utf8(g[21]), tint(g, T_INK)) }
+}
+fn zone(g, c) {
+    head(g, c, "Time")
+    z = number(setting("zone", "0"))
+    text(c, xy(174, 86), "Hours before or after universal time", tint(g, T_INK))
+    if button(g, box(174, 98, 40, 34), "\xe2\x88\x92") { z -= 30 again(g) }
+    if button(g, box(304, 98, 40, 34), "+") { z += 30 again(g) }
+    z = larger(-720, smaller(840, z))
+    a = larger(z, 0 - z)
+    t = join4("+", decimal(a / 60), ":", two_digits(a % 60))
+    if z < 0 { t = join3("\xe2\x88\x92", t[1 : len(t)], "") }
+    centred(c, box(214, 98, 90, 34), t, tint(g, T_INK))
+    if decimal(z) != setting("zone", "0") { set_to("zone", decimal(z)) }
+    d = date(host(0) + z * 60000)
+    face(g, SERIF | 40 << 8)
+    text(c, xy(174, 196), join3(two_digits(d >> 8 & 255), ":", two_digits(d & 255)), tint(g, T_INK))
+    face(g, SANS | 14 << 8)
+    text(c, xy(174, 228), "The clock of the machine is taken to show universal time.", tint(g, T_FAINT))
+}
+fn fact_line(g, c, y, w) {
+    # w: two texts
+    text(c, xy(174, y), w[0], tint(g, T_FAINT))
+    text(c, xy(300, y), w[1], tint(g, T_INK))
+}
+fn network(g, c) {
+    head(g, c, "Network")
+    a = ask(NET | 1 << 8, nil, nil, nil)
+    if kind(a) != 2 { text(c, xy(174, 86), "There is no network card, or none this system knows.", tint(g, T_INK)) return 0 }
+    fact_line(g, c, 86, two("Address", address(a, 6)))
+    fact_line(g, c, 112, two("Way out", address(a, 10)))
+    fact_line(g, c, 138, two("Names from", address(a, 14)))
+    fact_line(g, c, 164, two("Card", join3(join4(hex_text(a[0], 2), ":", hex_text(a[1], 2), ":"), join4(hex_text(a[2], 2), ":", hex_text(a[3], 2), ":"), join3(hex_text(a[4], 2), ":", hex_text(a[5], 2)))))
+    fact_line(g, c, 190, two("Received", size_text(get8(a, 18))))
+    fact_line(g, c, 216, two("Sent", size_text(get8(a, 26))))
+}
+fn address(a, i) {
+    if get4(a, i) == 0 { return "not yet" }
+    return join4(join3(decimal(a[i]), ".", decimal(a[i + 1])), ".", decimal(a[i + 2]), join3(".", decimal(a[i + 3]), ""))
+}
+fn machine(g, c) {
+    head(g, c, "This machine")
+    fact_line(g, c, 86, two("System", "Humboldt OS 0.1"))
+    fact_line(g, c, 112, two("Memory", size_text(host(5, 20, 6) << 12)))
+    w = ask(SCREEN | WIDTH << 8, nil, nil, nil)
+    fact_line(g, c, 138, two("Screen", join3(decimal(w & 0xffff), " \xc3\x97 ", decimal(w >> 16))))
+    fact_line(g, c, 164, two("Clock", join3(decimal(host(5, 20, 7) / 1000000), " MHz", "")))
+    x = ask(FILES | SPACE << 8, nil, nil, nil)
+    if kind(x) == 2 {
+        fact_line(g, c, 190, two("Files", join3(size_text(get8(x, 8)), " free of ", size_text(get8(x, 0)))))
+        if x[16] == 0 { text(c, xy(174, 216), "Files are only in memory. No disk has a part for them.", tint(g, T_CORAL)) }
+    }
+    face(g, SANS | 14 << 8)
+    text(c, xy(174, 360), "Made of programs in Humboldt. Kirtus Justus created and named", tint(g, T_FAINT))
+    text(c, xy(174, 380), "the language. Claude wrote this system.", tint(g, T_FAINT))
+}

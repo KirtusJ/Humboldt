@@ -1,0 +1,412 @@
+# Windows with buttons, lists and fields. A program draws everything again after each event that matters, and asks each
+# button at the same time whether it was clicked:
+#
+#   fn main() {
+#       g = ui("Hello", 300, 120, 0)
+#       while step(g, EVER) { hello(g) }
+#   }
+#   fn hello(g) {
+#       clear(g)
+#       if button(g, box(20, 20, 100, 32), "Say it") { log("Hello!\n") }
+#       show(g)
+#   }
+use os, draw, screen
+const G_C = 0           # the canvas
+const G_WINDOW = 1
+const G_PICTURE = 2     # what the screen shows. The canvas is copied there when it is finished
+const G_COLOURS = 3
+const G_WIDE = 4
+const G_HIGH = 5
+const G_EVENT = 6       # the last event: its kind, or 0
+const G_X = 7           # the pointer
+const G_Y = 8
+const G_BUTTON = 9      # which button the event is about
+const G_KEY = 10
+const G_CHAR = 11
+const G_KEYS = 12       # shift and the like
+const G_ACTIVE = 13     # the box where the mouse went down, or 0
+const G_HOTS = 14       # boxes that look different under the pointer, 8 bytes each. The first number is how many
+const G_HOT = 15        # which of them it is
+const G_AGAIN = 16      # draw once more
+const G_FIELD = 17      # the field that gets the keys
+const G_FACES = 18      # numbers of the fonts in use
+const G_FOCUS = 19      # keys come to this window
+const G_ROW = 20        # points in a row of the picture
+const G_GRAB = 21       # where a scroll bar was taken
+
+const SANS = 0
+const BOLD = 1
+const MONO = 2
+const SERIF = 3
+
+fn ui(title, w, h, flags) {
+    n = ask(SCREEN | OPEN << 8, w | h << 16 | flags << 32, title, nil)
+    return ui_of(n, w, h)
+}
+fn ui_at(title, b, flags) {
+    n = ask(SCREEN | OPEN << 8, bw(b) | bh(b) << 16 | flags << 32, title, b)
+    return ui_of(n, bw(b), bh(b))
+}
+fn ui_of(n, w, h) {
+    # There can be 32 windows. The desk says it, and this program ends.
+    if kind(n) == 0 { ask(DESK | 4 << 8, "There is no room for another window", nil, nil) host(5, 8, 0) }
+    g = list(24)
+    size = ask(SCREEN | WIDTH << 8, nil, nil, nil)
+    w = smaller(w, size & 0xffff)
+    h = smaller(h, size >> 16)
+    g[G_WINDOW] = n
+    g[G_PICTURE] = ask(SCREEN | PICTURE << 8, n, nil, nil)
+    g[G_ROW] = size & 0xffff
+    g[G_C] = canvas(sheet((size & 0xffff) * (size >> 16) * 4), w, w, h)
+    g[G_COLOURS] = bytes(64)
+    g[G_WIDE] = w
+    g[G_HIGH] = h
+    g[G_HOTS] = bytes(8 * 256)
+    g[G_HOT] = -1
+    g[G_FACES] = bytes(32 * 4)
+    c = g[G_C]
+    c[C_MORE] = g[G_FACES]
+    for i in G_EVENT .. G_ACTIVE + 1 { g[i] = 0 }
+    g[G_AGAIN] = 1
+    g[G_FIELD] = 0
+    g[G_FOCUS] = 1
+    g[G_GRAB] = 0
+    colours(g)
+    face(g, SANS | 15 << 8)
+    return g
+}
+fn colours(g) { paste(g[G_COLOURS], 0, ask(SCREEN | THEME << 8, nil, nil, nil)) }
+fn tint(g, i) { return get4(g[G_COLOURS], i * 4) }
+fn missing(c, i, v) { return ask(SCREEN | LETTER << 8, get4(c[C_FONTS][i], 16), v, nil) }
+# From now on text has this font: which | size << 8
+fn face(g, a) {
+    c = g[G_C]
+    f = g[G_FACES]
+    l = c[C_FONTS]
+    i = 0
+    while i < 31 { if kind(l[i]) == 0 { break } if get4(f, i * 4) == a { break } i += 1 }
+    if kind(l[i]) == 0 { l[i] = ask(SCREEN | FONT << 8, a, nil, nil) set4(f, i * 4, a) }
+    c[C_FONT] = i
+}
+# Waits for something that changes how the window looks, at most until `until`. 0 if the window was closed.
+fn step(g, until) {
+    if g[G_AGAIN] { g[G_AGAIN] = 0 g[G_EVENT] = 0 return 1 }
+    loop {
+        r = one_step(g, until)
+        if r >= 0 { return r }
+    }
+}
+fn one_step(g, until) {
+    e = ask(SCREEN | EVENT << 8, until, nil, nil)
+    if kind(e) == 0 { g[G_EVENT] = 0 return 1 }
+    return take(g, e)
+}
+# For programs that also wait for something else: from now on they are told of events by sign 1. See `events`.
+fn attend(g) { ask(SCREEN | EVENT << 8, -2, nil, nil) }
+# The next event that is there, 1 as from `step`. 0: the window was closed, -1: there is none
+fn next_event(g) {
+    if g[G_AGAIN] { g[G_AGAIN] = 0 g[G_EVENT] = 0 return 1 }
+    loop {
+        e = ask(SCREEN | EVENT << 8, 0, nil, nil)
+        if kind(e) == 0 { return -1 }
+        r = take(g, e)
+        if r >= 0 { return r }
+    }
+}
+# Event e reaches this window. 1: draw it again, 0: it was closed, -1: nothing changed
+fn take(g, e) {
+    k = e & 255
+    g[G_EVENT] = k
+    if k == E_KEY {
+        g[G_KEY] = e >> 8 & 255
+        g[G_CHAR] = e >> 16 & 0xffffffff
+        g[G_KEYS] = e >> 48 & 15
+        return 1
+    }
+    if k == E_CLOSE { return 0 }
+    if k == E_THEME { colours(g) return 1 }
+    if k == E_FOCUS { g[G_FOCUS] = e >> 40 & 1 return 1 }
+    if k == E_SIZE {
+        g[G_WIDE] = e >> 8 & 0xffff
+        g[G_HIGH] = e >> 24 & 0xffff
+        c = g[G_C]
+        c[C_WIDE] = g[G_WIDE]
+        c[C_SIZE] = box(0, 0, g[G_WIDE], g[G_HIGH])
+        c[C_CLIP] = c[C_SIZE]
+        return 1
+    }
+    if k == E_LEAVE { g[G_X] = -1 g[G_Y] = -1 return hovers(g) }
+    if k > E_WHEEL { return 1 }
+    g[G_X] = sar(e << 40, 48)
+    g[G_Y] = sar(e << 24, 48)
+    g[G_BUTTON] = e >> 40 & 255
+    g[G_KEYS] = e >> 48 & 15
+    if k == E_MOVE { if g[G_ACTIVE] != 0 { return 1 } return hovers(g) }
+    if k == E_DOWN { g[G_ACTIVE] = box(g[G_X], g[G_Y], 1, 1) }
+    return 1
+}
+# Is another box under the pointer now? Then 1, otherwise -1: nothing to draw.
+fn hovers(g) {
+    b = g[G_HOTS]
+    n = get8(b, 0)
+    i = n
+    while i > 0 { if within(get8(b, i * 8), g[G_X], g[G_Y]) { break } i -= 1 }
+    if i == 0 { i = -1 }
+    if i == g[G_HOT] { return -1 }
+    g[G_HOT] = i
+    return 1
+}
+# A new picture begins.
+fn clear(g) { blank(g, tint(g, T_PAPER)) }
+fn blank(g, colour) {
+    set8(g[G_HOTS], 0, 0)
+    c = g[G_C]
+    c[C_CLIP] = c[C_SIZE]
+    fill(c, c[C_SIZE], colour)
+}
+# It is finished: all of it, or a box.
+fn show(g) { show_box(g, g[G_C][C_SIZE], 0) }
+fn show_box(g, b, w) {
+    c = g[G_C]
+    b = common(b, c[C_SIZE])
+    if b != 0 {
+        s = c[C_BUF]
+        n = bw(b) * 4
+        for y in by(b) .. by(b) + bh(b) {
+            i = (y * g[G_WIDE] + bx(b)) * 4
+            paste(g[G_PICTURE], (y * g[G_ROW] + bx(b)) * 4, s[i : i + n])
+        }
+        ask(SCREEN | SHOW << 8, g[G_WINDOW], b, w)
+    }
+    # once the button is up nothing is held any more
+    if g[G_EVENT] == E_UP { g[G_ACTIVE] = 0 g[G_GRAB] = 0 }
+    i = g[G_HOT]
+    g[G_HOT] = -2
+    hovers(g)
+}
+fn again(g) { g[G_AGAIN] = 1 }
+
+# ---- What happened
+# This box looks different while the pointer is on it. 1 if it is
+fn hot(g, b) {
+    h = g[G_HOTS]
+    n = get8(h, 0)
+    if n < 255 { set8(h, 0, n + 1) set8(h, n * 8 + 8, b) }
+    return within(b, g[G_X], g[G_Y])
+}
+# Did the mouse go down in it, with this event?
+fn pressed(g, b) { return g[G_EVENT] == E_DOWN and within(b, g[G_X], g[G_Y]) }
+# Is it held since it went down there?
+fn held(g, b) { return g[G_ACTIVE] != 0 and within(b, bx(g[G_ACTIVE]), by(g[G_ACTIVE])) }
+# Did it go up there now, after it went down there?
+fn clicked(g, b) { return g[G_EVENT] == E_UP and g[G_BUTTON] == 1 and held(g, b) and within(b, g[G_X], g[G_Y]) }
+fn twice(g, b) { return pressed(g, b) and g[G_BUTTON] == 17 }
+fn key(g, k) { return g[G_EVENT] == E_KEY and g[G_KEY] == k }
+# A letter together with Ctrl
+fn command(g, c) { return g[G_EVENT] == E_KEY and g[G_KEYS] & CTRL != 0 and g[G_CHAR] | 32 == c }
+fn wheel(g, b) {
+    if g[G_EVENT] != E_WHEEL { return 0 }
+    if not within(b, g[G_X], g[G_Y]) { return 0 }
+    return g[G_BUTTON] - 128
+}
+
+# ---- Parts
+fn button(g, b, s) { return button_(g, b, s, tint(g, T_FIELD) | tint(g, T_INK) << 32) }
+# The one most people want
+fn main_button(g, b, s) { return button_(g, b, s, tint(g, T_SEA) | tint(g, T_ONSEA) << 32) }
+fn button_(g, b, s, w) {
+    c = g[G_C]
+    back = w & 0xffffff
+    h = hot(g, b)
+    if h { back = mix(back, tint(g, T_INK), 20) }
+    if held(g, b) and h { back = mix(back, tint(g, T_INK), 40) }
+    line = mix(back, tint(g, T_INK), 50)
+    plate(c, b, line | back << 32, 7)
+    centred(c, b, fitting(c, s, bw(b) - 12), w >> 32)
+    return clicked(g, b)
+}
+# Only text until the pointer is on it
+fn link(g, b, s) {
+    if hot(g, b) { pill(g[G_C], b, mix(tint(g, T_SHADE), tint(g, T_INK), 16), 6) }
+    centred(g[G_C], b, s, tint(g, T_INK))
+    return clicked(g, b)
+}
+# A switch. Returns 1 if it was clicked.
+fn toggle(g, b, on) {
+    c = g[G_C]
+    b = box(bx(b), by(b) + (bh(b) - 22) / 2, 40, 22)
+    colour = tint(g, T_LINE)
+    if on { colour = tint(g, T_SEA) }
+    hot(g, b)
+    pill(c, b, colour, 11)
+    disc(c, (bx(b) + 11 + on * 18) * 2, (by(b) + 11) * 2, 0xffffff | 17 << 32)
+    return clicked(g, b)
+}
+# One of several words. Returns which was clicked, or -1. names: bytes, each with "\0" behind it
+fn choice(g, b, names, now_) {
+    n = count(names, 0)
+    c = g[G_C]
+    plate(c, b, tint(g, T_LINE) | tint(g, T_SHADE) << 32, 7)
+    w = bw(b) / n
+    at = 0
+    r = -1
+    for i in 0 .. n {
+        e = find(names, 0, at)
+        p = box(bx(b) + i * w, by(b), w, bh(b))
+        if chosen(g, p, names[at : e], i == now_) { r = i }
+        at = e + 1
+    }
+    return r
+}
+fn chosen(g, b, s, on) {
+    c = g[G_C]
+    hot(g, b)
+    k = tint(g, T_FAINT)
+    if on { plate(c, inner(b, 2), tint(g, T_LINE) | tint(g, T_FIELD) << 32, 6) k = tint(g, T_INK) }
+    centred(c, b, s, k)
+    return clicked(g, b)
+}
+# A bar for something that has `all` parts of which `seen` are to be seen from `at` on. Returns the new `at`.
+fn scroll(g, b, at, w) {
+    all = w & 0xffffffff
+    seen = w >> 32
+    most = larger(all - seen, 0)
+    if all > seen {
+        c = g[G_C]
+        t = box(bx(b) + bw(b) - 12, by(b), 12, bh(b))
+        long = larger(bh(b) * seen / all, 28)
+        way = bh(b) - long - 4
+        y = by(b) + 2 + way * smaller(at, most) / most
+        if pressed(g, t) {
+            if g[G_Y] < y or g[G_Y] >= y + long { at = (g[G_Y] - by(b) - long / 2) * most / way y = by(b) + 2 + way * larger(0, smaller(at, most)) / most }
+            g[G_GRAB] = g[G_Y] - y + 1
+        }
+        if held(g, t) and g[G_GRAB] != 0 { at = (g[G_Y] - g[G_GRAB] + 1 - by(b) - 2) * most / larger(way, 1) }
+        at = larger(0, smaller(at, most))
+        y = by(b) + 2 + way * at / most
+        k = tint(g, T_LINE)
+        if hot(g, t) or held(g, t) { k = tint(g, T_FAINT) }
+        pill(c, box(bx(t) + 4, y, 6, long), k, 3)
+    }
+    return larger(0, smaller(at, most))
+}
+# A line of text that can be changed. f comes from `line_of`. Returns 1 when Enter is pressed.
+const L_TEXT = 0        # room for it
+const L_LONG = 1
+const L_AT = 2          # where the next letter goes
+const L_FROM = 3        # the other end of what is chosen
+const L_SHIFT = 4       # so many points are left of the box
+fn line_of(s, most) {
+    f = list(5)
+    f[L_TEXT] = bytes(most)
+    line_set(f, s)
+    return f
+}
+fn line_set(f, s) {
+    if len(s) > len(f[L_TEXT]) { s = s[0 : len(f[L_TEXT])] }
+    paste(f[L_TEXT], 0, s)
+    f[L_LONG] = len(s)
+    f[L_AT] = len(s)
+    f[L_FROM] = len(s)
+    f[L_SHIFT] = 0
+}
+fn line_text(f) { return f[L_TEXT][0 : f[L_LONG]] }
+fn field(g, b, f, hint) {
+    c = g[G_C]
+    hot(g, b)
+    if pressed(g, b) { g[G_FIELD] = f }
+    mine = g[G_FIELD] == f and g[G_FOCUS]
+    done = 0
+    if mine { done = line_keys(g, f) }
+    l = tint(g, T_LINE)
+    if mine { l = tint(g, T_SEA) }
+    plate(c, b, l | tint(g, T_FIELD) << 32, 7)
+    i = box(bx(b) + 9, by(b) + 1, bw(b) - 18, bh(b) - 2)
+    t = line_text(f)
+    x = width(c, t[0 : f[L_AT]])
+    if x - f[L_SHIFT] > bw(i) - 2 { f[L_SHIFT] = x - bw(i) + 2 }
+    if x < f[L_SHIFT] { f[L_SHIFT] = larger(0, x - 20) }
+    if pressed(g, b) or held(g, b) and g[G_EVENT] == E_MOVE {
+        f[L_AT] = letter_at(c, t, g[G_X] - bx(i) + f[L_SHIFT])
+        if pressed(g, b) { f[L_FROM] = f[L_AT] if g[G_BUTTON] == 17 { f[L_FROM] = 0 f[L_AT] = len(t) } }
+        x = width(c, t[0 : f[L_AT]])
+    }
+    k = c[C_CLIP]
+    c[C_CLIP] = common(k, i)
+    if c[C_CLIP] != 0 {
+        if mine and f[L_FROM] != f[L_AT] { y = width(c, t[0 : f[L_FROM]]) fill(c, box(bx(i) + smaller(x, y) - f[L_SHIFT], by(b) + 5, larger(x, y) - smaller(x, y), bh(b) - 10), tint(g, T_CHOSEN)) }
+        if len(t) == 0 { left(c, i, hint, tint(g, T_FAINT)) }
+        left(c, moved(i, 0 - f[L_SHIFT], 0), t, tint(g, T_INK))
+        if mine { fill(c, box(bx(i) + x - f[L_SHIFT], by(b) + 6, 1, bh(b) - 12), tint(g, T_INK)) }
+    }
+    c[C_CLIP] = k
+    return done
+}
+# Which letter of t starts nearest to x?
+fn letter_at(c, t, x) {
+    i = 0
+    old = 0
+    while i < len(t) {
+        n = i + (character(t, i) >> 32)
+        w = width(c, t[0 : n])
+        if (w + old) / 2 > x { return i }
+        old = w
+        i = n
+    }
+    return i
+}
+fn line_keys(g, f) {
+    if g[G_EVENT] != E_KEY { return 0 }
+    k = g[G_KEY]
+    at = f[L_AT]
+    t = line_text(f)
+    if k == K_ENTER or k == 156 { return 1 }
+    go = -1
+    if k == K_LEFT { go = at if at > 0 { go = before(t, at) } }
+    if k == K_RIGHT { go = at if at < len(t) { go = at + (character(t, at) >> 32) } }
+    if k == K_HOME { go = 0 }
+    if k == K_END { go = len(t) }
+    if go >= 0 { f[L_AT] = go if g[G_KEYS] & SHIFT == 0 { f[L_FROM] = go } return 0 }
+    if command(g, 'a') { f[L_FROM] = 0 f[L_AT] = len(t) return 0 }
+    a = smaller(at, f[L_FROM])
+    b = larger(at, f[L_FROM])
+    if command(g, 'c') or command(g, 'x') { if b > a { ask(SCREEN | COPY << 8, t[a : b], nil, nil) } if command(g, 'c') { return 0 } line_put(f, "") return 0 }
+    if command(g, 'v') { p = ask(SCREEN | PASTE << 8, nil, nil, nil) line_put(f, p[0 : smaller(find(p, '\n', 0), len(p))]) return 0 }
+    if k == K_BACK { if a == b and a > 0 { f[L_FROM] = before(t, at) } line_put(f, "") return 0 }
+    if k == K_DELETE { if a == b and at < len(t) { f[L_FROM] = at + (character(t, at) >> 32) } line_put(f, "") return 0 }
+    v = g[G_CHAR]
+    if v >= 32 and g[G_KEYS] & (CTRL | SUPER) == 0 { line_put(f, utf8(v)) }
+    return 0
+}
+fn before(t, at) { at -= 1 while at > 0 and t[at] & 0xc0 == 0x80 { at -= 1 } return at }
+# s takes the place of what is chosen.
+fn line_put(f, s) {
+    a = smaller(f[L_AT], f[L_FROM])
+    b = larger(f[L_AT], f[L_FROM])
+    n = f[L_LONG]
+    if n - b + a + len(s) > len(f[L_TEXT]) { return 0 }
+    t = f[L_TEXT]
+    paste(t, a + len(s), t[b : n])
+    paste(t, a, s)
+    f[L_LONG] = n - b + a + len(s)
+    f[L_AT] = a + len(s)
+    f[L_FROM] = f[L_AT]
+}
+fn utf8(v) {
+    b = bytes(4)
+    if v < 0x80 { b[0] = v return b[0 : 1] }
+    if v < 0x800 { b[0] = 0xc0 | v >> 6 b[1] = 0x80 | v & 63 return b[0 : 2] }
+    if v < 0x10000 { b[0] = 0xe0 | v >> 12 b[1] = 0x80 | v >> 6 & 63 b[2] = 0x80 | v & 63 return b[0 : 3] }
+    b[0] = 0xf0 | v >> 18 & 7
+    b[1] = 0x80 | v >> 12 & 63
+    b[2] = 0x80 | v >> 6 & 63
+    b[3] = 0x80 | v & 63
+    return b
+}
+fn join(a, b, c) {
+    o = bytes(len(a) + len(b) + len(c))
+    paste(o, 0, a)
+    paste(o, len(a), b)
+    paste(o, len(a) + len(b), c)
+    return o
+}
