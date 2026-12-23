@@ -12,7 +12,9 @@ const SENT = 64
 
 fn main() {
     s = bytes(128)
-    if not ready() { log("There is no old keyboard.\n") return 0 }
+    r = ready()
+    if r == 0 { log("There is no old keyboard.\n") return 0 }
+    set8(s, WHEEL, r == 2)
     a = host(5, 19)
     b = host(5, 19)
     route(1, a)
@@ -40,6 +42,7 @@ fn mouse(v) {
     data_(v)
     return hear()
 }
+# 0: there is none, 1: there is, 2: and its mouse has a wheel
 fn ready() {
     if port_in(0x64) == 0xff { return 0 }
     order_(0xad)
@@ -52,13 +55,12 @@ fn ready() {
     # A mouse with a wheel wants to be asked in a special way.
     for i in 0 .. 3 { mouse(0xf3) mouse("\xc8\x64\x50"[i]) }
     mouse(0xf2)
-    wheel(hear())
+    wheel = hear() == 3
     mouse(0xf3)
     mouse(100)
     mouse(0xf4)
-    return 1
+    return 1 + wheel
 }
-fn wheel(v) { return 0 }
 fn gather(s) {
     loop {
         v = port_in(0x64)

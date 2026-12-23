@@ -51,6 +51,7 @@ jobs:
       - run: SHOW=1 OUT=/tmp/out python3 tests/run.py machines
       - run: python3 tests/run.py stuck
       - run: SHOW=1 OUT=/tmp/out python3 tests/run.py late
+      - run: python3 tests/run.py wheel
       - run: python3 tests/run.py pages
       - run: python3 tests/run.py fat 2
       - run: python3 tests/run.py damaged

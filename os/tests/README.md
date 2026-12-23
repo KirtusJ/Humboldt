@@ -14,6 +14,7 @@ They need Linux, Python 3, QEMU and OVMF (`apt install qemu-system-x86 ovmf`), a
 | `attack` | a program asks every server and the kernel for nonsense, with and without rights | | 120 rounds of 1,500 requests. No server stopped |
 | `stuck` | the network hangs for ever. The desk stays usable, and the network is replaced | Pillow | replaced after 30 seconds |
 | `late` | a disk that answers three seconds late. The desk hears the keys all the same | | right |
+| `wheel` | the wheel of an old mouse | Pillow | right |
 | `pages` | the page tables of every running program, read through the emulator | | 15 programs. No page was writable and executable, nothing of the gate was open |
 | `shelf` | the file system against a model. The power is cut at random writes, also in the middle of a block | Rust | 1,500 disks, 885,822 orders, 3,326 power cuts, no difference |
 | `fat` | random orders on FAT12, FAT16 and FAT32 disks. Then `fsck` and mtools look at them | dosfstools, mtools | 6 rounds on four disks, about 7,200 orders, no difference |
@@ -37,6 +38,7 @@ The tests were worth their time. Among other things they found that
 
 - the kernel answered a server twice if the one who asked had ended in the same moment,
 - a program that slept could lose a message that came meanwhile. On a slow disk the desk then heard no key any more. This showed only on GitHub's machines, once in about twenty starts. `late` makes it happen every time,
+- the wheel of an old mouse was taken for clicks. No test noticed, and a film of the system in use did,
 - a full disk could not be emptied, because its table needed new room to become smaller,
 - a shadow at the edge of the screen took a loop of four billion steps,
 - a connection stood still after losses, because only one gap in the data was remembered.

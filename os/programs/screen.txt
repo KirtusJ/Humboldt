@@ -235,6 +235,12 @@ fn open(s, m) {
     high = num(s, N_HIGH)
     b = sheet(wide * high * 4)
     if kind(b) == 0 { return nil }
+    # paper, until its program has drawn something
+    n = colour(s, T_PAPER)
+    if v >> 32 & BELOW { n = 0x14262c }
+    set8(b, 0, n | n << 32)
+    n = 8
+    while n < len(b) { paste(b, n, b[0 : smaller(n, len(b) - n)]) n += n }
     s[S_SHEETS][i] = b
     r = i * WIN
     paste(t, r, bytes(WIN))
