@@ -1,6 +1,6 @@
 # AES-128-GCM without tables, so that how long it takes does not depend on the key or the data. 64 bytes are worked on at
 # once: number i of eight has bit i of each of them. The S-box is the circuit of Boyar and Peralta, and the arrangement of
-# the bits is that of BearSSL by Thomas Pornin. See ACKNOWLEDGEMENTS.
+# the bits is that of BearSSL by Thomas Pornin. See NOTICES.md.
 use crypto
 
 # ---- Bits of 4 blocks in 8 numbers

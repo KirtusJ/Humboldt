@@ -1,5 +1,6 @@
 # Counts lines, words and bytes: run words.txt /notes/Welcome.txt
 fn main(text) {
+    if kind(text) == 0 { put("Give a file, like /notes/Welcome.txt\n") return 1 }
     lines = count(text, '\n')
     words = 0
     inside = 0

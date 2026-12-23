@@ -398,5 +398,5 @@ fn item(d, at, name, w) {
     paste(d, at, name)
     d[at + 11] = w & 255
     set2(d, at + 26, w >> 8)
-    set4(d, at + 22, 0x5b960000)    # 22 December 2025
+    set4(d, at + 22, 0x5d960000)    # 22 December 2026
 }

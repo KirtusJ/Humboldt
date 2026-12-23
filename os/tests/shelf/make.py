@@ -23,5 +23,5 @@ replace('look', '''fn look(s) {
     if not open_shelf(s) { log("not opened") bytes(0 - s[S_BLOCKS]) }
 }
 ''')
-s = s.replace('sheet(', 'bytes(')
+s = s.replace('sheet(', 'bytes(').replace('host(5, 26, STICKS)', '0 == 1')
 open(sys.argv[2], 'w').write(s)

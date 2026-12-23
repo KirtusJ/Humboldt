@@ -6,7 +6,7 @@ fn main(k, a, b, c) {
     if k == "sha384" { put(sha512(a, 1)) return 0 }
     if k == "hmac" { put(hmac(a, b)) return 0 }
     if k == "x25519" { put(x25519(a, b)) return 0 }
-    if k == "p256" { if len(b) == 0 { b = nil } r = p256(a, b) if kind(r) == 0 { put("none") return 1 } put(r) return 0 }
+    if k == "point" { if len(b) == 0 { b = nil } r = p256(a, b) if kind(r) == 0 { put("none") return 1 } put(r) return 0 }
     if k == "seal" { put(sealed(a[0 : 32], a[32 : 44], b, c)) return 0 }
     if k == "open" { r = opened(a[0 : 32], a[32 : 44], b, c) if kind(r) == 0 { put("broken") return 1 } put(r) return 0 }
     if k == "ecdsa" { n = (len(a) - 1) / 2 put(decimal(ecdsa(a, b[0 : n], b[n : n * 2], c))) return 0 }

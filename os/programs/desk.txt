@@ -35,7 +35,7 @@ fn main() {
     s[D_CHOICE] = 0
     s[D_APPS] = host(5, 12, "apps.txt", 0)
     s[D_NIGHT] = 0
-    set_(s, "zone", "-480")
+    set_(s, "zone", "-420")
     size = ask(SCREEN | WIDTH << 8, nil, nil, nil)
     s[D_BACK] = ui_at("", box(0, 0, size & 0xffff, size >> 16), BARE | BELOW)
     s[D_BAR] = ui_at("", box(0, 0, size & 0xffff, HIGH), BARE | ABOVE)

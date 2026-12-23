@@ -119,6 +119,9 @@ with tempfile.TemporaryDirectory() as d:
     # The register that stands for nil stays free: with 14 variables there is room for one more value, not for two.
     v = ' '.join(f'a{i} = {i} * len("ab")' for i in range(14)); w = ' + '.join(f'a{i}' for i in range(14)); assert 'too many values' in go('run', text('fn main() { ' + v + ' put((a1 + a2) * (a3 + a4)) put(decimal(kind(nil)), decimal(' + w + ')) }'), status=2)
     assert go('run', text('fn main() { ' + v + ' put(a1 + a2) put(decimal(kind(nil)), decimal(' + w + ')) }')) == b'\x060182'
+    # The same behind a return that needs an instruction of its own.
+    for many, status in ((13, 0), (14, 2)):
+        r = go('run', text('fn main(x) { if len(x) == 9 { return 1000 } ' + ' '.join(f'a{i} = {i} * len("ab")' for i in range(many)) + ' a0 = (a1 + a2) * (a3 + a4) if kind(nil) != 0 { return 77 } return ' + ' + '.join(f'a{i}' for i in range(many)) + ' }'), '=a', status=status); assert 'too many values' in r if status else r == b'240\n'
     # What a function releases, when one above it kept an object of one between them.
     assert go('run', text('fn main() { l = list(2) g(l) c = l[1] return kind(c[0]) } fn g(l) { b = bytes(8) h(l, b) c = list(15) l[1] = c d = bytes(32) for i in 0 .. 32 { d[i] = 42 } return d } fn h(l, b) { x = bytes(104) l[0] = b return 0 }')) == b'0\n'
     # Powers: none without permission, files only inside their folder.

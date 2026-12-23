@@ -1,12 +1,11 @@
-# monkey.py ACTIONS SEED: does things at random on the desk and looks whether everything still lives. Needs vm.py beside it.
-import sys,os,random,time,re
-sys.path.insert(0,os.environ.get('VM','/tmp/t')); src=open(os.environ.get('VM','/tmp/t')+'/vm.py').read().split("if __name__=='__main__':")[0]; exec(src)
-N,seed=int(sys.argv[1]),int(sys.argv[2]); R=random.Random(seed)
-v=VM('-netdev user,id=n0,restrict=on -device virtio-net-pci,netdev=n0'); v.until('network address'); time.sleep(1.5)
+"""desk.py IMAGE ACTIONS SEED: does things at random on the desk and looks whether everything still lives."""
+import random, sys
+from vm import *
+N, seed = int(sys.argv[2]), int(sys.argv[3]); R = random.Random(seed)
+v = VM(disk(sys.argv[1]), ' -netdev user,id=n0,restrict=on -device virtio-net-pci,netdev=n0', name='desk'); v.until('network address'); time.sleep(1.5)
 apps=['terminal','files','text','web','pictures','drawing','calculator','clock','thin','system','settings','guide']
 keys=['ret','esc','tab','up','down','left','right','pgup','pgdn','home','end','delete','backspace','f5','ctrl-a','ctrl-c','ctrl-v','ctrl-x','ctrl-z','ctrl-f','ctrl-s','ctrl-o','ctrl-d','ctrl-l','alt-tab','alt-f4','meta_l-up','meta_l-down','meta_l-left','meta_l-right','meta_l-l','meta_l-t','meta_l-e','alt-left','shift-left','shift-end','spc']
-def alive():
-    x,y=v.x,v.y; v.move(300,500); time.sleep(.4); v.shot('m1'); v.move(700,520); time.sleep(.4); v.shot('m2'); return Image.open(OUT+'m1.png').tobytes()!=Image.open(OUT+'m2.png').tobytes()
+def alive(): v.move(300,500); time.sleep(.4); a=v.picture().tobytes(); v.move(700,520); time.sleep(.4); return a!=v.picture().tobytes()
 seen=0; log=[]
 for i in range(N):
     a=R.random(); x,y=R.randrange(1280),R.randrange(800)
@@ -21,9 +20,9 @@ for i in range(N):
     elif a<.75: log.append('right'); v.click(x,y,2)
     elif a<.8: log.append(f'wheel'); v.do('mouse_move 0 0 %d'%R.choice([-3,3]))
     else: k=R.choice(keys); log.append(k); v.key(k)
-    if v.p.poll() is not None: print('it is off after',i,log[-5:]); break
+    if v.p.poll() is not None: print('it is off after',i,log[-5:]); seen=99; break
     s=[l for l in v.log().split('\n') if ' stopped: ' in l and ' stopped: 43' not in l or 'fault' in l]
     if len(s)>seen: print(i,s[seen:],'after',log[-6:],flush=True); seen=len(s)
-    if i%40==39 and not alive(): print('dead after',i,log[-60:]); v.shot('dead'); break
-else: print('done',N,'actions,',seen,'stops')
-v.shot('monkey'); v.end()
+    if i%40==39 and not alive(): print('dead after',i,log[-60:]); v.picture().save(OUT+'dead.png'); seen=99; break
+print('seed',seed,N,'actions,',seen,'stops')
+v.end(); sys.exit(bool(seen))

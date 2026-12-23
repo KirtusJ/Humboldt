@@ -20,6 +20,9 @@ const S_CELL = 16       # how wide a letter is
 const S_SINCE = 17
 const S_DRAW = 18       # there is something new to see
 const S_THEN = 19       # `make` only writes the program
+const S_AHEAD = 20      # keys pressed while something runs: they count when it is over
+const S_KEYS = 21       # how many
+const AHEAD = 256
 const ROOM = 1000000
 
 
@@ -38,6 +41,8 @@ fn main(first) {
     s[S_CHILD] = 0
     s[S_STAGE] = 0
     s[S_DRAW] = 1
+    s[S_AHEAD] = bytes(AHEAD * 8)
+    s[S_KEYS] = 0
     g[G_FIELD] = s[S_LINE]
     face(g, MONO | 15 << 8)
     s[S_CELL] = width(g[G_C], "mmmmmmmmmm") / 10
@@ -64,6 +69,7 @@ fn full(s, n) { if len(n) > 0 { if n[0] == '/' { return n } } if n == "." { retu
 
 fn turn(s) {
     g = s[S_G]
+    while s[S_CHILD] == 0 and s[S_KEYS] > 0 { catch_up(s, g) }
     loop {
         r = next_event(g)
         if r == 0 { if s[S_CHILD] > 0 { host(5, 8, s[S_CHILD]) } return 0 }
@@ -86,6 +92,19 @@ fn turn(s) {
     if w >= 0 { reply(m, nil) }
     return 1
 }
+# The first of the keys that wait
+fn catch_up(s, g) {
+    a = s[S_AHEAD]
+    k = get8(a, 0)
+    paste(a, 0, a[8 : AHEAD * 8])
+    s[S_KEYS] = s[S_KEYS] - 1
+    g[G_EVENT] = E_KEY
+    g[G_KEY] = k & 255
+    g[G_KEYS] = k >> 8 & 255
+    g[G_CHAR] = k >> 16
+    keys(s, g)
+    s[S_DRAW] = 1
+}
 fn keys(s, g) {
     e = g[G_EVENT]
     w = wheel(g, g[G_C][C_SIZE])
@@ -95,7 +114,9 @@ fn keys(s, g) {
     if k == K_PAGEUP { s[S_UP] = s[S_UP] + 10 return 0 }
     if k == K_PAGEDOWN { s[S_UP] = larger(0, s[S_UP] - 10) return 0 }
     if s[S_CHILD] > 0 {
-        if command(g, 'c') { host(5, 8, s[S_CHILD]) }
+        if command(g, 'c') { host(5, 8, s[S_CHILD]) s[S_KEYS] = 0 return 0 }
+        n = s[S_KEYS]
+        if n < AHEAD { set8(s[S_AHEAD], n * 8, k | g[G_KEYS] << 8 | g[G_CHAR] << 16) s[S_KEYS] = n + 1 }
         return 0
     }
     l = s[S_LINE]
@@ -460,8 +481,8 @@ fn boot(s, f) {
     o = ""
     while at < len(l) { x = join3("/disks/", name_in(l, at), "/EFI/BOOT/BOOTX64.EFI") if kind(ask(FILES | FACTS << 8, x, nil, nil)) == 2 { n += 1 o = x } at = after(l, at) }
     if n != 1 { return wrong(s, "there has to be one disk with a system, and there are ", decimal(n)) }
-    if not copy_one(o, join3(o[0 : len(o) - 3], "OLD", "")) or kind(write(o, d)) != 1 { return wrong(s, "it could not be written: ", o) }
-    line(s, "The next start uses it. The one before is BOOTX64.OLD beside it.")
+    if not copy_one(o, join3(o[0 : len(o) - 11], "BEFORE.EFI", "")) or kind(write(o, d)) != 1 { return wrong(s, "it could not be written: ", o) }
+    line(s, "The next start uses it. The one before is BEFORE.EFI beside it.")
 }
 fn mv(s, a, b) { if kind(ask(FILES | RENAME << 8, a, into(s, a, b), nil)) == 0 { wrong(s, "this could not be moved: ", a) } }
 fn edit(s, f) { if kind(ask(DESK | LAUNCH << 8, "text", f, nil)) == 0 { wrong(s, "the program Text could not be started", "") } }

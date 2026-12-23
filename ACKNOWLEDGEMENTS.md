@@ -9,4 +9,6 @@ Kirtus Justus created and named Humboldt. He set its purpose: a machine-first by
 - **A third audit**, also in the Antigravity CLI and without a name, found more than forty places in version 0.3. The most important was a rule about memory that three implementations had wrong together.
 - **A fourth review**, again with **Tern** and **Fennel**, found a mistake in the constants of version 0.4 before it was published.
 
+**Humboldt OS** was asked for by Kirtus Justus and designed and written by **Claude**, by Anthropic: the gate, the kernel, the drivers, the programs, the tests and the documents. What comes from others is named in its [notices](os/NOTICES.md).
+
 Humboldt builds on [Emperor](https://github.com/KirtusJ/Emperor), whose receiver decides from the exact bytes, and checks its ER01 program against Emperor and [Splendida](https://github.com/KirtusJ/Splendida).

@@ -18,7 +18,7 @@ fn main() {
     }
     log(decimal(n)) log(" pages, the longest took ") log(decimal(most / 1000000)) log(" ms\nend of test\n")
 }
-fn pick(i) { if i == 0 { return "test.html" } if i == 1 { return "test2.html" } return "gh.html" }
+fn pick(i) { if i == 0 { return "test.html" } if i == 1 { return "test2.html" } return "big.html" }
 fn next(x, n) { v = x[0] v = v ^ v << 13 v = v ^ v >> 7 v = v ^ v << 17 x[0] = v return (v >> 11) % n }
 data BITS = "<table><tr><td></td></table><table></tr>\"'<>&#x;&#99999999999999;<ul><li><pre></pre><h1 id=x><a href=><img src=x width=99999999 height=-5><td colspan=1000 rowspan=99999><select><option><textarea><form action=><input type=radio checked>\0\xff\xc3\xe2\x82<!--<title>"
 fn damaged(p, h, x) {

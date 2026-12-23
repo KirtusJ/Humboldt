@@ -58,6 +58,7 @@ The compiler, the translator and the receiver are Humboldt programs. Nobody has 
 | [`humboldt`](humboldt), [`humboldt.exe`](humboldt.exe) | the command |
 | [`src`](src) | the programs it is made of, and the gate |
 | [`programs`](programs) | examples |
+| [`os`](os) | an operating system written in Humboldt |
 | [`core`](core), [`device`](device) | the portable machine in Rust and its C interface, for chips |
 | [`receiver`](receiver) | the receiver a second time, in Rust, for hosts and tests |
 | [`docs`](docs), [`acr`](acr), [`tests`](tests) | the two formats, the review, the tests |
@@ -74,6 +75,12 @@ The compiler, the translator and the receiver are Humboldt programs. Nobody has 
 | [`crc32`](programs/crc32.hn) | 145 | CRC-32 |
 | [`thermostat`](programs/thermostat.hn) | 121 | a heater's rule, with state kept between runs |
 | [`words`](programs/words.hn) | 45 | counts words |
+
+## Humboldt OS
+
+[![Three windows on a map of Chimborazo: a text editor, a terminal, and a guide](os/desk.jpg)](os/README.md)
+
+[Humboldt OS](os/README.md) is a small operating system with a desk, a network and a web reader. Everything above a gate of 11 KB is written in Humboldt, the kernel too, and no program enters the processor before the receiver has judged it. It is a first alpha and ran in emulated computers only. With [QEMU](https://www.qemu.org/download/) it starts by `sh os/run.sh` on Linux or `os\run.cmd` on Windows.
 
 ## Build it yourself
 
@@ -97,7 +104,7 @@ A text can begin with `use name`. Then it can use what `name.txt` beside it hold
 
 ## On a chip
 
-[`device`](device) is a static library with one C function. The checker and the machine take 8,366 bytes of program memory on a Cortex-M4, 9,700 on a Cortex-M0+ and 10,760 on RISC-V, and 1.8 to 2.4 KB of stack. [`heater.c`](device/heater.c) shows the idea: the firmware stays in C, and the rule that decides when to heat is a program that can be replaced while the heater runs.
+[`device`](device) is a static library with one C function. The checker and the machine take 8,326 bytes of program memory on a Cortex-M4, 9,732 on a Cortex-M0+ and 10,682 on RISC-V, and 1.8 to 2.4 KB of stack. [`heater.c`](device/heater.c) shows the idea: the firmware stays in C, and the rule that decides when to heat is a program that can be replaced while the heater runs.
 
 ## Limits
 

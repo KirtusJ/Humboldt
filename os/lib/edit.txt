@@ -186,7 +186,15 @@ fn edit_keys(g, e) {
     if k == K_ENTER or k == 156 { return new_line(e, t) }
     if k == K_TAB { return tab(e, t, h & SHIFT) }
     v = g[G_CHAR]
-    if v >= 32 and h & (CTRL | SUPER) == 0 { insert_(e, utf8(v)) return 1 }
+    if v >= 32 and h & (CTRL | SUPER) == 0 {
+        if v == '}' and at == e[E_FROM] {
+            # the end of a block stands below its start
+            a = line_start(t, at)
+            if at - a >= 4 and count(t[a : at], ' ') == at - a { e[E_FROM] = at - 4 }
+        }
+        insert_(e, utf8(v))
+        return 1
+    }
     return 0
 }
 fn new_line(e, t) {

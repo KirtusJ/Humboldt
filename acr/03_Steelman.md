@@ -12,7 +12,7 @@ A second claim says what this is for:
 
 ## The case for it
 
-**Little has to be trusted, and it is named.** A program becomes machine code through a [translator](../src/x64.hn) that nobody has to trust. A [receiver](../src/eh02.hn) of 1,432 bytes judges the result by rules that each concern one instruction or one jump. What it accepts runs in a cell of memory behind a [gate](../src/gate.s) of 4,576 bytes on Linux and 5,960 on Windows. For keeping a program inside its cell, the gate and the receiver are the parts that count, and below them the system and the processor.
+**Little has to be trusted, and it is named.** A program becomes machine code through a [translator](../src/x64.hn) that nobody has to trust. A [receiver](../src/eh02.hn) of 1,432 bytes judges the result by rules that each concern one instruction or one jump. What it accepts runs in a cell of memory behind a [gate](../src/gate.s) of 4,576 bytes on Linux and 5,952 on Windows. For keeping a program inside its cell, the gate and the receiver are the parts that count, and below them the system and the processor.
 
 This is worth more than it sounds. In October 2026 two mistakes in the compiler of Wasmtime became known that could let programs out of their sandbox [1]. Humboldt's translator can make the same kind of mistake, and the receiver then refuses its code.
 
@@ -24,29 +24,31 @@ This is worth more than it sounds. In October 2026 two mistakes in the compiler 
 
 **The machines agree.** Three million random programs gave the same output, state, steps, reason and offset in the portable machine and as machine code. So did every instruction with 39 values for each operand, 1,287,702 cases. A second implementation in Python agrees with the portable one, and random texts give what Python gives for the same text.
 
-**The tests would notice.** All 52 deliberate faults in the gate, the receiver, the translator, the compiler, the command and the portable machine are noticed by a test, among them most of those the reviews found. 271 small random changes found 13 gaps in the tests, which are closed since. Artificial faults are a common way to judge tests. In a study at Google they went along with 70% of the serious real ones [4].
+**The tests would notice.** All 58 deliberate faults in the gate, the receiver, the translator, the compiler, the command and the portable machine are noticed by a test, among them most of those the reviews found. 271 small random changes found 13 gaps in the tests, which are closed since. Artificial faults are a common way to judge tests. In a study at Google they went along with 70% of the serious real ones [4].
 
 **It builds itself, and that was checked from outside.** The command rebuilds itself in a twentieth of a second, and the Windows version too. The same bytes come from the portable machine and from the Python implementation. A second compiler, written separately, leads to the same compiler. Only the gate was made with another tool, an assembler. The second review repeated this for version 0.2.
 
-**It runs on two systems.** On GitHub's machines with Ubuntu 26.04 and Windows Server 2025 the command passes the attacks on its gate, 1,749 and 1,758 uses, 20,021 damaged messages on each, and the calls of the official MCP client. The Windows command builds the Linux one, and the other way round.
+**It runs on two systems.** On GitHub's machines with Ubuntu 26.04 and Windows Server 2025 the command passes the attacks on its gate, 2,172 and 2,191 uses, 20,026 damaged messages on each, and the calls of the official MCP client. The Windows command builds the Linux one, and the other way round.
 
 **It is quick.** Whole processes, start included, in milliseconds on a shared server at 2.1 GHz. Medians of 11 runs in random order:
 
 | | start and end | words, 8 MB | CRC-32, 8 MB | fib(32) | sieve, 10 million | sort 1 million |
 |---|---:|---:|---:|---:|---:|---:|
-| C, gcc -O2 | 1.3 | 12 | 29 | 5.4 | 52 | 101 |
-| Humboldt, program | 1.2 | 22 | 45 | 16 | 69 | 160 |
-| Humboldt, from its text | 1.8 | 23 | 45 | 16 | 70 | 165 |
-| LuaJIT | 2.3 | 48 | 51 | 24 | 305 | 230 |
-| Lua | 2.1 | 331 | 322 | 136 | 925 | 585 |
-| Python, the same loops | 16 | 286 | 815 | 252 | 922 | 2,257 |
-| Python, with its libraries | 16 | 105 | 22 | 251 | 72 | 611 |
+| C, gcc -O2 | 1.4 | 13 | 29 | 5.4 | 52 | 104 |
+| Humboldt, program | 1.3 | 23 | 45 | 17 | 77 | 164 |
+| Humboldt, from its text | 1.6 | 23 | 45 | 18 | 78 | 163 |
+| LuaJIT | 1.9 | 50 | 52 | 27 | 333 | 221 |
+| Lua | 2.1 | 328 | 330 | 136 | 942 | 642 |
+| Python, the same loops | 15 | 298 | 808 | 263 | 953 | 2,462 |
+| Python, with its libraries | 15 | 117 | 22 | 265 | 76 | 645 |
 
 Against the same loops in an interpreter this is a large gain. Python's libraries are written in C, and where one fits the task it can be faster than Humboldt, as for CRC-32. Nothing here says that Humboldt is faster than Python at a task somebody would solve with a library.
 
 **A page is enough.** Two fresh models, a small and a medium-sized one, got the [page](trial/PAGE.txt) and [eight tasks](trial/TASKS.md). They wrote all first attempts before running anything. On inputs they never saw, 16 of 16 were right. The tasks include an expression evaluator, a JSON lookup, CSV to JSON, and counting different words over several files. In the second review its two AI reviewers, Tern and Fennel, wrote one more program each from the page. Both were right on all 7,687 inputs.
 
-**The chip gets the same programs.** The checker and the portable machine take 8,366 bytes on a Cortex-M4, 9,700 on a Cortex-M0+ and 10,760 on RISC-V, with 1.8 to 2.4 KB of stack, no heap and no code for a panic. That is up to a tenth more than in version 0.2, for programs that are 18% smaller. A heater's firmware took 30,855 altered rules and kept working.
+**The chip gets the same programs.** The checker and the portable machine take 8,326 bytes on a Cortex-M4, 9,732 on a Cortex-M0+ and 10,682 on RISC-V, with 1.8 to 2.4 KB of stack, no heap and no code for a panic. That is up to a tenth more than in version 0.2, for programs that are 18% smaller. A heater's firmware took 30,855 altered rules and kept working.
+
+**It carries an operating system.** [Humboldt OS](../os/README.md) is a kernel, drivers, a file system, a network with TLS 1.3, a desk with windows and a dozen programs, all written in Humboldt for this version. It was the hardest use so far, and it changed the language: libraries that use libraries, and the receiver now stands between the kernel and the processor. It has a case and weak points of its own.
 
 **It does Emperor's work, and some of the work around it.** [`er01.hb`](../programs/er01.hb) decides what Emperor's type check and Splendida's agreement check decide, on 414,353 cases. [`limit.hb`](../programs/limit.hb) writes Emperor's own `borrow.bin`. [`sums.hb`](../programs/sums.hb) checks the published checksums of Huddle, Breakwater and Phobos Club, 539 files, in 1,229 bytes and without Python or `sha256sum`. [`lines.hb`](../programs/lines.hb) starts git and reads files.
 
@@ -54,7 +56,7 @@ Against the same loops in an interpreter this is a large gain. Python's librarie
 
 - **It does not say a program is right.** The receiver says what code can touch, not what it means. Emperor's own profiles say more, about less.
 - **It does not say this idea is new.** Software fault isolation is decades old. What is unusual is the size, and that the receiver, the translator and the compiler are programs in the language they serve.
-- **It does not say Humboldt is as fast as C.** It takes 1.3 to 3 times as long here. The Lua programs are plain Lua. With typed arrays LuaJIT would do better at the sieve and the sort.
+- **It does not say Humboldt is as fast as C.** It takes 1.5 to 3 times as long here. The Lua programs are plain Lua. With typed arrays LuaJIT would do better at the sieve and the sort.
 - **It does not say every desktop.** Machine code exists for x86-64 on Linux and Windows. Elsewhere there is the portable machine, which took 11 to 23 times as long here and is written in Rust.
 
 ## Weakest points
