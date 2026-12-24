@@ -134,7 +134,7 @@ print(f'{forms} forms, {checked} lines: the same bytes')
 def fills(n): t = '.byte 1\n' * (64 - n) + '.balign 64\nret\n'; return gnu(t)[0], ours(t)[0]
 OTHER = [n for n in range(1, 64) if len(set(fills(n))) > 1]; version = subprocess.run(['as', '--version'], capture_output=True, text=True).stdout.split('\n')[0]
 if OTHER: g, o = fills(OTHER[0]); assert len(g) == len(o) and g[:64 - OTHER[0]] == o[:64 - OTHER[0]] and g[-1:] == o[-1:]; print(f'{version} fills gaps of {OTHER[0]} bytes and {len(OTHER) - 1} other lengths in another way: {g[64 - OTHER[0]:-1].hex()}, here {o[64 - OTHER[0]:-1].hex()}')
-def gap(n): return f'.balign {n}, 0x90' if OTHER else f'.balign {n}'
+def gap(n): return f'.balign {n}, 0xcc' if OTHER else f'.balign {n}'
 
 # ---- Random texts
 def same(text, what):
