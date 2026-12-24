@@ -24,11 +24,11 @@ This is worth more than it sounds. In October 2026 two mistakes in the compiler 
 
 **The machines agree.** Three million random programs gave the same output, state, steps, reason and offset in the portable machine and as machine code. So did every instruction with 39 values for each operand, 1,287,702 cases. A second implementation in Python agrees with the portable one, and random texts give what Python gives for the same text.
 
-**The tests would notice.** All 59 deliberate faults in the gate, the receiver, the translator, the compiler, the command and the portable machine are noticed by a test, among them most of those the reviews found. 271 small random changes found 13 gaps in the tests, which are closed since. Artificial faults are a common way to judge tests. In a study at Google they went along with 70% of the serious real ones [4].
+**The tests would notice.** All 61 deliberate faults in the gate, the receiver, the translator, the compiler, the command and the portable machine are noticed by a test, among them most of those the reviews found. 271 small random changes found 13 gaps in the tests, which are closed since. Artificial faults are a common way to judge tests. In a study at Google they went along with 70% of the serious real ones [4].
 
 **It builds itself, and that was checked from outside.** The command rebuilds itself in a twentieth of a second, and the Windows version too. The same bytes come from the portable machine and from the Python implementation. A second compiler, written separately, leads to the same compiler. Only the gate was made with another tool, an assembler. The second review repeated this for version 0.2.
 
-**It runs on two systems.** On GitHub's machines with Ubuntu 26.04 and Windows Server 2025 the command passes the attacks on its gate, 2,172 and 2,191 uses, 20,026 damaged messages on each, and the calls of the official MCP client. The Windows command builds the Linux one, and the other way round.
+**It runs on two systems.** On GitHub's machines with Ubuntu 26.04 and Windows Server 2025 the command passes the attacks on its gate, 2,191 and 2,210 uses, 20,026 damaged messages on each, and the calls of the official MCP client. The Windows command builds the Linux one, and the other way round.
 
 **It is quick.** Whole processes, start included, in milliseconds on a shared server at 2.1 GHz. Medians of 11 runs in random order:
 

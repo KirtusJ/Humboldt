@@ -25,7 +25,7 @@ ENV = dict(fit=fit, shl=shl, shr=shr, div=div, rem=rem, ror=ror, Stop=Stop)
 LEVEL = {'|': 1, '^': 2, '&': 3, '<<': 4, '>>': 4, '+': 5, '-': 5, '*': 6, '/': 6, '%': 6}
 PY = {'|': '(%s | %s)', '^': '(%s ^ %s)', '&': '(%s & %s)', '<<': 'shl(%s, %s)', '>>': 'shr(%s, %s)', '+': 'fit(%s + %s)', '-': 'fit(%s - %s)', '*': 'fit(%s * %s)', '/': 'div(%s, %s)', '%': 'rem(%s, %s)'}
 class Function:
-    def __init__(s, name, params, others): s.vars = list(params); s.fixed = []; s.name, s.others, s.loops, s.h, s.p, s.n = name, others, 0, [], [], 0
+    def __init__(s, name, params, others): s.vars = list(params); s.fixed = []; s.name, s.others, s.loops, s.h, s.p, s.n = name, others, 0, [], [], 0; s.lost = False
     def number(s): return R.choice([0, 1, 2, 3, 7, 8, 31, 63, 127, 128, 255, 256, 1000, 65536, 2**31 - 1, 2**31, 2**32 - 1, 2**40 + 5, R.randrange(100)])
     def value(s, d):
         """Text, how tightly it binds, and Python."""
@@ -67,10 +67,22 @@ class Function:
                 if v not in s.vars: s.vars.append(v)
             elif k < .45 and set(s.vars) - set(s.fixed): v, o, x = R.choice([v for v in s.vars if v not in s.fixed]), R.choice(list('+-*/%&|^')), s.value(d2); s.line(f'{v} {o}= {x[0]}', f'{v} = {PY[o] % (v, x[2])}', i)
             elif k < .7:
-                c, p = s.condition(2); s.line(f'if {c} {{', f'if {p}:', i); s.body(i + 1, d - 1, loop)
-                if R.random() < .3: c, p = s.condition(1); s.line(f'}} else if {c} {{', f'elif {p}:', i); s.body(i + 1, d - 1, loop)
-                if R.random() < .5: s.line('} else {', 'else:', i); s.body(i + 1, d - 1, loop)
+                # Sometimes every branch gives a new variable its value, or leaves. Then it exists behind them. At times one branch forgets it, or a loop does it.
+                v = s.new() if loop and len(s.vars) < 8 and R.random() < .5 or len(s.vars) < 8 and R.random() < .3 else None; surely = True; got = False
+                def arm():
+                    nonlocal surely, got
+                    how = R.random() if v else 1
+                    if v and loop and how < .15: x = R.choice(['break', 'continue']); s.line(x, x, i + 1); return
+                    got = got or how < .98
+                    if v and how < .55: x = s.value(1); s.line(f'{v} = {x[0]}', f'{v} = {x[2]}', i + 1)
+                    s.body(i + 1, d - 1, loop)
+                    if v and .55 <= how < .98: x = s.value(1); s.line(f'{v} = {x[0]}', f'{v} = {x[2]}', i + 1)
+                    if v and how >= .98: surely = False
+                c, p = s.condition(2); s.line(f'if {c} {{', f'if {p}:', i); arm()
+                if R.random() < .3: c, p = s.condition(1); s.line(f'}} else if {c} {{', f'elif {p}:', i); arm()
+                if v or R.random() < .5: s.line('} else {', 'else:', i); arm()
                 s.h.append('    ' * i + '}')
+                if got: s.vars.append(v); s.line(f'put(decimal({v}), " ")', f'out.append({v})', i); s.lost = s.lost or not surely
             elif k < .85 and s.loops < 3:
                 s.loops += 1; v = s.new(); n = R.randrange(0, 6); a = R.randrange(0, 3); s.line(f'for {v} in {a} .. {n} {{', f'for {v} in range({a}, {n}):', i); s.vars.append(v)
                 s.fixed.append(v); s.body(i + 1, d - 1, True); s.vars.remove(v); s.h.append('    ' * i + '}')
@@ -79,24 +91,28 @@ class Function:
         s.vars = [v for v in s.vars if v in before]          # one made in a branch may not exist behind it
         s.p.append('    ' * i + 'pass')
 def program(k):
-    fs, h, p = [], [], []
+    fs, h, p = [], [], []; lost = False
     for j in range(R.randrange(0, 3)):
-        n = R.randrange(1, 4); f = Function(f'f{k}x{j}', [f'a{i}' for i in range(n)], list(fs)); f.body(1, 1, False); x = f.value(2)
+        n = R.randrange(1, 4); f = Function(f'f{k}x{j}', [f'a{i}' for i in range(n)], list(fs)); f.body(1, 1, False); x = f.value(2); lost = lost or f.lost
         h += [f'fn {f.name}({", ".join(f"a{i}" for i in range(n))}) {{', *f.h, f'    return {x[0]}', '}']
         p += [f'def {f.name}({", ".join(f"a{i}" for i in range(n))}):', *f.p, f'    return {x[2]}']; fs.append((f.name, n))
-    f = Function('main', [], fs); f.body(1, 3, False); f.body(1, 2, False)
-    return '\n'.join(['fn main() {', *f.h, '    put("end\\n")', '}', *h]) + '\n', '\n'.join(['def main():', *f.p, *p]) + '\n'
-ran = stopped = wide = 0
+    f = Function('main', [], fs); f.body(1, 3, False); f.body(1, 2, False); lost = lost or f.lost
+    return '\n'.join(['fn main() {', *f.h, '    put("end\\n")', '}', *h]) + '\n', '\n'.join(['def main():', *f.p, *p]) + '\n', lost
+ran = stopped = wide = lost = 0
 with tempfile.TemporaryDirectory() as d:
     for k in range(N):
-        h, p = program(k); out = []; e = dict(ENV, out=out); exec(p, e)
+        h, p, forgot = program(k); out = []; e = dict(ENV, out=out); exec(p, e)
         try: e['main'](); want = ''.join(f'{v} ' for v in out) + 'end\n'
         except Stop: want = None
+        except NameError: want = 'a name without a value'; assert forgot
         open(d + '/p.txt', 'w', newline='', encoding='utf-8').write(h); r = subprocess.run([*H, 'run', d + '/p.txt', '--steps', '20000000'], capture_output=True, text=True)
         if r.returncode == 2 and any(w in r.stderr for w in ('too many values', 'constant is too large', 'division by zero')): wide += 1; continue
+        # Whoever forgets a value is refused, and nobody else
+        if forgot and r.returncode == 2 and 'may have no value' in r.stderr: lost += 1; ran += 1; continue
         ok = r.stdout == want if want is not None else r.returncode == 1 and 'stopped' in r.stderr
         if not ok: open('different.txt', 'w').write(h); sys.exit(f'program {k} differs, see different.txt\nPython   {want}\nHumboldt {r.stdout}{r.stderr}')
         ran += 1; stopped += want is None
 assert stopped < ran * 2 // 3
-print(f'{stopped} of them stop, because a number does not fit or is divided by zero. {wide} more were refused, because they need too many registers or a constant part fails')
+print(f'{stopped} of them stop, because a number does not fit or is divided by zero. {wide} more were refused, because they need too many registers or a constant part fails. {lost} use a name that may have no value, and are refused')
+assert lost > ran // 500
 done(ran, N * 2 // 5, 'random texts give what Python gives')

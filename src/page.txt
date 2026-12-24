@@ -48,7 +48,8 @@ OUTPUT  put(x, y, ...) writes bytes as they are, and an integer as ONE byte. Use
         returns. With put that integer is not shown: it is the exit status, 0 to 255, and others become 255.
         Bytes returned from main are written.
 
-NAMES   A variable begins with its first assignment and belongs to its function. There are no globals:
+NAMES   A variable begins with its first assignment and belongs to its function. It can be used where every
+        way that leads there has given it a value: give it one before an if or a loop. There are no globals:
         pass a list. const N = 10 and data D = "text" or data D = 00 ff 1a stand outside functions.
 
 WORDS   if c { } else if c { } else { }    while c { }    loop { }    for i in a .. b { }

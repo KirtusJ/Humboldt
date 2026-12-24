@@ -117,5 +117,6 @@ A text can begin with `use name`. Then it can use what `name.txt` beside it hold
 - There are no fractions and no maps. Values other than integers, bytes and lists do not exist.
 - A library is text beside the program. There is no collection of libraries yet.
 - With `put`, a program's answer is its exit status: 0 to 255, and any other answer becomes 255. In version 0.3 an answer of 256 looked like a success. Give 0 for success, and write counts to the output.
+- A name that may have no value where it is read is refused since 24 December 2026. A program made before that keeps its bytes. Its text may need one line more to be made again, which gives the name a value before the `if` or the loop.
 
 It is named after the Humboldt penguin and after Alexander and Wilhelm von Humboldt. Kirtus Justus created and named it. [AI acknowledgements](ACKNOWLEDGEMENTS.md)

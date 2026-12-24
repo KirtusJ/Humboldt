@@ -1,4 +1,4 @@
-# f5e75875d89ce7ca7f99a59da533afe7bddd195f4cc9b3dd8b10aba06ce093c1
+# 10a02bdbc9f4bce154216e30a54295b3436398615dd095b00597a8b78e14fab3
 # Builds the humboldt command from the programs beside this one, for Linux on x86-64 or for Windows on x86-64:
 #   humboldt run build.hb --read . --allow programs --output humboldt.new
 #   humboldt run build.hb = =windows --read . --allow programs --output humboldt.exe
@@ -396,6 +396,8 @@ fn main(archive, system) {
     n = 4
     r = nil
     m = nil
+    p = nil
+    c = nil
     for i in 0 .. 4 {
         p = load(i)
         c = give(t, x, p, SETUP[i * 3 : i * 3 + 3])
