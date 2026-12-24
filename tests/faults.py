@@ -87,6 +87,8 @@ faults = [
     ('a message ends nothing', 'x64.hn', '    if b == 0x88 { li(g, 0, at << 8 | 42); emit(g, 0xe9, 5); exit(g) }\n', '', FUZZ),
     ('a message is as long as it likes', 'humboldt.hn', 'd = clip(host(6, OUTPUT), SHOWN)', 'd = host(6, OUTPUT)', COMMAND),
     ('private names are known everywhere', 'make.hn', "    if t[a] == '_' { own = since(s, a) }\n", '', COMMAND),
+    ('a name without a value can be used if a function has it', 'make.hn', '            if (t[k * 24 + WHAT] == 0 or t[k * 24 + WHAT] == 4) and look', '            if t[k * 24 + WHAT] == 0 and look', COMMAND),
+    ('a call hides a name without a value', 'make.hn', " and look(s, i + 1) != '(' { behind", ' { behind', COMMAND),
     ('two files define one name', 'make.hn', '    if part(s, y, WHAT) != 0 {\n        before', '    if part(s, y, WHAT) != 0 and a < s[LIB] {\n        before', COMMAND),
     ('a constant wins against a parameter', 'make.hn', '        if free(s, peek(s) - 256) == 0 { return 0 }\n', '', COMMAND),
     ('a large number of a function is cut', 'x64.hn', 'return (f[at + 1] & 15) << 8 | f[at + 2]', 'return f[at + 2]', MANY),

@@ -80,6 +80,11 @@ with tempfile.TemporaryDirectory() as d:
         ('loop { if len(a) > 3 { k = 4 break } else if len(a) > 1 { k = 5 break } else { k = 6 } break } put(decimal(k))', 0), ('loop { if len(a) > 1 { put("x") break } k = 1 break } put(decimal(k))', 1), ('if len(a) > 1 { k = 1 } k = 3 put(decimal(k))', 0), ('if len(a) > 1 { k = 1 } k += 3', 1),
         ('if len(a) > 1 { k = list(2) } k[0] = 1', 1), ('for i in 0 .. 2 { } put(decimal(i))', 0), ('for j in 0 .. 2 { for i in 0 .. 2 { } } put(decimal(i))', 1)):
         m = go('run', text('fn main(a) {\n' + body + '\n}'), '=xy', status=2 * line); assert not line or ':2: ' in m and 'may have no value' in m, (body, m)
+    # A variable may have the name of a function, of the text or a built-in one, and one that is called too. The rule is the same.
+    for name in ('v', 'f', 'count', 'len', 'decimal'):
+        loop = 'fn main(a) {\n put(decimal(len(a) + f(1) + count(a, 1)), "\\n")%s\n for i in 0 .. 3 { b = i * 100 + len(a) * (i + 7) + len(a) * (i * 3 + 1) * (i + 2)\n if i == 0 { NAME = 5 }\n put(decimal(NAME), " ", decimal(b), "\\n") } }\nfn f(x) { return x }'.replace('NAME', name)
+        m = go('run', text(loop % ''), '=abc', status=2); assert ':5: this name may have no value here' in m and f', at {name}\n' in m, (name, m)
+        assert go('run', text(loop % f' {name} = 0'), '=abc') == b'4\n5 27\n5 160\n5 311\n', name
     # Finding that line takes the compiler. The line of input after it still goes to the program, with its kept state.
     q = text('keep s 1\nfn main(a) { s[0] += 1 put(decimal(100 / number(a)), "\\n") }\n', 'share.txt'); go('make', q)
     for f in (q, d + '/share.hb'):
