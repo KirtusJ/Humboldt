@@ -8,12 +8,12 @@ These work with `./humboldt` on Linux and `humboldt.exe` on Windows, except `wal
 
 | Test | What it does | Last run |
 |---|---|---|
-| `tests/gate.py ./humboldt` | Attacks the gate with machine code that no translator would write, and with programs that misuse their powers | 91 attacks and uses on Linux, 83 on Windows |
+| `tests/gate.py ./humboldt` | Attacks the gate with machine code that no translator would write, and with programs that misuse their powers | 92 attacks and uses on Linux, 83 on Windows |
 | `tests/wall.py ./humboldt` | What the Linux kernel still allows the process if the gate had a hole. It makes the running process ask for it, also while the command makes a file that can be run | 94 requests |
-| `tests/command.py ./humboldt` | Options, powers, folders, state, serving, notes, exit status, libraries and their names, `stop`, `--executable`, and the programs against Python | 2,459 uses on Linux |
-| `tests/messages.py ./humboldt 40000` | Damaged messages to the tool server. Python's `json` decides what each one still is | 20,026 messages on each system |
+| `tests/command.py ./humboldt` | Options, powers, folders, state, serving, notes, exit status, inputs, libraries and their names, `join`, `signed`, `stop`, `--executable`, the words for more than 110 mistakes, and the programs against Python | 2,808 uses on Linux |
+| `tests/messages.py ./humboldt 40000` | Damaged messages to the tool server. Python's `json` decides what each one still is | 20,034 messages on each system |
 | `tests/mcp_client.py ./humboldt` | The official MCP client (`pip install mcp`) | 16 calls on each system |
-| `tests/text.py ./humboldt 1200 1` | Random programs as Humboldt text and as Python | 885 texts, no difference. The rest needed too many registers or were refused for a good reason |
+| `tests/text.py ./humboldt 1200 1` | Random programs as Humboldt text and as Python | 873 texts, no difference. The rest needed too many registers or were refused for a good reason |
 | `tests/unsigned.py ./humboldt target/release/hh 1000000 7` | `add64`, `mul64`, `high64` and `below64` against Python's numbers: edges, random ones, and numbers of up to 1,024 bits made of them. By machine code and the portable machine | 1,001,600 pairs in 11 programs, no difference |
 | `tests/many.py ./humboldt target/release/hh` | Programs with up to 4,096 functions and of up to 256 KiB, and wrong numbers of functions, by both | 128 runs, no difference |
 
@@ -46,13 +46,13 @@ These work with `./humboldt` on Linux and `humboldt.exe` on Windows, except `wal
 |---|---|---|
 | `tests/chip/build.sh OUT`, `tests/chip/emulate.py OUT` | Size on three chips, no panic code, and the desktop's answers in an emulator (`pip install unicorn`) | all answers equal |
 | `device/test.c` | The heater with changed rules, under the address and undefined-behaviour checks of GCC | 30,855 changed rules, no error |
-| `tests/emperor/run.sh 414,353 cases, no difference SPLENDIDA HUDDLE 200` | `er01.hb` with Emperor's and Splendida's own checkers | 414,353 cases, no difference |
+| `tests/emperor/run.sh EMPEROR SPLENDIDA HUDDLE 200` | `er01.hb` with Emperor's and Splendida's own checkers | 414,353 cases, no difference |
 | `acr/trial/score.py` | The programs AI models wrote, on hidden inputs | 16 of 16 right at the first attempt |
 | `tests/speed/run.py ./humboldt` | Five tasks in several languages | see [the Steelman](../acr/03_Steelman.md) |
 
 ## The tests themselves
 
-`tests/faults.py` puts one deliberate fault at a time into Humboldt and runs the tests that should notice. All 83 are noticed.
+`tests/faults.py` puts one deliberate fault at a time into Humboldt and runs the tests that should notice. In the last run 105 of these 106 were noticed. The other one needs `hh matrix`, which did not end within ten minutes on a busy machine. It was noticed in version 0.5, and the translator is the same since.
 
 `tests/faults.py --random COUNT SEED` makes small random changes instead. Many of them change nothing, for example in a shortcut. In two rounds 271 could be made: 229 were noticed, and of the other 42, 13 showed gaps in the tests, which are closed since. The other 29 change nothing that a test can see here.
 

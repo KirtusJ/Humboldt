@@ -153,7 +153,7 @@ pub fn machine_code(a: &[String]) {
             let n: u64 = a[3].parse().unwrap();
             let mut r = random::Random(0x6a09e667f3bcc909 ^ a[4].parse::<u64>().unwrap() << 32);
             let texts: Vec<Vec<u8>> = a[5..].iter().map(|p| load(p)).collect();
-            let tokens: Vec<&[u8]> = b"if else while loop for in break continue return fn code { } ( ) [ ] = == != < <= .. + - * / % & | ^ << >> , : ; not and or nil put len bytes list find count host read keep data const 0 1 -1 255 256 0x7fffffffffffffff \"a\" 'b' x n i main decimal += -= # \n r1 ldi ret bl 3".split(|b| *b == b' ').collect();
+            let tokens: Vec<&[u8]> = b"if else while loop for in break continue return fn code { } ( ) [ ] = == != < <= .. + - * / % & | ^ << >> , : ; not and or nil put len bytes list find count host read keep data const 0 1 -1 255 256 0x7fffffffffffffff \"a\" 'b' x n i main decimal += -= # \n r1 ldi ret bl 3 join signed state let print( \" ' . ! // && ]".split(|b| *b == b' ').collect();
             let mut room = vec![0; 1 << 18];
             let (mut good, mut bad) = (0u64, 0u64);
             for i in 0..n {
@@ -170,6 +170,8 @@ pub fn machine_code(a: &[String]) {
                         _ => c.truncate(at),
                     }
                 }
+                // A piece out of the middle has no main, and would be refused for that alone.
+                if !c.windows(8).any(|w| w == b"fn main(") { c.extend_from_slice(b"\nfn main() { }\n") }
                 let (end, _) = m.run(&make, &[&c], &[], 1 << 26, 1000, 1 << 32, 1 << 24);
                 let fail = |why: String| -> ! { fs::write("different.txt", &c).unwrap(); println!("after {i}: {why}, see different.txt"); exit(1) };
                 match end {
