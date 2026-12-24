@@ -99,7 +99,7 @@ python3 tests/bootstrap.py "target/release/hh run"
 
 To change a part, edit its `.hn` file, run `humboldt make` on it, and build.
 
-A text can begin with `use name`. Then it can use what `name.txt` beside it holds, except names that begin with `_`, and the program contains only what it uses of that.
+A text can begin with `use name`. Then it can use what `name.txt` beside it holds, except names that begin with `_`, and the program contains only what it uses of that. Any other name can be defined only once in all these files.
 
 ## On a chip
 
@@ -117,7 +117,8 @@ A text can begin with `use name`. Then it can use what `name.txt` beside it hold
 - There are no fractions and no maps. Values other than integers, bytes and lists do not exist.
 - An integer has 64 bits. Longer ones can be made of `add64`, `mul64`, `high64` and `below64`, one step at a time.
 - A library is text beside the program. There is no collection of libraries yet.
-- A function cannot have the name of a built-in one. Texts for version 0.4 that define one, for example `stop`, need another name for it. Programs that were made from them still run.
+- A function cannot have the name of a built-in one, and two files cannot define the same name. In version 0.4 one of them won without a word. Such texts need another name now. Programs that were made from them still run.
+- A program can have 256 KiB, 4,096 functions and 255 pieces of data and different texts in quotes.
 - `--executable` marks a file that is there already before the program starts, because behind the wall nobody can. It stays marked if the program stops then, and its content stays as it was.
 - With `put`, a program's answer is its exit status: 0 to 255, and any other answer becomes 255. In version 0.3 an answer of 256 looked like a success. Give 0 for success, and write counts to the output.
 

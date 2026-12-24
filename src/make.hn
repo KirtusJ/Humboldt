@@ -1,4 +1,4 @@
-# e526ac355c85e177b7b0fa7d5ce94c7e5b651df38e1dbbf630dc12208cc6b910
+# c3015b025c053f60c5b7ada4c9d2b189600e56e37fe3b6ba26105c102c9e043e
 # Turns text into a Humboldt program. A second input can hold more text, a library: the program gets of it what it uses.
 # The answer is the length of the program, and the output is the program and then its notes: for each line of
 # the text the offset it led to or 0, u32, its length, u16, and the line. If the text has a mistake, the answer
@@ -113,13 +113,13 @@ const NEXT = 34     # the token behind an `if`
 const OWN = 35      # where the second input starts in the text
 const SINCE = 36    # where the file being read starts in the text
 const UNTIL = 37    # and where the next one does
+const FIRST = 38    # the token that defined a name before the one of the mistake did, or 0
 # Parts of a name.
 const START = 0     # u32
 const SIZE = 4      # u16
 const WHAT = 6      # 0 nothing, 2 constant, 3 data, 4 function
 const REG = 7       # register of the variable and 1 more
 const INDEX = 8     # u16
-const TWICE = 10    # 1 if it comes from a library beside the text
 const LAST = 12     # token of its last use in this function, u32
 const VALUE = 16    # u64
 # Kinds of tokens.
@@ -144,7 +144,7 @@ const GE = 4
 # Binary operators: the operator, the instruction, how tightly it binds.
 data BINARY = "|\x96\x01^\x97\x02&\x95\x03\x05\x98\x04\x06\x99\x04+\x90\x05-\x91\x05*\x92\x06/\x93\x06%\x94\x06"
 fn main(text, more) {
-    s = list(38)
+    s = list(39)
     # The notes have 16 bits for the length of a line.
     at = 0
     while at < len(text) {
@@ -164,6 +164,7 @@ fn main(text, more) {
     s[SRC] = t
     s[LIB] = n
     s[SINCE] = 0
+    s[FIRST] = 0
     s[UNTIL] = n
     s[ERR] = 0
     s[NUM] = 0
@@ -543,8 +544,6 @@ fn declare(s) {
     # use a, b: names of libraries. Whoever calls the compiler puts them into the second input.
     if k == USE { while peek(s) > 255 + USE or is(s, ',') != 0 { if peek(s) > 255 + USE { s[P] = s[P] + 1 } } return 0 }
     if k != CONST and k != DATA { s[P] = p; fail(s, "expected fn, const, data or keep"); return 0 }
-    y = peek(s) - 256
-    if y >= 0 and get4(s[TOK], p * 16) >= s[LIB] { if part(s, y, WHAT) != 0 { other(s, y); past(s); return 0 } }
     y = fresh(s, k - CONST + 2)
     need(s, '=')
     if s[ERR] != 0 { return 0 }
@@ -579,28 +578,43 @@ fn constant(s) {
     if level(s, 1, FIXED) != FIXED { fail(s, "expected a constant") }
     return s[NUM]
 }
-# A name that gets a meaning here. Returns its place.
+# The mistake that follows has to do with an earlier definition of this name. Where is it?
+fn before(s, y) {
+    p = KNOWN
+    loop {
+        k = look(s, p) - 256
+        p = p + 1
+        if look(s, p) == 256 + y and (k == FN or k == CODE or k == CONST or k == DATA) { break }
+    }
+    if s[ERR] == 0 { s[FIRST] = p }
+}
+# A name that gets a meaning here. Returns its place. In all files together it gets one, and never that of a built-in
+# function: otherwise every line with that name would mean something else, and nobody would say so.
 fn fresh(s, what) {
     y = peek(s) - 256
-    if y < 0 { fail(s, "expected a name"); return 0 }
-    if y < CODE or part(s, y, WHAT) != 0 { fail(s, "this name already has a meaning"); return 0 }
+    if y < 0 { return fail(s, "expected a name") }
+    if y < CODE { return fail(s, "this name already has a meaning") }
+    a = get4(s[TOK], s[P] * 16)
+    if what == 4 and builtin(y) or y >= DECIMAL and y < KNOWN {
+        # Those two are written in Humboldt, between the text and the other files.
+        if a < s[LIB] or a >= s[OWN] { return fail(s, "this is the name of a built-in function. Choose another") }
+    }
+    if part(s, y, WHAT) != 0 {
+        before(s, y)
+        return fail(s, "this name is defined twice")
+    }
     s[SYM][y * 24 + WHAT] = what
-    s[SYM][y * 24 + TWICE] = get4(s[TOK], s[P] * 16) >= s[OWN]
     s[P] = s[P] + 1
     return y * 24
 }
 fn builtin(y) { return y >= PUT and y < MAIN or y >= STOP and y < KNOWN }
-# A name of the text counts and not the same one in a library. But which of two libraries is meant nobody can know.
-fn other(s, y) { if part(s, y, TWICE) != 0 { fail(s, "two libraries have this name") } }
 fn header(s, p) {
     t = s[TOK]
     own = get4(t, p * 16) < s[LIB]
     y = peek(s) - 256
-    # A function of the text or of a library that covered one of these would change what every line with that name means.
-    if builtin(y) and (own or get4(t, p * 16) >= s[OWN]) { fail(s, "this is the name of a built-in function. Choose another"); return 0 }
-    if y >= 0 {
-        # main, which was first, or a name of the library that the text uses too
-        if part(s, y, WHAT) != 0 and (y == MAIN and get4(s[FNS], 0) == p or not own) { if y != MAIN { other(s, y) } over(s); return 0 }
+    if y == MAIN {
+        # It was first. That of a library is for the library alone.
+        if part(s, y, WHAT) != 0 and (get4(s[FNS], 0) == p or not own) { over(s); return 0 }
     }
     y = fresh(s, 4)
     f = s[NFN]
@@ -1431,9 +1445,20 @@ fn range(s) {
     emit(s, 0xc0 | (r << 4 | e) << 8 | top << 16, 4)
     place(s, no)
 }
+# Can this be the name of a variable? That of a constant or of data cannot, whatever file it comes from.
+fn free(s, y) {
+    k = part(s, y, WHAT)
+    if y >= CODE and k != 2 and k != 3 { return 1 }
+    if k != 0 { before(s, y) }
+    # It has just been read.
+    p = s[P]
+    while p > 0 and look(s, p) != 256 + y { p = p - 1 }
+    if p > 0 { s[P] = p }
+    return fail(s, "this name cannot be a variable")
+}
 # The register of a variable. A new one is not known before it has a value.
 fn variable(s, y) {
-    if y < CODE or part(s, y, WHAT) > 1 and part(s, y, WHAT) < 4 { fail(s, "this name cannot be a variable"); return 0 }
+    if free(s, y) == 0 { return 0 }
     r = part(s, y, REG)
     if r != 0 { return r - 1 }
     r = temp(s)
@@ -1544,11 +1569,12 @@ fn function(s, f) {
     r = 0
     while is(s, ')') == 0 {
         if r != 0 { step(s) }
+        if free(s, peek(s) - 256) == 0 { return 0 }
         known(s, peek(s) - 256, r)
         s[P] = s[P] + 1
         r = r + 1
     }
-    if s[OAT] == 0 and s[STATE] >= 0 { known(s, s[STATE], 4) }
+    if s[OAT] == 0 and s[STATE] >= 0 { if free(s, s[STATE]) == 0 { return 0 } known(s, s[STATE], 4) }
     s[USED] = s[USED] | s[VARS]
     body(s, 0 - 1, 0 - 1)
     if s[CLOSED] == 0 { s[P] = s[P] - 1; back(s); s[P] = s[P] + 1 }
@@ -1857,19 +1883,36 @@ fn figures(n) {
     if n < 0 { i = i - 1; o[i] = 45 }
     return o[i : 20]
 }
+# The line that has place a: which one it is, and what it says.
+fn whole(s, a) {
+    t = s[SRC]
+    e = find(t, 10, a)
+    if a < s[LIB] { put(", in line "); put(figures(count(t[0 : a], 10))) } else {
+        put(", in the library, line ")
+        if a >= s[OWN] { put(figures(count(t[s[OWN] : a], 10) + 1)) } else { put("0") }
+    }
+    while t[a - 1] != 10 { a = a - 1 }
+    put(": "); put(t[a : e])
+}
 fn mistake(s) {
+    n = told(s)
+    if s[FIRST] != 0 {
+        a = get4(s[TOK], s[FIRST] * 16)
+        put("\nand before that")
+        whole(s, a)
+        # The place in the text is of more use than none.
+        if a < s[LIB] and n == 0 { n = count(s[SRC][0 : a], 10) }
+    }
+    if n == 0 { n = 1 }
+    return 0 - n
+}
+# Says what is wrong and where. Returns the line, or 0 if that is in a library.
+fn told(s) {
     p = s[WHERE] * 16
     a = get4(s[TOK], p)
     t = s[SRC]
     put(s[ERR])
-    if a >= s[LIB] and a < len(t) {
-        e = find(t, 10, a)
-        while t[a - 1] != 10 { a = a - 1 }
-        put(", in the library, line ")
-        if a >= s[OWN] { put(figures(count(t[s[OWN] : a], 10) + 1)) } else { put("0") }
-        put(": "); put(t[a : e])
-        return 0 - 1
-    }
+    if a >= s[LIB] and a < len(t) { whole(s, a); return 0 }
     if a >= s[LIB] - 1 { a = s[LIB] - 1 }
     k = s[TOK][p + 4]
     if a < s[LIB] - 1 {
@@ -1881,7 +1924,7 @@ fn mistake(s) {
         put(", at ")
         put(t[a : e])
     } else { put(", at the end") }
-    return 0 - count(t[0 : a], '\n')
+    return count(t[0 : a], '\n')
 }
 fn finish(s, text, more) {
     if 8 + s[IAT] + s[OAT] > LARGEST { put("the program is too long. Its data takes "); put(figures(s[IAT])); put(" bytes and its code "); put(figures(s[OAT])); return 0 - 1 }

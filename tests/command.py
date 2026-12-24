@@ -108,9 +108,21 @@ with tempfile.TemporaryDirectory() as d:
     text('# first\nuse two, three\nfn one(n) { return two(n) + 1 }\n', 'one.txt'); text('use one\nfn two(n) { return three(n) * 2 }\nfn back(n) { return one(n) }', 'two.txt'); text('\nfn three(n) { return n + 7 }\nfn wrong(n) {\n return m }\n', 'three.txt')
     assert go('run', text('use one\nfn main() { return back(1) }', 'v.txt')) == b'17\n' and 'in library three, line 4' in go('run', text('use one\nfn main() { return wrong(1) }', 'v.txt'), status=2)
     text('use gone\nfn three(n) { return n }\n', 'three.txt'); assert 'cannot be read: gone' in go('run', text('use one\nfn main() { return back(1) }', 'v.txt'), status=2)
-    # A name of the text counts and not that of a library. Two libraries with one name are a mistake.
-    text('const K = 1\nfn f() { return K }\n', 'three.txt'); text('use three\nconst M = 7\n', 'two.txt'); assert go('run', text('use two, three\nfn f() { return M }\nfn main() { return f() }', 'v.txt')) == b'7\n'
-    for t in ('fn f() { return 2 }', 'const K = 2', 'data K = "a"'): text(t + '\n', 'two.txt'); assert 'two libraries have this name, in library two, line 1' in go('run', text('use three, two\nfn main() { return 1 }', 'v.txt'), status=2)
+    # Every name is defined once in all files together, whatever it is and whether it is used or the same. Both places are named.
+    kinds = ['const K = 2', 'const K = 1', 'data K = "a"', 'fn K() { return 2 }']; double = 'this name is defined twice'
+    for one in kinds:
+        for two in kinds:
+            text('# a file\n' + one + '\n', 'three.txt'); text('\n\n' + two + '\n', 'two.txt')
+            m = go('run', text('use three, two\nfn main() { return 1 }', 'v.txt'), status=2); assert m == f'{d}/v.txt:1: {double}, in library two, line 3: {two}\nand before that, in library three, line 2: {one}\n', m
+            m = go('run', text('use two\n\nfn main() { return 1 }\n' + one, 'v.txt'), status=2); assert m == f'{d}/v.txt:4: {double}, in library two, line 3: {two}\nand before that, in line 4: {one}\n', m
+            m = go('run', text(f'{one}\nfn main() {{ return 1 }}\n{two}\n', 'v.txt'), status=2); assert m == f'{d}/v.txt:3: {double}, at K\nand before that, in line 1: {one}\n', m
+            text(f'{one}\n{two}\n', 'three.txt'); m = go('run', text('use three\nfn main() { return 1 }', 'v.txt'), status=2); assert m == f'{d}/v.txt:1: {double}, in library three, line 2: {two}\nand before that, in library three, line 1: {one}\n', m
+    # A library can use the text it is used by, and its own main is for itself.
+    text('fn main() { return 5 }\nfn f() { return K }\n', 'three.txt'); assert go('run', text('use three\nconst K = 7\nfn main() { return f() }', 'v.txt')) == b'7\n' and go('run', d + '/three.txt', status=2)
+    # A constant of any file cannot be a variable, a parameter, a counter or the state of another. It would silently win.
+    text('const n = 5\ndata s = "x"\n', 'three.txt'); own = 'this name cannot be a variable'
+    for t, name, line in (('fn main(n) { return kind(n) }', 'n', 1), ('fn main() { return f(7, 8) } fn f(a, n) { return n }', 'n', 1), ('fn main() { n = 1 return n }', 'n', 1), ('fn main() { for s in 0 .. 1 { } }', 's', 2), ('keep s 1 fn main() { return s[0] }', 's', 2)):
+        m = go('run', text('use three\n' + t, 'v.txt'), status=2); assert re.fullmatch(re.escape(f'{d}/v.txt:2: {own}, at ') + r'\w+' + re.escape(f'\nand before that, in library three, line {line}: ') + '.*\n', m), m
     # A name that begins with _ belongs to its file. Each of these files has its own, for a function, a constant, data and variables.
     lib = '# library of what every file needs\n%s\nconst _K = %d\ndata _D = "%s"\nfn _help(_n) { _m = _n * _K return _m }\n# library three\nfn %s(n) { return _help(n) + len(_D) }'
     text(lib % ('use two', 10, 'four', 'ten'), 'one.txt'); text(lib % ('', 100, 'seven..', 'hundred'), 'two.txt')
@@ -125,7 +137,8 @@ with tempfile.TemporaryDirectory() as d:
         taken = 'this is the name of a built-in function. Choose another, '; t = f'\nfn {name}(a) {{ return 5 }}\n'
         assert f':3: {taken}at {name}\n' in go('run', text('fn main() { return 1 }\n' + t), status=2), name
         text(t, 'three.txt'); assert f'{taken}in library three, line 2: fn {name}(a)' in go('run', text('use three\nfn main() { return 1 }', 'v.txt'), status=2), name
-        assert go('run', text(f'const {name} = 5\nfn main() {{ return {name} }}' if i % 2 else f'fn main() {{ {name} = 5 return {name} }}')) == b'5\n', name
+        assert go('run', text(f'const {name} = 5\nfn main() {{ return {name} }}' if i % 2 and name not in ('decimal', 'number') else f'fn main() {{ {name} = 5 return {name} }}')) == b'5\n', name
+    for name in ('decimal', 'number'): assert taken in go('run', text(f'const {name} = 5\nfn main() {{ return 1 }}'), status=2)
     assert not [w for w in names if w != 'host' and not re.search(rf'\b{w}\b', page)], 'the page lacks a name'
     # A program stops itself. Its message goes to standard error and nothing to the output, and state and files stay.
     p = text('keep s 1\nfn main(a) {\n s[0] += 1 put("output")\n if len(a) == 0 { stop("nothing to read") }\n if a[0] == 97 { inside(a) } return 3 }\nfn inside(a) { put("more")\n stop("no ", a, 33, "\\n") }')

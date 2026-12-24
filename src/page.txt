@@ -84,7 +84,8 @@ OBJECTS len(x)            length of bytes or a list
 
 LIBRARY use gui, net      at the top of a text: it can use the functions, const and data of the files gui.txt
         and net.txt beside it, which can use others. The program contains only what it uses.
-        A name that begins with _ is known only in its own file. No function can have the name of one on this page.
+        In all these files together each function, const and data has a name of its own. Only one that begins with _
+        is known in no other file and may be there again. No function can have the name of one on this page.
 
 CALLS   fn f(a, b) { } takes up to 4 values and returns one, 0 if it does not say. Any order, recursion
         works. What a function makes is released when it returns, except what it returns or stores in

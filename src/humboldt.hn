@@ -1,4 +1,4 @@
-# 816cbbc064708dcb42a91c6514c2412da5bb4edc60b6546fae1aabdc1d3a3eeb
+# 06d113026704c974e4d33e7ed27b63bbf7fbb734ef3d0f899d86433940bcc9ec
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -321,8 +321,11 @@ fn library(name, l) {
     if kind(d) == 0 { wrong("this library cannot be read: ", l) }
     return d
 }
-# A mistake in a library has the line in all of them. Which one is it, and which line there?
+# A mistake in a library has the line in all of them. Which one is it, and which line there? There can be two such places, on
+# a line each.
 fn located(p, m) {
+    e = find(m, '\n', 0)
+    if e < len(m) { return join(located(p, m[0 : e]), "\n", located(p, m[e + 1 : len(m)])) }
     i = 0
     while starts(m[i : len(m)], INSIDE) == 0 { i += 1 if i == len(m) { return m } }
     all = m[i + len(INSIDE) : len(m)]
