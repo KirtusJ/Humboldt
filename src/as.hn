@@ -1,4 +1,4 @@
-# 62790ed107705da1e88a159fe8cf6bb619598a02c27464f71da9caeb7a65cd3f
+# 5d39a8f6d2256456f16e69281f7ef2cd3ef94f14de703bdfc8f2234e0cf427d1
 # An assembler for x86-64. It takes lines as GNU as takes them after `.intel_syntax noprefix`, and gives the same bytes.
 #   humboldt run as.hb =gate.s =linux.ld --read . --output FILE
 #   humboldt run as.hb =gate.s =windows.ld =WINDOWS =.imports --read . --output FILE
@@ -358,8 +358,9 @@ const SIZE = 47     # bits
 const WHY = 48      # why a form that nearly fitted did not
 const DOT = 49      # the place in the script. -1 outside of it
 const PLACED = 50   # one bit for each section the script has placed
-const LINES = 51    # lines read in this round
-const PARTS = 52
+const INSIDE = 51   # the section it has placed last between these brackets, or -1
+const LINES = 52    # lines read in this round
+const PARTS = 53
 # An operand
 const KIND = 0      # 1 register, 2 memory, 3 number
 const NUMBER = 1    # of the register, or of the base: -1 none, -2 rip
@@ -1142,8 +1143,12 @@ fn align(s) {
     if s[SECTIONS][1][s[SECTION]] != ".text" { value(s, k, 0) return 0 }
     # Behind data, which could look like the beginning of an instruction, GNU as puts one of a single byte first.
     if get8(p, q + 24) != 0 and k > 0 { byte(s, 0x90) k -= 1 }
+    nothing(s, k, 11)
+}
+# Instructions of up to `most` bytes that do nothing, k bytes in all
+fn nothing(s, k, most) {
     while k > 0 {
-        i = least(k, 11)
+        i = least(k, most)
         paste(s[OUT], s[N], NOPS[i * (i - 1) / 2 : i * (i + 1) / 2])
         s[N] = s[N] + i
         k -= i
@@ -1816,6 +1821,7 @@ fn layout(s, name) {
     s[WHERE] = name
     s[DOT] = 0
     s[PLACED] = 0
+    s[INSIDE] = -1
     s[UNKNOWN] = 0
     if word(s) != "SECTIONS" { return fail(s, "expected SECTIONS {", "") }
     expect(s, '{')
@@ -1843,7 +1849,9 @@ fn statements(s) {
             from = s[DOT]
             if s[DEEP] > 8 { return fail(s, "too many brackets inside each other", "") }
             s[DEEP] = s[DEEP] + 1
+            s[INSIDE] = -1
             statements(s)
+            s[INSIDE] = -1
             s[DEEP] = s[DEEP] - 1
             s[ADDRESS] = 0
             s[MOVES] = 1
@@ -1858,6 +1866,16 @@ fn statements(s) {
 fn set(s, w, v) {
     if w == "." {
         if v < 0 or v >> 48 != 0 { return wrong(s, "an address has at most 48 bits", "") }
+        i = s[INSIDE]
+        k = v - s[DOT]
+        if i >= 0 and k != 0 {
+            # The section before it gets longer. The linker fills code with instructions of up to 10 bytes
+            if k < 0 { return wrong(s, "a place cannot move back here", "") }
+            section(s, s[SECTIONS][1][i])
+            if room(s, k) == 0 { return 0 }
+            if s[SECTIONS][1][i] == ".text" { nothing(s, k, 10) } else { value(s, k, 0) }
+            leave(s)
+        }
         s[DOT] = v
         return 0
     }
@@ -1875,6 +1893,7 @@ fn place(s, w) {
     if get8(p, i * 32 + 8) != v { s[CHANGED] = 1 }
     set8(p, i * 32 + 8, v)
     s[DOT] = v + get8(p, i * 32)
+    s[INSIDE] = i
 }
 fn function(s, w) {
     if w == "SIZEOF" {
