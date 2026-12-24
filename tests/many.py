@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as d:
         # The listing becomes the same bytes.
         open(d + '/again.txt', 'wb').write(listing); run('make', d + '/again.txt'); assert open(d + '/again.hb', 'rb').read() == b, count
         print(f'{count} functions, {len(b)} bytes')
-    open(d + '/q.txt', 'w').write('fn main() { return 1 }\n' + ''.join(f'fn f{i}() {{ }}\n' for i in range(4096))); assert 'q.txt:4097: more than 4096 functions' in run('run', d + '/q.txt', status=2)
+    open(d + '/q.txt', 'w').write('fn main() { return 1 }\n' + ''.join(f'fn f{i}() {{ }}\n' for i in range(4096))); assert 'q.txt:4097: more than 4096 functions' in run('run', d + '/q.txt', status=1)
     # Names of functions of a library count only if they are used, however many there are.
     open(d + '/many.txt', 'w').write(''.join(f'fn g{i}(x) {{ return x + {i} }}\n' for i in range(4000))); assert len(made('use many\nfn main(a) { return g3999(len(a)) }')) < 40 and both('ab') == b'4001\n'
     # A long chain of functions, of which the program goes only as far as it is told.
@@ -69,8 +69,8 @@ with tempfile.TemporaryDirectory() as d:
     print(f'{many} pieces, {len(b)} bytes')
     # More data than 64 KiB, in items that each have at most 60,000.
     big = [bytes(R.randrange(97, 123) for _ in range(50000)) for _ in range(5)]; b = made('fn main(a) { ' + ' '.join(f'put(D{i}[len(a) : 50000 - len(a)])' for i in range(5)) + ' }\n' + ''.join(f'data D{i} = "{x.decode()}"\n' for i, x in enumerate(big))); assert both('ab') == b''.join(x[2:-2] for x in big)
-    open(d + '/q.txt', 'w').write('fn main(a) { put(' + ', '.join(f'D{i}' for i in range(6)) + ') }\n' + ''.join(f'data D{i} = "{x.decode()}"\n' for i, x in enumerate(big + big[:1]))); assert 'the program is too long. Its data takes 300012 bytes' in run('run', d + '/q.txt', status=2)
-    open(d + '/q.txt', 'w').write('fn main(a) {\n x = number(a)\n' + ' if x == 1 { x = x * 70001 + 123456789012 }\n' * 60 + ' return x }\n' + ''.join(f'fn f{i}(x) {{\n' + ' x = x * 70001 + 123456789012\n' * 300 + ' return x }\n' for i in range(100))); assert 'the program is too long' in run('run', d + '/q.txt', status=2)
+    open(d + '/q.txt', 'w').write('fn main(a) { put(' + ', '.join(f'D{i}' for i in range(6)) + ') }\n' + ''.join(f'data D{i} = "{x.decode()}"\n' for i, x in enumerate(big + big[:1]))); assert 'the program is too long. Its data takes 300012 bytes' in run('run', d + '/q.txt', status=1)
+    open(d + '/q.txt', 'w').write('fn main(a) {\n x = number(a)\n' + ' if x == 1 { x = x * 70001 + 123456789012 }\n' * 60 + ' return x }\n' + ''.join(f'fn f{i}(x) {{\n' + ' x = x * 70001 + 123456789012\n' * 300 + ' return x }\n' for i in range(100))); assert 'the program is too long' in run('run', d + '/q.txt', status=1)
     # The longest program there is, and one byte more.
     for more, status in ((0, 0), (1, 1)):
         open(d + '/x.hb', 'wb').write(head + b'\1' + b'\2' * (2**18 - 11 + more) + b'\x86\7\xff'); r = both(name='x.hb', status=status); assert r == b'7\n' if not more else r[0] == 0 and 'too long' in r[1], r

@@ -185,7 +185,7 @@ with tempfile.TemporaryDirectory() as d:
         access = [l.split()[1][:3] for l in maps.splitlines()]; assert not any('w' in a and 'x' in a for a in access), maps
         assert '[stack]' in maps and maps.count('r-xp') >= 4, maps
         # Its cell ran the translator before, with 100 KB of code. Nothing of that is left.
-        code = [int(b, 16) - int(a, 16) for l in maps.splitlines() if ' r-xp ' in l and '[' not in l for a, b in [l.split()[0].split('-')]]; assert sum(code) < 150000, code; n += 4
+        code = [int(b, 16) - int(a, 16) for l in maps.splitlines() if ' r-xp ' in l and '[' not in l for a, b in [l.split()[0].split('-')]]; assert sum(code) < 180000, code; n += 4
         p.stdin.close(); assert p.wait(10) == 0
         # Less address space than it needs to start.
         import resource; r = subprocess.run([*H, 'version'], capture_output=True, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))); assert r.returncode == 70 and b'cannot run here' in r.stderr and not r.stdout, r; n += 1

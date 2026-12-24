@@ -74,6 +74,10 @@ assert text(s.call('run', program=count), False) == '5000' and 'no steps left' i
 for a in ({'steps': 'x'}, {'steps': -1}, {'steps': 1.5}, {'steps': None}, {'input': 5}, {'input': None}, {'input_hex': ['a']}, {'program': 7}): assert s.call('run', **{'program': count, **a})['error']['code'] == -32602, a; n += 1
 # Without an input it is nil, as with the command. Two are one too many.
 assert text(s.call('run', program='fn main(a) { return kind(a) }'), False) == '0' and text(s.call('run', program='fn main(a) { return kind(a) }', input=''), False) == '2' and s.call('run', program=count, input='a', input_hex='61')['error']['code'] == -32602; n += 3
+# One that main does not take is a mistake, unless it is empty: some clients fill in every field. A missing one is named. Options are nothing a client can give.
+assert text(s.call('run', program='fn main() { return 5 }', input='x'), True) == 'main takes no input, and there is one' and text(s.call('run', program='fn main() { return 5 }', input=''), False) == '5' and text(s.call('run', program='fn main(a) { return 5 }', input='x'), False) == '5'; n += 3
+assert 'len takes bytes or a list. Input 1 is missing\nline 1: ' in text(s.call('run', program='fn main(a) { return len(a) }'), True) and 'no steps left\nline 1: ' in text(s.call('run', program='fn main() { loop { } }'), True) and 'no memory left\nline 1: ' in text(s.call('run', program='fn main() { return bytes(2000000000) }'), True); n += 3
+assert text(s.call('run', program='fn main() { return time() + len(read("a")) }'), True) == 'refused at offset 4: a power that is not allowed: time read. A program that comes in a message gets none\n' and text(s.call('run', program='fn mian() { }'), True) == 'line 1: a program starts at fn main, and there is none, at mian\n'; n += 2
 # Input that is not hexadecimal, and a line of text that is longer than the notes can count.
 assert s.call('run', program=count, input_hex='12 zz')['error']['code'] == -32602; assert 'too long' in text(s.call('run', program='fn main() { return 1 / 0 } #' + 'x' * 65571), True); n += 2
 # Large results are cut at the end of a character, and the server goes on.

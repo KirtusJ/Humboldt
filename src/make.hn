@@ -1,11 +1,12 @@
-# 4555a55581027fc4aba8d9d6d1a734cf51c6b9849a17f99b57935dc71b61498e
+# 830549d2d02dd354a3671bfd9771da860185a206f3fd2a813befb30776b4b2ed
 # Turns text into a Humboldt program. A second input can hold more text, a library: the program gets of it what it uses.
 # The answer is the length of the program, and the output is the program and then its notes: for each line of
-# the text the offset it led to or 0, u32, its length, u16, and the line. If the text has a mistake, the answer
-# is minus the line, and the output says what is wrong.
+# the text the offset it led to or 0, u32, its length, u16, and the line. Those of the library follow, and then those of
+# LIBRARY below, if something of it was added. If the text has a mistake, the answer is minus the line, and the output says
+# what is wrong.
 
 # Words with a meaning. Their place here is their number. Only the first 14 cannot be used as names.
-data WORDS = "if else while loop for break continue return fn and or not nil code in const data keep powers put paste set2 set4 set8 set2b set4b get2 get4 get8 get2b get4b len bytes list kind sar ror wadd wmul count find host time random log read write command main mov newb newl add sub mul div rem xor shl shr lt eq get set cut call jlt jle jeq jne addi andi shli shri muli jeqi ret ldi jz jnz dat ldw bl jmp ldh jnei retn geti call2 jlti jgei use say callw stop add64 mul64 high64 below64 decimal number\n"
+data WORDS = "if else while loop for break continue return fn and or not nil code in const data keep powers put paste set2 set4 set8 set2b set4b get2 get4 get8 get2b get4b len bytes list kind sar ror wadd wmul count find host time random log read write command main mov newb newl add sub mul div rem xor shl shr lt eq get set cut call jlt jle jeq jne addi andi shli shri muli jeqi ret ldi jz jnz dat ldw bl jmp ldh jnei retn geti call2 jlti jgei use say callw stop add64 mul64 high64 below64 decimal number join signed\n"
 const IF = 0
 const ELSE = 1
 const WHILE = 2
@@ -39,9 +40,10 @@ const USE = 91
 const STOP = 94
 const ADD64 = 95
 const DECIMAL = 99
-const KNOWN = 101
+const JOIN = 101
+const KNOWN = 103
 
-# Functions any text can use. They are added when it does.
+# Functions any text can use. They are added when it does. The last two came later, so a text may define its own instead.
 data LIBRARY = "
 fn decimal(n) {
     o = bytes(20)
@@ -72,7 +74,26 @@ fn number(b) {
     if s == 1 { return n }
     return 0 - n
 }
+fn join(l) {
+    n = 0
+    for i in 0 .. len(l) { n += len(l[i]) }
+    o = bytes(n)
+    n = 0
+    for i in 0 .. len(l) { paste(o, n, l[i]) n += len(l[i]) }
+    return o
+}
+fn signed(x, n) { return sar(x << 64 - n, 64 - n) }
 "
+
+# What is said about a mistake in more than one place. A mistake is told by what is wrong, and if possible by what to write.
+data STRANGE = "a character that has no meaning here"
+data QUOTED = "'a' is the number of one character. Text stands in \"double quotes\""
+data NOMAIN = "a program starts at fn main, and there is none"
+data OUTSIDE = "outside of functions stand only fn, const, data, keep and use. A program starts at fn main(a) { }"
+data COUNTING = "write: for i in 0 .. n { }. The elements of x are x[0] to x[len(x) - 1]"
+data NOTHING = "expected a statement. A value needs return or a name and = before it"
+data BOTH = "a part needs both its ends: b[0 : n] or b[i : len(b)]"
+data ONE = "a statement has one =, behind the name that gets the value. To compare, write =="
 
 # Parts of the work area s.
 const SRC = 0       # words, text and library in one
@@ -117,6 +138,7 @@ const LEFT = 37     # the same for all places where the loop around this one is 
 const SINCE = 39    # where the file being read starts in the text
 const UNTIL = 40    # and where the next one does
 const FIRST = 41    # the token that defined a name before the one of the mistake did, or 0
+const HELPED = 42   # 1 if a function of LIBRARY is used
 # Parts of a name.
 const START = 0     # u32
 const SIZE = 4      # u16
@@ -148,7 +170,7 @@ const GE = 4
 # Binary operators: the operator, the instruction, how tightly it binds.
 data BINARY = "|\x96\x01^\x97\x02&\x95\x03\x05\x98\x04\x06\x99\x04+\x90\x05-\x91\x05*\x92\x06/\x93\x06%\x94\x06"
 fn main(text, more) {
-    s = list(42)
+    s = list(43)
     # The notes have 16 bits for the length of a line.
     at = 0
     while at < len(text) {
@@ -244,8 +266,11 @@ fn token(s, t, at, k) {
     if c == '"' {
         o[k + 4] = TEXT
         e = at + 1
+        # One that begins in the text has to end there.
+        n = len(t)
+        if at < s[LIB] { n = s[LIB] - 1 }
         loop {
-            if e >= len(t) { return fail(s, "this text in quotes has no end") }
+            if e >= n { return unended(s, k / 16) }
             c = t[e]
             if c == '"' { break }
             if escape(t, e) == 0 { return fail(s, "write \\x with two hexadecimal digits") }
@@ -261,8 +286,8 @@ fn token(s, t, at, k) {
         e = char(t, at + 1)
         set8(o, k + 8, e & 255)
         e = e >> 8
-        if e >= len(t) { return fail(s, "a character in quotes: 'a' or '\\n'") }
-        if t[e] != 39 { return fail(s, "a character in quotes: 'a' or '\\n'") }
+        if e >= len(t) { return fail(s, QUOTED) }
+        if t[e] != 39 { return fail(s, QUOTED) }
         return e + 1
     }
     o[k + 4] = OPER
@@ -271,8 +296,22 @@ fn token(s, t, at, k) {
         if kind != 0 { o[k + 5] = kind; return at + 2 }
     }
     o[k + 5] = c
-    if count("+-*/%&|^~<>=(){}[],:;", c) == 0 { return fail(s, "a character that has no meaning here") }
+    if count("+-*/%&|^~<>=(){}[],:;", c) == 0 { return fail(s, STRANGE) }
     return at + 1
+}
+# A text in quotes that has no end. Often the end of an earlier one is missing, and then that one goes on into another line.
+fn unended(s, k) {
+    p = KNOWN
+    while p < k {
+        if across(s, p) != 0 { s[FIRST] = p; return fail(s, "this text in quotes has no end, or an earlier one ends too late") }
+        p = p + 1
+    }
+    return fail(s, "this text in quotes has no end")
+}
+# Is token p a text in quotes that goes over the end of a line?
+fn across(s, p) {
+    if p < KNOWN or s[TOK][p * 16 + 4] != TEXT { return 0 }
+    return count(s[SRC][spot(s, p) : get8(s[TOK], p * 16 + 8)], 10) > 0
 }
 # Is this no \x, or one with its two digits?
 fn escape(t, at) {
@@ -418,6 +457,8 @@ fn look(s, p) {
     if k == END { return 0 }
     return 255
 }
+# Where token p begins in the text.
+fn spot(s, p) { return get4(s[TOK], p * 16) }
 fn step(s) { if peek(s) != 0 { s[P] = s[P] + 1 } }
 # 1 and one further if this is the token to read.
 fn is(s, k) {
@@ -428,13 +469,16 @@ fn is(s, k) {
 fn need(s, k) {
     if is(s, k) == 0 {
         w = "expected ?"
-        if k == 7 { w = "expected .." }
+        if k == ',' { w = "expected a comma" }
+        if k == 7 { w = COUNTING }
         t = bytes(len(w))
         paste(t, 0, w)
-        if k > 7 { t[9] = k }
+        if len(t) == 10 { t[9] = k }
         fail(s, t)
     }
 }
+# The bracket behind the values of a call.
+fn close(s) { if is(s, ')') == 0 { fail(s, "expected a comma or )") } }
 fn value(s) { return get8(s[TOK], s[P] * 16 + 8) }
 # The token after the one that closes the bracket at p.
 fn match(s, p) {
@@ -468,6 +512,7 @@ fn program(s, n) {
     s[SAID] = bytes(2048)
     s[STAMP] = 0
     s[NFN] = 0
+    s[HELPED] = 0
     s[NUMBERED] = 0
     s[OAT] = 0
     s[IAT] = 0
@@ -488,12 +533,34 @@ fn program(s, n) {
     }
     if s[ERR] == 0 { s[P] = KNOWN }
     while peek(s) != 0 { declare(s) }
-    if s[NUMBERED] == 0 { fail(s, "there is no function"); s[WHERE] = KNOWN }
+    if s[NUMBERED] == 0 { fail(s, NOMAIN); s[WHERE] = KNOWN }
     i = 0
     while i < s[NUMBERED] {
         if s[ERR] == 0 { function(s, get2(s[ORDER], i * 2)) }
         i = i + 1
     }
+    if s[ERR] == 0 { begins(s) }
+}
+# A program starts at main, and only one written as instructions can start elsewhere. This is said last: then a text without
+# main and without another mistake is a library. The place is a function with a name that looks like main, or the first one.
+fn begins(s) {
+    p = get4(s[FNS], get2(s[ORDER], 0) * 8)
+    if look(s, p) != 256 + FN or look(s, p + 1) == 256 + MAIN { return 0 }
+    s[P] = p + 1
+    p = KNOWN
+    while spot(s, p) < s[LIB] {
+        if look(s, p) == 256 + FN { if similar(s, spot(s, p + 1)) != 0 { s[P] = p + 1 } }
+        p = p + 1
+    }
+    fail(s, NOMAIN)
+}
+# Is the name at this place made of the letters of main, with at most one more?
+fn similar(s, a) {
+    d = s[SRC][a : word(s[SRC], a)]
+    i = 0
+    n = 0
+    while i < 4 { n = n + (count(d, "main"[i]) + count(d, "MAIN"[i]) != 0); i = i + 1 }
+    return n == 4 and len(d) < 6
 }
 
 # Every bracket of the text has its partner, and none is open where a function starts. The place that is
@@ -502,12 +569,21 @@ fn brackets(s) {
     o = bytes(4096)
     d = 0
     p = KNOWN
+    from = p
     loop {
         k = look(s, p)
         last = k == 0 or get4(s[TOK], p * 16) >= s[LIB]
         if last != 0 or k == 256 + FN {
-            if d > 0 { p = get4(o, d * 4 - 4); w = "this ? is not closed"; break }
+            if d > 0 {
+                w = "this ? is not closed"
+                if last == 0 { w = "this ? is not closed before the next fn, and no function stands in another" }
+                k = askew(s, get4(o, 0), 0)
+                p = get4(o, d * 4 - 4)
+                if k != 0 { p = k }
+                break
+            }
             if last != 0 { return 0 }
+            from = p
         }
         if k == '(' or k == '[' or k == '{' {
             if d == 1024 { w = "too many brackets in each other"; break }
@@ -515,19 +591,60 @@ fn brackets(s) {
             d = d + 1
         }
         if k == ')' or k == ']' or k == '}' {
-            if d == 0 { w = "nothing is open here for this ?"; break }
+            if d == 0 { w = "nothing is open here for this ?"; k = askew(s, from, 1); if k != 0 { p = k } break }
             d = d - 1
             # { and } differ by 2 like [ and ]. ( and ) differ by 1.
-            if k - look(s, get4(o, d * 4)) > 2 or k < look(s, get4(o, d * 4)) { p = get4(o, d * 4); w = "this ? is closed by another kind"; break }
+            if k - look(s, get4(o, d * 4)) > 2 or k < look(s, get4(o, d * 4)) { p = get4(o, d * 4); w = "this ? is not closed before the next ?"; break }
         }
         p = p + 1
     }
     t = bytes(len(w))
     paste(t, 0, w)
+    if count(w, '?') > 1 { t[len(t) - 1] = k }
     if count(w, '?') != 0 { t[find(w, '?', 0)] = look(s, p) }
     s[P] = p
     fail(s, t)
     return 1
+}
+# A bracket is missing somewhere behind p. Often the lines say where: a } that begins its line stands under the line that its
+# { is in. Returns the first { whose } stands further out, or if `more` is 1 the first } that stands further in, or 0.
+fn askew(s, p, more) {
+    o = bytes(4096)
+    d = 0
+    loop {
+        k = look(s, p)
+        if k == 0 or spot(s, p) >= s[LIB] { return 0 }
+        if k == '{' {
+            if d == 1024 { return 0 }
+            set4(o, d * 4, p)
+            d = d + 1
+        }
+        if k == '}' {
+            if d == 0 { return 0 }
+            d = d - 1
+            q = get4(o, d * 4)
+            i = first(s, p)
+            if i >= 0 {
+                if more == 0 and i < inward(s, q) { return q }
+                if more != 0 and i > inward(s, q) { return p }
+            }
+        }
+        p = p + 1
+    }
+}
+# How many blanks stand in front of token p, or -1 if the line begins with something else.
+fn first(s, p) {
+    a = spot(s, p)
+    t = s[SRC]
+    while t[a - 1] == ' ' or t[a - 1] == 9 { a = a - 1 }
+    if t[a - 1] != 10 { return 0 - 1 }
+    return spot(s, p) - a
+}
+# How many blanks the line begins with that token p is in.
+fn inward(s, p) {
+    a = spot(s, p)
+    while s[SRC][a - 1] != 10 { a = a - 1 }
+    return blank(s[SRC], a) - a
 }
 fn declare(s) {
     k = peek(s) - 256
@@ -538,6 +655,7 @@ fn declare(s) {
         # keep state 8: main finds 8 bytes that last from run to run in the variable state
         if peek(s) > 255 { s[STATE] = peek(s) - 256; s[P] = p + 2 }
         s[KEPT] = constant(s)
+        if s[ERR] != 0 { s[ERR] = "write: keep state 8, and main has 8 bytes that last"; s[WHERE] = p; return 0 }
         if s[KEPT] < 1 or s[KEPT] > 255 { fail(s, "a program can keep 1 to 255 bytes") }
         return 0
     }
@@ -547,10 +665,11 @@ fn declare(s) {
     }
     # use a, b: names of libraries. Whoever calls the compiler puts them into the second input.
     if k == USE { while peek(s) > 255 + USE or is(s, ',') != 0 { if peek(s) > 255 + USE { s[P] = s[P] + 1 } } return 0 }
-    if k != CONST and k != DATA { s[P] = p; fail(s, "expected fn, const, data or keep"); return 0 }
+    if k != CONST and k != DATA { s[P] = p; fail(s, OUTSIDE); return 0 }
     y = fresh(s, k - CONST + 2)
     need(s, '=')
     if s[ERR] != 0 { return 0 }
+    if k == CONST and s[TOK][s[P] * 16 + 4] == TEXT { fail(s, "a constant is a number. For text write data instead of const"); return 0 }
     if k == CONST { set8(s[SYM], y + VALUE, constant(s)); return 0 }
     if get4(s[TOK], p * 16) < s[LIB] { set2(s[SYM], y + INDEX, item(s, bits(s), 0)); return 0 }
     # Data of a library becomes part of the program when something uses it.
@@ -579,7 +698,8 @@ fn past(s) {
 }
 # The value of a constant expression.
 fn constant(s) {
-    if level(s, 1, FIXED) != FIXED { fail(s, "expected a constant") }
+    p = s[P]
+    if level(s, 1, FIXED) != FIXED and s[ERR] == 0 { s[P] = p; fail(s, "expected a constant, a number that is known before the program runs") }
     return s[NUM]
 }
 # The mistake that follows has to do with an earlier definition of this name. Where is it?
@@ -588,7 +708,8 @@ fn before(s, y) {
     loop {
         k = look(s, p) - 256
         p = p + 1
-        if look(s, p) == 256 + y and (k == FN or k == CODE or k == CONST or k == DATA) { break }
+        # Not one that stands between the text and the other files.
+        if look(s, p) == 256 + y and (k == FN or k == CODE or k == CONST or k == DATA) and ours(s, p) == 0 { break }
     }
     if s[ERR] == 0 { s[FIRST] = p }
 }
@@ -599,11 +720,11 @@ fn fresh(s, what) {
     if y < 0 { return fail(s, "expected a name") }
     if y < CODE { return fail(s, "this name already has a meaning") }
     a = get4(s[TOK], s[P] * 16)
-    if what == 4 and builtin(y) or y >= DECIMAL and y < KNOWN {
+    if what == 4 and builtin(y) or y >= DECIMAL and y < JOIN {
         # Those two are written in Humboldt, between the text and the other files.
         if a < s[LIB] or a >= s[OWN] { return fail(s, "this is the name of a built-in function. Choose another") }
     }
-    if part(s, y, WHAT) != 0 {
+    if part(s, y, WHAT) != 0 and given(s, y) == 0 {
         before(s, y)
         return fail(s, "this name is defined twice")
     }
@@ -611,7 +732,14 @@ fn fresh(s, what) {
     s[P] = s[P] + 1
     return y * 24
 }
-fn builtin(y) { return y >= PUT and y < MAIN or y >= STOP and y < KNOWN }
+fn builtin(y) { return y >= PUT and y < MAIN or y >= STOP and y < JOIN }
+# Does this name mean a function of LIBRARY that a text may define instead?
+fn given(s, y) {
+    if y < JOIN or y >= KNOWN or part(s, y, WHAT) != 4 { return 0 }
+    return ours(s, get4(s[FNS], get2(s[SYM], y * 24 + INDEX) * 8))
+}
+# Does token p belong to LIBRARY?
+fn ours(s, p) { a = spot(s, p); return a >= s[LIB] and a < s[OWN] }
 fn header(s, p) {
     t = s[TOK]
     own = get4(t, p * 16) < s[LIB]
@@ -620,6 +748,7 @@ fn header(s, p) {
         # It was first. That of a library is for the library alone.
         if part(s, y, WHAT) != 0 and (get4(s[FNS], 0) == p or not own) { over(s); return 0 }
     }
+    if y >= JOIN and y < KNOWN and ours(s, p) != 0 { if part(s, y, WHAT) != 0 { over(s); return 0 } }
     y = fresh(s, 4)
     f = s[NFN]
     if f > 60000 { fail(s, "too many functions"); return 0 }
@@ -630,7 +759,7 @@ fn header(s, p) {
         need(s, '(')
         while peek(s) != 0 {
             if is(s, ')') != 0 { break }
-            if n != 0 { need(s, ',') }
+            if n != 0 { typed(s); need(s, ',') }
             if peek(s) < 256 { fail(s, "expected the name of a parameter") }
             step(s)
             n = n + 1
@@ -642,9 +771,11 @@ fn header(s, p) {
     s[FNS][f + 4] = n
     set2(s[FNS], f + 6, 0xffff)
     if own { numbered(s, f / 8) }
+    if peek(s) == '=' or peek(s) == ':' { fail(s, "what a function does stands in braces: fn f(a) { return a }") }
     if peek(s) != '{' { need(s, '{') }
     over(s)
 }
+fn typed(s) { if peek(s) == ':' { fail(s, "a name has no type here. Write only the name") } }
 # To the end of a function.
 fn over(s) {
     p = s[P]
@@ -658,6 +789,7 @@ fn numbered(s, f) {
     n = s[NUMBERED]
     if n == MOST { fail(s, "more than 4096 functions"); return 0 }
     s[NUMBERED] = n + 1
+    if ours(s, get4(s[FNS], f * 8)) != 0 { s[HELPED] = 1 }
     set2(s[FNS], f * 8 + 6, n)
     set2(s[ORDER], n * 2, f)
     return n
@@ -674,8 +806,10 @@ fn bits(s) {
         k = s[TOK][p + 4]
         if k == TEXT { n = unquote(s, o, n) }
         else {
+            # A library can end right here.
+            if k == END { return o[0 : n] }
             e = letter(t[a + 2]) != 0 or hex(t[a]) < 0 or hex(t[a + 1]) < 0
-            if k == NUMBER and e != 0 { fail(s, "expected two hexadecimal digits") }
+            if k == NUMBER and e != 0 { fail(s, "data holds texts in quotes, and bytes as two hexadecimal digits each: 0a ff") }
             if e != 0 or k != NUMBER and k != WORD { return o[0 : n] }
             o[n] = hex(t[a]) << 4 | hex(t[a + 1])
             n = n + 1
@@ -811,6 +945,7 @@ fn expr(s, want) {
     v = s[NUM]
     s[P] = s[P] + 1
     b = level(s, 1, FIXED)
+    alone(s)
     if a == FIXED and b == FIXED { s[NUM] = holds(k, v, s[NUM]); return FIXED }
     b = reg(s, b, FIXED)
     if a == FIXED { s[NUM] = v; a = reg(s, a, FIXED) }
@@ -822,6 +957,11 @@ fn expr(s, want) {
     # The other three are the opposite: add 1 and keep the lowest bit.
     if k > 1 and k < 5 { three(s, 0xd0, r << 4 | r, 1); three(s, 0xd1, r << 4 | r, 1) }
     return r
+}
+# Nothing compares the result of a comparison without brackets.
+fn alone(s) {
+    k = peek(s)
+    if k > 0 and k < 5 or k == '<' or k == '>' { fail(s, "comparisons cannot stand behind one another. Join them with and, or put one in brackets") }
 }
 fn holds(k, a, b) {
     if k == EQ { return a == b }
@@ -910,7 +1050,8 @@ fn combine(s, o, ba, uw) {
 # v and NUM, both constant
 fn fold(s, o, v) {
     k = s[NUM]
-    if o < 0x95 { if fits(o, v, k) == 0 { fail(s, "this constant is too large"); return 0 } }
+    if o == 0x93 or o == 0x94 { if k == 0 { s[P] = s[P] - 1; fail(s, "division by zero"); return 0 } }
+    if o < 0x95 { if fits(o, v, k) == 0 { s[P] = s[P] - 1; fail(s, "this constant is too large"); return 0 } }
     if o == 0x90 { return v + k }
     if o == 0x91 { return v - k }
     if o == 0x92 { return v * k }
@@ -919,7 +1060,6 @@ fn fold(s, o, v) {
     if o == 0x97 { return v ^ k }
     if o == 0x98 { return v << k }
     if o == 0x99 { return v >> k }
-    if k == 0 { fail(s, "division by zero"); return 0 }
     if o == 0x93 { return v / k }
     return v % k
 }
@@ -979,10 +1119,15 @@ fn after(s, want) {
     a = atom(s, want)
     while is(s, '[') != 0 {
         a = reg(s, a, FIXED)
+        if peek(s) == ':' { fail(s, BOTH) }
         i = index(s)
         k = s[NUM]
         j = FIXED
-        if is(s, ':') != 0 { if i == FIXED { i = temp(s); load(s, i, k) } j = get(s) }
+        if is(s, ':') != 0 {
+            if i == FIXED { i = temp(s); load(s, i, k) }
+            if peek(s) == ']' { fail(s, BOTH) }
+            j = get(s)
+        }
         need(s, ']')
         s[USED] = u
         r = dest(s, want)
@@ -996,7 +1141,7 @@ fn atom(s, want) {
     if k == 255 {
         if s[TOK][s[P] * 16 + 4] == NUMBER {
             s[NUM] = value(s)
-            if s[NUM] < 0 { fail(s, "this is not a number") }
+            if s[NUM] < 0 { fail(s, "this is not a number: write 26, 0x1a or 'a'. The largest is 9223372036854775807") }
             s[P] = s[P] + 1
             return FIXED
         }
@@ -1012,6 +1157,7 @@ fn atom(s, want) {
         need(s, ')')
         return a
     }
+    if k == '[' or k == '{' { return fail(s, "a list is made with list(n), and l[0] = x fills it. There are no other brackets for values") }
     if k < 256 { fail(s, "expected a value"); return 0 }
     y = k - 256
     if look(s, s[P] + 1) == '(' and y > NIL { return call(s, y, want) }
@@ -1040,6 +1186,8 @@ fn quoted(s) {
 
 # Values in brackets go to registers in any order: up to four, four bits each.
 fn values(s, n) {
+    k = many(s, s[P] + 1)
+    if k != n { fail(s, glued(glued("this function takes another number of values: ", figures(n)), glued(", not ", figures(k)))) }
     s[P] = s[P] + 1
     need(s, '(')
     a = 0
@@ -1049,9 +1197,14 @@ fn values(s, n) {
         a = a | get(s) << i * 4
         i = i + 1
     }
-    if peek(s) == ',' { fail(s, "too many values here") }
-    need(s, ')')
+    close(s)
     return a
+}
+fn glued(a, b) {
+    o = bytes(len(a) + len(b))
+    paste(o, 0, a)
+    paste(o, len(a), b)
+    return o
 }
 # Two registers in a byte, the first in its high half.
 fn pairs(a) { return a >> 4 & 0x0f0f | (a & 0x0f0f) << 4 }
@@ -1060,8 +1213,8 @@ fn call(s, y, want) {
     if part(s, y, WHAT) == 4 {
         f = get2(s[SYM], y * 24 + INDEX)
         k = s[FNS][f * 8 + 4]
-        if many(s, s[P] + 1) != k { fail(s, "this function takes another number of values") }
-        a = pairs(values(s, k))
+        # The values of join go into a list, so there can be any number of them.
+        if y == JOIN and given(s, y) != 0 { a = listed(s) << 4 } else { a = pairs(values(s, k)) }
         n = numbered(s, f)
         s[USED] = u
         r = dest(s, want)
@@ -1128,6 +1281,30 @@ fn call(s, y, want) {
     }
     if builtin(y) { return fail(s, "this gives no value, so it has to stand alone") }
     return unknown(s, y, "there is no function with this name")
+}
+# Puts the values of a call into a new list. Returns the register that has it.
+fn listed(s) {
+    k = many(s, s[P] + 1)
+    s[P] = s[P] + 1
+    l = temp(s)
+    load(s, l, k)
+    two(s, 0x83, l << 4 | l)
+    need(s, '(')
+    i = 0
+    loop {
+        u = s[USED]
+        p = s[P]
+        x = expr(s, FIXED)
+        if x == FIXED and s[ERR] == 0 { s[P] = p; fail(s, "this is a number, and join takes bytes. decimal(n) gives its digits") }
+        k = temp(s)
+        load(s, k, i)
+        three(s, 0xa1, l << 4 | k, x)
+        s[USED] = u
+        i = i + 1
+        if is(s, ',') == 0 { break }
+    }
+    close(s)
+    return l
 }
 # How many values are in the brackets at p.
 fn many(s, p) {
@@ -1196,6 +1373,7 @@ fn test(s, yes, no, then) {
     v = s[NUM]
     s[P] = s[P] + 1
     b = level(s, 1, FIXED)
+    alone(s)
     if b == FIXED and a != FIXED and k < 3 {
         if s[NUM] >= 0 and s[NUM] < 256 {
             # equal to a small number, or not
@@ -1291,7 +1469,7 @@ fn statement(s, out, on) {
     if s[CLOSED] != 0 { fail(s, "nothing reaches this statement"); return 0 }
     tidyup(s)
     k = k - 256
-    if k < 0 { fail(s, "expected a statement"); return 0 }
+    if k < 0 { fail(s, NOTHING); return 0 }
     if k < FN {
         s[P] = s[P] + 1
         if k == IF { branch(s, out, on) }
@@ -1447,7 +1625,7 @@ fn range(s) {
     y = peek(s) - 256
     p = s[P]
     s[P] = p + 1
-    if y < 0 or is(s, 256 + IN) == 0 { fail(s, "write: for i in 0 .. n { }"); return 0 }
+    if y < 0 or is(s, 256 + IN) == 0 { fail(s, COUNTING); return 0 }
     r = part(s, y, REG)
     if r != 0 { if s[COUNTERS] >> r - 1 & 1 != 0 { s[P] = p; fail(s, "a loop around this one counts with the same name"); return 0 } }
     # If the name has a value already and the bounds use it, it keeps that until both are known.
@@ -1533,6 +1711,13 @@ fn assign(s, y) {
         return 0
     }
     # x[i] = v, x[i][j] = v
+    if k != '[' {
+        typed(s)
+        # A sign says more than the name before it.
+        if k == 0 or k == '}' or k > 254 { s[P] = s[P] - 1 }
+        fail(s, NOTHING)
+        return 0
+    }
     loop {
         need(s, '[')
         i = index(s)
@@ -1580,7 +1765,7 @@ fn bulk(s, k) {
             s[USED] = u
             if is(s, ',') == 0 { break }
         }
-        need(s, ')')
+        close(s)
         return 0
     }
     a = values(s, 3)
@@ -1965,7 +2150,139 @@ fn whole(s, a) {
     while t[a - 1] != 10 { a = a - 1 }
     put(": "); put(t[a : e])
 }
+# What other languages write, and what does it here. A word with ( is one in front of a bracket.
+data OTHERS = "print( println( printf( echo( puts( print println echo = put(x, y, ...) writes the output
+str( string( String( tostring( to_string( toString( itoa( = decimal(n) gives the digits of a number
+int( parseInt( parse_int( atoi( = number(b) is the integer at the start of b
+size( length( strlen( = len(x) is the length of bytes or of a list
+null None NULL undefined = There is nil, and kind(x) == 0 finds it
+true false True False = Write 1 for true and 0 for false
+elif elseif elsif elif( elseif( = Write else if
+let var mut = Inside a function a name gets its value without a word before it: x = 1
+const data keep use = This stands outside of functions
+fn = A function cannot stand in another one
+switch match case switch( match( = Write if and else if
+try catch throw raise assert( panic( exit( error( exit = stop(x, y, ...) ends the program with a message
+do until = Write loop { }, and in it if c { break }
+foreach foreach( range( = Write for i in a .. b { }
+step = for counts by one. For other steps there is while
+then = Write { behind the condition
+append( push( extend( = Bytes and lists keep their size. join(a, b) makes new bytes
+concat( concatenate( strcat( format( sprintf( = join(a, b, ...) puts bytes together
+substr( substring( slice( = b[i : j] is a part of bytes
+index( indexOf( strpos( = find(b, c, i) is the place of the byte c, from i on
+ord( chr( char( = 'a' is a number, and put writes a number as one byte
+def func function fun sub proc = A function begins with fn
+import include require from = use name takes what name.txt beside this text holds
+class struct enum type = There are no other types. A list holds values of any kind
+state = Write keep state 8 above main, and state has 8 bytes that last
+global static = There is nothing that all functions see. Pass a list
+"
+# The same for signs. None of these can stand in a text that is right.
+data SIGNS = "=== write ==
+!== write !=
+>>> >> fills with zeros, and sar(x, n) keeps the sign
+..= the end of a range is not part of it: 0 .. n + 1
+... a range has two points: 0 .. n
+<<= write x = x << n
+>>= write x = x >> n
+&& write and
+|| write or
+** there is no sign for powers. 1 << n is 2 to the n
+++ write x += 1
+-- write x -= 1
+-> a function does not say what it returns: fn f(a) { }
+=> write >=
+=< write <=
+<> write !=
+! write not, or != to compare
+? there is no ? here. Write if c { } else { }
+"
+fn starts(t, a, b) {
+    if a + len(b) > len(t) { return 0 }
+    return t[a : a + len(b)] == b
+}
+fn instead(d) {
+    at = 0
+    found = 0
+    while at < len(OTHERS) {
+        e = find(OTHERS, ' ', at)
+        if OTHERS[at] == '=' {
+            n = find(OTHERS, 10, at)
+            if found != 0 { return OTHERS[at + 2 : n] }
+            at = n + 1
+            continue
+        }
+        if OTHERS[at : e] == d { found = 1 }
+        at = e + 1
+    }
+    return ""
+}
+# What is wrong and where is decided. If it looks like something that other languages write, this finds better words for it.
+fn meant(s) {
+    p = s[WHERE]
+    a = spot(s, p)
+    if a >= len(s[SRC]) { return 0 }
+    # Whatever stands behind // on this line is no mistake of its own.
+    q = p
+    while q >= KNOWN and count(s[SRC][spot(s, q) : a], 10) == 0 {
+        if starts(s[SRC], spot(s, q), "//") != 0 or starts(s[SRC], spot(s, q), "/*") != 0 {
+            s[WHERE] = q
+            s[ERR] = "a comment begins with # and ends with its line"
+            return 0
+        }
+        q = q - 1
+    }
+    w = s[ERR]
+    unknown = w == "this name has no value yet" or w == "there is no function with this name"
+    if unknown == 0 and w != "nothing reaches this statement" and w != STRANGE and w != OUTSIDE and starts(w, 0, "expected") == 0 { return 0 }
+    w = ""
+    if across(s, p - 1) != 0 { w = "the text in quotes before this goes on into another line. Is its end missing?" }
+    else if unknown != 0 and look(s, p + 1) == '=' { w = ONE }
+    else if unknown != 0 and look(s, p + 1) == ':' and (look(s, p + 2) == '=' or look(s, p + 3) == '=') { w = "a name gets its value by = alone, and it has no type: x = 1" }
+    else if look(s, p) > 255 { w = other(s, p, unknown) }
+    else if look(s, p) < 255 { w = sign(s, p, a) }
+    if len(w) > 0 { s[ERR] = w }
+}
+# The mistake has to do with the word at p.
+fn other(s, p, unknown) {
+    a = spot(s, p)
+    d = s[SRC][a : word(s[SRC], a)]
+    if look(s, p + 1) == '(' { d = glued(d, "(") }
+    h = instead(d)
+    k = part(s, look(s, p) - 256, WHAT)
+    if len(h) == 0 and unknown != 0 {
+        if k == 2 { h = "This is a constant, and it stays what it is" }
+        if k == 3 { h = "This is data, and it stays what it is. c = join(D) is a copy" }
+        if k == 4 or builtin(look(s, p) - 256) != 0 { h = "This is a function, and its values stand in brackets: f(x)" }
+    }
+    if len(h) == 0 { return h }
+    return glued(glued(s[ERR], ". "), h)
+}
+# The mistake has to do with the sign at p, which is at a in the text.
+fn sign(s, p, a) {
+    t = s[SRC]
+    if t[a] == ';' and s[ERR] == OUTSIDE { return "a ; has no place outside of functions" }
+    if t[a] == '.' {
+        if t[a - 1] == '.' { return "a range has two points: 0 .. n" }
+        if a + 1 < len(t) and letter(t[a - 1]) == 2 and letter(t[a + 1]) == 2 { return "there are no fractions. Count in smaller units" }
+        return "nothing stands behind a point: write len(x) and not x.len()"
+    }
+    at = 0
+    while at < len(SIGNS) {
+        e = find(SIGNS, ' ', at)
+        i = 0
+        while i < e - at {
+            if starts(t, a - i, SIGNS[at : e]) != 0 { return SIGNS[e + 1 : find(SIGNS, 10, at)] }
+            i = i + 1
+        }
+        at = find(SIGNS, 10, at) + 1
+    }
+    if look(s, p) == '=' { return ONE }
+    return ""
+}
 fn mistake(s) {
+    meant(s)
     n = told(s)
     if s[FIRST] != 0 {
         a = get4(s[TOK], s[FIRST] * 16)
@@ -1978,6 +2295,7 @@ fn mistake(s) {
     return 0 - n
 }
 # Says what is wrong and where. Returns the line, or 0 if that is in a library.
+fn least(a, b) { if a < b { return a } return b }
 fn told(s) {
     p = s[WHERE] * 16
     a = get4(s[TOK], p)
@@ -1988,7 +2306,10 @@ fn told(s) {
     k = s[TOK][p + 4]
     if a < s[LIB] - 1 {
         e = a + 1
-        if k == WORD or k == NUMBER { e = word(t, a) }
+        if (k == WORD or k == NUMBER) and t[a] != 39 { e = word(t, a) }
+        # A sign can have two characters, and a text in quotes ends behind its quote.
+        if k == OPER and (s[TOK][p + 5] < 8 or s[TOK][p + 5] > 127) { e = a + 2 }
+        if k == TEXT and get8(s[TOK], p + 8) != 0 { e = least(get8(s[TOK], p + 8) + 1, find(t, 10, a)) }
         # all bytes of a character that has more than one
         while t[e] >> 6 == 2 { e = e + 1 }
         if e - a > 80 { e = a + 80; while t[e] >> 6 == 2 { e = e - 1 } }
@@ -2011,6 +2332,7 @@ fn finish(s, text, more) {
     base = 7 + s[IAT]
     notes(s, text, len(WORDS), base)
     if len(more) > 0 { notes(s, more, s[OWN], base) }
+    if s[HELPED] != 0 { notes(s, LIBRARY, s[LIB], base) }
     return base + s[OAT] + 1
 }
 # Every line of the text, with the offset of the first instruction that comes from it, or 0. Those of the library follow.

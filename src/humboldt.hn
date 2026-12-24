@@ -1,4 +1,4 @@
-# c4f0517cf1e5939bff95cfece180b850a2ff418e4ead54cfd1cff983e72ce1a7
+# a2127bdf2417fd4ad1f3637d752e8b7a7090e3478503d5e1f02503f98ea03d89
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -23,7 +23,7 @@ const SETTLE = 16
 # How a program ended.
 const STOPPED = 1
 const FAULT = 2
-const REFUSED = 4
+const REFUSED = 4        # not started: a folder or a file is not what it should be
 
 # Settings.
 const STEPS = 0
@@ -47,10 +47,15 @@ const NAME = 3
 const CODE = 4          # machine code, or nil
 const NOTES = 5         # what lies beside it in a file .hn, or nil
 const MORE = 6          # the libraries its text names, or nil
+const GIVEN = 7         # how many inputs it got
+const LACKS = 8         # the powers it was refused for, one bit each
+const SENT = 9          # 1 if a client of the tool server runs it
+const SHOWS = 10        # 1 if serve shows its answers
+const FACTS = 11
 
 const LARGEST = 0x0fffffe0      # so many bytes an input can have
 const LONGNAME = 4000           # the name of a file is shorter
-const RELEASE = 5       # this is version 0.5
+const RELEASE = 60      # this is version 0.6.0
 
 # The command runs itself in the next cell to write a listing: then f is the program and l where its lines are.
 fn main(f, l) {
@@ -77,15 +82,23 @@ fn main(f, l) {
     if what == "functions" { return functions(t) }
     if len(t) > 0 { host(6, SETTLE, t) }
     if what == "mcp" { return server(o) }
+    most = allowed(what)
+    if most == 0 { return wrong("there is no command ", join(what, ". humboldt help lists them, and humboldt run FILE runs a program", "")) }
+    if o[COUNT] > most { return wrong("this is one word too many: ", o[WORDS][most]) }
     if o[COUNT] == 0 { return wrong("this needs the name of a program. humboldt help shows how", "") }
     if what == "make" { return make(o) }
     if what == "run" { return run(o) }
     if what == "serve" { return serve(o) }
     if what == "show" { return show(o) }
-    if what == "code" { return code(o) }
-    return wrong("there is no command ", what)
+    return code(o)
 }
-fn version() { return join("0.", decimal(RELEASE), ".0") }
+# How many words can follow a command, or 0 if there is none with this name. For too many inputs run has words of its own.
+fn allowed(what) {
+    if what == "run" { return 64 }
+    if what == "make" or what == "code" { return 2 }
+    return what == "serve" or what == "show"
+}
+fn version() { return join(join("0.", decimal(RELEASE / 10), "."), decimal(RELEASE % 10), "") }
 fn say(a) { host(4, 2, a) }
 fn wrong(a, b) {
     say("humboldt: ")
@@ -165,7 +178,12 @@ fn first(w, n) {
 fn settings(o, w) {
     i = 2
     loop {
-        if i >= len(w) { return 1 }
+        if i >= len(w) {
+            # Files are allowed by the name of a folder.
+            if o[POWERS] & 8 != 0 and kind(o[READING]) == 0 { wrong("--allow read needs a folder: --read FOLDER", ""); return 0 }
+            if o[POWERS] & 16 != 0 and kind(o[WRITING]) == 0 { wrong("--allow write needs a folder: --write FOLDER", ""); return 0 }
+            return 1
+        }
         a = w[i]
         i += 1
         if starts(a, "--") == 0 {
@@ -176,6 +194,7 @@ fn settings(o, w) {
         }
         if a == "--plain" { o[PLAIN] = 1; continue }
         if a == "--executable" { o[EXECUTABLE] = 1; continue }
+        if option(a) == 0 { wrong("there is no option ", join(a, ". humboldt help lists them. A blank stands before a value: --steps 1000", "")); return 0 }
         if i == len(w) { wrong("something has to follow ", a); return 0 }
         b = w[i]
         i += 1
@@ -192,6 +211,11 @@ fn settings(o, w) {
         else if a == "--allow" and power(b) >= 0 { o[POWERS] = o[POWERS] | 1 << power(b) }
         else { wrong("this is not understood: ", join(a, " ", b)); return 0 }
     }
+}
+data OPTIONS = "--steps\0--memory\0--keep\0--output\0--read\0--write\0--allow\0"
+fn option(a) {
+    for i in 0 .. 7 { if nth(OPTIONS, i) == a { return 1 } }
+    return 0
 }
 fn whole(b) {
     if len(b) == 0 or len(b) > 18 { return 0 }
@@ -242,26 +266,28 @@ fn load(name) {
 # An input of a program, or nil after saying what is wrong with it.
 fn input(name) {
     d = load(name)
-    if kind(d) == 0 { wrong("this file cannot be read: ", name); return nil }
+    if kind(d) == 0 { wrong("this file cannot be read: ", join(name, ". An input that is meant as it stands begins with =: =", name)); return nil }
     if len(d) > LARGEST { wrong("an input can have at most 268435424 bytes: ", name); return nil }
     return d
 }
 
-# A program, a text that is turned into one, or a program in hexadecimal. Returns what is known about it, or nil.
+# A program, a text that is turned into one, or a program in hexadecimal. Returns what is known about it, or an exit status:
+# 1 if the text has a mistake, and 2 if a file is missing.
 fn open(o, name) {
     d = load(name)
-    if kind(d) == 0 { wrong("this file cannot be read: ", name); return nil }
+    if kind(d) == 0 { return wrong("this file cannot be read: ", name) }
     m = libraries(d, name)
-    if kind(m) == 1 { return nil }
+    if kind(m) == 3 { return wrong("this library cannot be read: ", join(m[0], ". It should be here: ", beside(name, m[0], ".txt"))) }
     p = understood(d, m)
     p[NAME] = name
-    if p[PROGRAM] == 0 { mistake(p); return nil }
-    # The notes are read now, because later this process may open no files.
+    if p[PROGRAM] == 0 { return mistake(p) }
+    # The notes are read now, because later this process may open no files. If a library is gone, the program still runs.
     if kind(p[TEXT]) == 0 and name != "-" { p[NOTES] = read(notesname(name)) p[MORE] = libraries(p[NOTES], name) }
     return p
 }
 # A text can begin with lines like `use gui, net`. They name files beside it, gui.txt or gui.hn, which can begin like
-# that too. Returns all of them in one, each behind a line with its name, or nil if there are none, or 0 if one is missing.
+# that too. Returns all of them in one, each behind a line with its name, or nil if there are none, or a list with the name of
+# one that is missing.
 fn libraries(t, name) {
     if kind(t) == 0 { return nil }
     all = wanted(t, name, "")
@@ -272,7 +298,7 @@ fn libraries(t, name) {
         if at == len(all) { return all }
         at = find(all, '\n', at) + 1
         more = wanted(all[at : section(all, at)], name, all)
-        if kind(more) == 1 { return 0 }
+        if kind(more) == 3 { return more }
         if kind(more) == 2 { all = more }
     }
     return all
@@ -301,7 +327,7 @@ fn wanted(t, name, all) {
                 at = i + 1
                 if known(all, l) { continue }
                 d = library(name, l)
-                if kind(d) == 0 { return 0 }
+                if kind(d) == 0 { return one(l) }
                 all = join(all, join(NAMED, l, "\n"), join(d, "\n", ""))
             }
         } else if at < e { if t[at] != '#' and t[at] != '\r' { break } }
@@ -321,13 +347,16 @@ fn known(all, l) {
     }
 }
 fn library(name, l) {
+    d = read(beside(name, l, ".txt"))
+    if kind(d) == 0 { d = read(beside(name, l, ".hn")) }
+    return d
+}
+# The file l with this ending, in the folder that name is in.
+fn beside(name, l, ending) {
     a = 0
     for i in 0 .. len(name) { if folder(name[i]) { a = i + 1 } }
     if starts(name, "=") { a = 0 }
-    d = read(join(name[0 : a], l, ".txt"))
-    if kind(d) == 0 { d = read(join(name[0 : a], l, ".hn")) }
-    if kind(d) == 0 { wrong("this library cannot be read: ", l) }
-    return d
+    return join(name[0 : a], l, ending)
 }
 # A mistake in a library has the line in all of them. Which one is it, and which line there? There can be two such places, on
 # a line each.
@@ -360,21 +389,59 @@ fn tight(d) {
     return d[0 : n]
 }
 fn understood(d, more) {
-    p = list(7)
+    p = list(FACTS)
     p[MORE] = more
+    p[GIVEN] = 0
+    p[SENT] = 0
     if starts(d, "HB0") != 0 { p[PROGRAM] = d; return p }
     if starts(d, "4842") != 0 { d = unhex(d); if len(d) > 0 { p[PROGRAM] = d; return p } }
     p[TEXT] = d
     compile(p)
     return p
 }
-# The text next to a program, if it still belongs to it. Looked at only when something asks for lines.
-fn notes(p) {
+# The text a program was made from, or nil. What lies next to it counts only if it still belongs to it.
+fn origin(p) {
     t = p[NOTES]
+    if kind(p[TEXT]) != 0 { return p[TEXT] }
+    if kind(t) == 0 { return nil }
+    if len(t) < 66 { return nil }
+    if t[2 : 66] != hash(p[PROGRAM]) { return nil }
+    return t
+}
+# How many inputs main takes, or -1 if there is no text that says it. This reads words as the compiler does.
+fn takes(t) {
+    if kind(t) == 0 { return -1 }
+    at = 0
+    seen = 0            # 1 behind fn, 2 behind main, 3 in the brackets behind that
+    n = 0
+    while at < len(t) {
+        c = t[at]
+        e = at + 1
+        if ofname(c) {
+            while e < len(t) { if ofname(t[e]) == 0 { break } e += 1 }
+            if seen == 3 { n += 1 }
+            else if seen == 1 and t[at : e] == "main" { seen = 2 }
+            else { seen = t[at : e] == "fn" }
+        }
+        else if c == '#' { e = find(t, '\n', at) }
+        else if c == '"' or c == 39 {
+            while e < len(t) { if t[e] == c { break } e += 1 + (t[e] == 92) }
+            e += 1
+        }
+        else if c > ' ' {
+            if seen == 3 and c == ')' { return n }
+            if seen == 2 and c == '(' { seen = 3 } else if seen < 3 { seen = 0 }
+        }
+        at = e
+    }
+    return -1
+}
+fn ofname(c) { return c >= '0' and c <= '9' or c | 32 >= 'a' and c | 32 <= 'z' or c == '_' }
+# The lines of the text of a program. Looked at only when something asks for them.
+fn notes(p) {
+    t = origin(p)
     if kind(p[TEXT]) != 0 or kind(t) == 0 { return 0 }
-    if len(t) < 66 { return 0 }
-    if t[2 : 66] != hash(p[PROGRAM]) { return 0 }
-    q = list(7)
+    q = list(FACTS)
     q[TEXT] = t
     q[MORE] = p[MORE]
     compile(q)
@@ -410,6 +477,7 @@ fn mistake(p) {
     say(": ")
     say(p[LINES])
     say("\n")
+    return 1
 }
 # The next cell with fresh memory, and so many calls inside calls.
 fn cell(memory, steps, powers, depth) {
@@ -428,6 +496,7 @@ fn translate(p, powers, inputs, keeps) {
     s[0] = powers
     s[1] = inputs
     s[2] = keeps
+    if len(p[PROGRAM]) > 4 { p[LACKS] = p[PROGRAM][4] & (powers ^ 255) }
     cell(0x40000000, 1 << 40, 0, 4000)
     host(6, 0, p[PROGRAM])
     host(6, 1, s)
@@ -446,6 +515,7 @@ fn launch(o, p, x, y) {
     # A file that is there already becomes executable now, because behind the second wall nobody can do that any more.
     if o[EXECUTABLE] { if host(6, MARK, o[INTO]) == 0 { wrong("this file cannot be made executable: ", o[INTO]); return REFUSED } }
     lock(o)
+    p[GIVEN] = len(x)
     host(6, FILE, p[PROGRAM])
     for i in 0 .. len(x) { host(6, i, x[i]) }
     if len(y) > 0 { host(6, 4, y) }
@@ -490,37 +560,120 @@ fn said(r) {
     if len(d) == 0 { return nil }
     return d
 }
+# What an instruction needs, by its first byte. In each row the bytes come first, then the words.
+data NEEDS = "\x01\0main returns an integer, bytes or nil\0\x90\x91\xd0\0+ and - take integers. join(x, y) puts bytes together\0\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\xd1\xd2\xd3\xd4\xa9\xaa\xab\xac\0this counts with integers only\0\x9e\xc0\xc1\xc6\xc7\0< and > compare integers\0\x9f\xc2\xc3\x04\x0e\0one side of this comparison is nil. kind(x) == 0 finds nil\0\xc4\xc5\0a condition is an integer. kind(x) == 0 finds nil, and len(x) > 0 finds bytes\0\x81\0len takes bytes or a list\0\x82\x83\0a size is an integer\0\x85\x87\x88\0only bytes and integers can be written\0\xa0\xa8\0only bytes and lists have elements, and their places are integers\0\xa1\0only bytes and lists have elements, their places are integers, and bytes hold only integers\0\xa4\0x[i : j] is a part of bytes, and i and j are integers\0\xa2\xa3\0this looks in bytes for one byte, a number like 'a'\0\xa5\0paste takes bytes, a place, and bytes\0\xa6\xa7\0numbers of several bytes are in bytes, at a place\0"
+data LIMITS = "\xa0\xa8\0the elements of x are x[0] to x[len(x) - 1]\0\xa1\0the elements of x are x[0] to x[len(x) - 1], and in bytes each is 0 to 255\0\xa4\0in x[i : j] the places are 0 <= i <= j <= len(x)\0\xa6\xa7\0the number would go over the end of the bytes\0\xa5\0what is pasted would go over the end\0\x85\x87\x88\0an integer is written as one byte, 0 to 255. decimal(n) gives its digits\0\x82\x83\0a size is not below 0\0\xa2\xa3\0a byte is 0 to 255, and a place is not behind the end\0"
+# The same for the functions that the compiler adds to a program, by their first letters.
+data ADDED = "d\0decimal takes an integer\0n\0number takes bytes\0j\0join takes bytes. decimal(n) gives the digits of an integer\0s\0signed takes two integers\0"
+fn row(t, b) {
+    at = 0
+    while at < len(t) {
+        e = find(t, 0, at)
+        n = find(t, 0, e + 1)
+        if count(t[at : e], b) { return t[e + 1 : n] }
+        at = n + 1
+    }
+    return ""
+}
+# What went wrong at offset at, and what would help.
+fn because(p, w, at) {
+    t = reason(w)
+    s = ""
+    if w == 9 { s = wants(p) }
+    if w == 32 {
+        a = added(p, at)
+        b = p[PROGRAM][at]
+        # A return and the comparisons with a number have their register in the first byte.
+        if b >> 4 == 1 or b >> 4 == 4 or b >> 4 == 14 { b = b >> 4 }
+        if len(a) > 0 { s = row(ADDED, a[0]) } else { s = row(NEEDS, b) }
+    }
+    if w == 33 { s = row(LIMITS, p[PROGRAM][at]) }
+    if w == 36 and p[SENT] == 0 { s = "--steps N gives it more" }
+    if w == 37 and p[SENT] == 0 { s = "--memory N gives it more. What a function makes is released when it returns" }
+    if w == 41 { s = "c = join(x) is a copy that can" }
+    if p[PROGRAM][at] == 0xf0 and w < 40 {
+        if p[PROGRAM][at + 2] == 5 {
+            if w == 39 { s = "no function with this name is built into this command. humboldt functions lists them" }
+            if w == 33 { s = "a number has to fit its kind, and bytes are whole elements, enough of them, at a multiple of their size, apart from what is changed" }
+            if w == 32 { s = "humboldt functions says what each takes" }
+        }
+    }
+    if len(s) > 0 { if w > 35 { t = join(t, ". ", s) } else { t = join(t, ": ", s) } }
+    if (w == 32 or w == 39) and p[GIVEN] < takes(p[TEXT]) { t = join(t, join(". Input ", decimal(p[GIVEN] + 1), " is missing"), "") }
+    return t
+}
+# The powers a program was refused for, and the options that would give them.
+fn wants(p) {
+    s = ""
+    if p[LACKS] == 0 { return "its first bytes do not name the one that is used here" }
+    for i in 0 .. 8 {
+        if p[LACKS] >> i & 1 {
+            n = powername(i)
+            if p[SENT] { s = join(s, n, " ") }
+            else if i == 3 or i == 4 { s = join(s, join("--", n, " FOLDER"), " ") }
+            else { s = join(s, "--allow ", join(n, " ", "")) }
+        }
+    }
+    s = s[0 : len(s) - 1]
+    if p[SENT] { return join(s, ". A program that comes in a message gets none", "") }
+    return join("this program needs ", s, "")
+}
 # A report on offset * 256 + reason, in one text. m is the message of the program, if it has one.
 fn report(p, how, r, m) {
-    b = bytes(2000)
-    n = add(b, 0, how)
-    n = add(b, n, " at offset ")
-    n = add(b, n, decimal(r >> 8))
-    n = add(b, n, ": ")
-    if kind(m) == 0 { m = reason(r & 255) }
-    n = add(b, n, m)
-    if r & 255 == 9 {
-        # say which powers it wants
-        w = p[PROGRAM][4]
-        for i in 0 .. 8 { if w >> i & 1 != 0 { n = add(b, n, " "); n = add(b, n, powername(i)) } }
-    }
-    n = add(b, n, "\n")
-    l = line(p[LINES], r >> 8)
-    if l > 0 {
-        k = 0
-        if kind(p[MORE]) == 2 and kind(p[TEXT]) == 2 { k = l - count(p[TEXT], '\n') - 1 }
-        if k > 0 { n = add(b, n, within(p[MORE], k)) } else { n = add(b, n, "line ") n = add(b, n, decimal(l)) }
-        n = add(b, n, ": ")
-        n = add(b, n, trim(entry(p[LINES], l)))
-        n = add(b, n, "\n")
-    }
-    return b[0 : n]
+    if kind(m) == 0 { m = because(p, r & 255, r >> 8) }
+    return join(join(how, " at offset ", decimal(r >> 8)), join(": ", m, "\n"), whence(p, r >> 8))
 }
-# Puts d into b at n, as far as it fits. Returns the next place.
-fn add(b, n, d) {
-    d = clip(d, len(b) - n)
-    paste(b, n, d)
-    return n + len(d)
+# The lines that an instruction comes from, or nothing.
+fn whence(p, at) {
+    l = line(p[LINES], at)
+    if l == 0 { return "" }
+    a = added(p, at)
+    if len(a) == 0 { return shown(p, l) }
+    # Nobody knows which call it was. These are the places where the program calls this function.
+    f = p[PROGRAM]
+    i = begin(f)
+    n = -1
+    while i <= at { n += f[i] == 1 i += width(f[i]) }
+    i = begin(f)
+    o = join("in ", a, ", which is called here:\n")
+    k = 0
+    last = 0
+    while f[i] != 255 and k < 4 {
+        if calls(f, i) == n {
+            l = line(p[LINES], i)
+            if l != last { o = join(o, shown(p, l), "") k += 1 last = l }
+        }
+        i += width(f[i])
+    }
+    return o
+}
+# The number of the function that the instruction at i calls, or -1.
+fn calls(f, i) {
+    h = f[i] >> 4
+    if h == 6 or h == 11 { return f[i + 1] }
+    if f[i] == 0xf1 { return (f[i + 1] & 15) << 8 | f[i + 2] }
+    return -1
+}
+# Line l of all that the compiler has read, as a place and what it says.
+fn shown(p, l) {
+    k = l - lines(p[TEXT])
+    if k > 0 { w = within(p[MORE], k) } else { w = join("line ", decimal(l), "") }
+    return join(w, ": ", join(clip(trim(entry(p[LINES], l)), SHOWN), "\n", ""))
+}
+fn lines(t) {
+    if kind(t) != 2 { return 0 }
+    return count(t, '\n') + 1
+}
+# Behind all lines of the text and its libraries come those of the functions that the compiler added. Is the instruction at
+# this offset in one of them? Returns its name, or nothing.
+fn added(p, at) {
+    l = line(p[LINES], at)
+    if l <= lines(p[TEXT]) + lines(p[MORE]) { return "" }
+    loop {
+        t = entry(p[LINES], l)
+        if starts(t, "fn ") { return t[3 : find(t, '(', 0)] }
+        l -= 1
+    }
 }
 # The start of a text, at most n bytes, up to the end of a character.
 fn clip(d, n) {
@@ -581,16 +734,21 @@ fn functions(t) {
 
 fn run(o) {
     p = open(o, o[WORDS][0])
-    if kind(p) == 0 { return 2 }
+    if kind(p) == 1 { return p }
     n = o[COUNT] - 1
-    if n > 4 { return wrong("a program takes at most 4 inputs", "") }
+    if n > 0 {
+        k = takes(origin(p))
+        if k < 0 { k = 4 }
+        if n > k { return wrong(p[NAME], join(join(" takes ", inputs(k), ", and this is one more: "), o[WORDS][k + 1], "")) }
+    }
     x = list(n)
     for i in 0 .. n {
         x[i] = input(o[WORDS][i + 1])
         if kind(x[i]) == 0 { return 2 }
     }
     k = kept(o, p)
-    if once(o, p, x, k) != 0 { return 1 }
+    e = once(o, p, x, k)
+    if e != 0 { return e }
     out = host(6, OUTPUT)
     a = host(6, ANSWER)
     w = writes(p[PROGRAM])
@@ -601,6 +759,11 @@ fn run(o) {
     if w and kind(a) == 1 { return status(a) }
     return 0
 }
+fn inputs(k) {
+    if k == 0 { return "no input" }
+    if k == 1 { return "1 input" }
+    return join("at most ", decimal(k), " inputs")
+}
 # An exit status has 8 bits. An answer that does not fit must not look like success.
 fn status(a) {
     if a < 0 or a > 255 { return 255 }
@@ -608,13 +771,22 @@ fn status(a) {
 }
 # Is there a put in this program? Then its answer is not shown, not even if it wrote nothing.
 fn writes(f) {
-    at = 7
-    for i in 0 .. f[6] { at += 2 + get2(f, at) }
+    at = begin(f)
     while f[at] != 255 {
         if f[at] == 0x85 { return 1 }
-        if f[at] < 3 { at += 1 } else { at += WIDTH[f[at] >> 4] }
+        at += width(f[at])
     }
     return 0
+}
+# Where the functions of a program begin, and how long an instruction is.
+fn begin(f) {
+    at = 7
+    for i in 0 .. f[6] { at += 2 + get2(f, at) }
+    return at
+}
+fn width(b) {
+    if b < 3 { return 1 }
+    return WIDTH[b >> 4]
 }
 # Writes a file. 1 only if all of it is there.
 fn wrote(name, d) { return done(write(name, d)) }
@@ -639,7 +811,7 @@ fn kept(o, p) {
     if kind(d) == 2 { if len(d) == n { return d } }
     return k
 }
-# Translates and runs. Says what went wrong, or returns 0.
+# Translates and runs. Says what went wrong and returns the exit status for it, or 0.
 fn once(o, p, x, k) {
     r = translate(p, o[POWERS], len(x), len(k) > 0)
     if r != 0 { return complain(p, "refused", r, nil) }
@@ -650,6 +822,7 @@ fn over(p, e) {
     if e == STOPPED { r = host(6, ANSWER) return complain(p, "stopped", r, said(r)) }
     if e == FAULT { wrong("a fault in ", p[NAME]) }
     if e == 3 { wrong("its machine code was not received: ", p[NAME]) }
+    if e == REFUSED { return 2 }
     return 1
 }
 fn complain(p, how, r, m) {
@@ -664,11 +837,12 @@ fn complain(p, how, r, m) {
 fn make(o) {
     name = o[WORDS][0]
     p = open(o, name)
-    if kind(p) == 0 { return 2 }
+    if kind(p) == 1 { return p }
     r = translate(p, 255, 4, 1)
     if r != 0 { return complain(p, "refused", r, nil) }
     if kind(p[TEXT]) == 0 { return wrong("this is a program already: ", name) }
     if o[COUNT] > 1 { name = o[WORDS][1] }
+    if kind(o[INTO]) == 2 { name = o[INTO] }
     dot = len(name)
     for i in 0 .. len(name) { if name[i] == '.' { dot = i } if folder(name[i]) { dot = len(name) } }
     name = join(name[0 : dot], ".hb", "")
@@ -696,7 +870,7 @@ fn noted(t) {
 
 fn code(o) {
     p = open(o, o[WORDS][0])
-    if kind(p) == 0 { return 2 }
+    if kind(p) == 1 { return p }
     r = translate(p, 255, 4, 1)
     if r != 0 { return complain(p, "refused", r, nil) }
     if o[COUNT] < 2 { return 2 - 2 * tell(o, p[CODE]) }
@@ -706,12 +880,12 @@ fn code(o) {
 
 fn show(o) {
     p = open(o, o[WORDS][0])
-    if kind(p) == 0 { return 2 }
+    if kind(p) == 1 { return p }
     r = translate(p, 255, 4, 1)
     if r != 0 { return complain(p, "refused", r, nil) }
     notes(p)
-    if kind(p[TEXT]) == 2 and o[PLAIN] == 0 { put(p[TEXT]) } else { put(listed(p)) }
-    return 0
+    if kind(p[TEXT]) == 2 and o[PLAIN] == 0 { return 2 - 2 * tell(o, p[TEXT]) }
+    return 2 - 2 * tell(o, listed(p))
 }
 fn listed(p) {
     cell(0x10000000, 1 << 40, 0, 1000)
@@ -723,12 +897,14 @@ fn listed(p) {
 
 # Once for each line of input, with the state kept from line to line.
 fn serve(o) {
+    if kind(o[INTO]) == 2 { return wrong("--output does not go with serve, which writes after each line", "") }
     p = open(o, o[WORDS][0])
-    if kind(p) == 0 { return 2 }
+    if kind(p) == 1 { return p }
     k = kept(o, p)
     r = translate(p, o[POWERS], 1, len(k) > 0)
     if r != 0 { return complain(p, "refused", r, nil) }
     c = p[CODE]
+    p[SHOWS] = 1 - writes(p[PROGRAM])
     b = bytes(0x1000000)
     v = bytes(16)
     loop {
@@ -736,7 +912,7 @@ fn serve(o) {
         if l == -2 { return wrong("a line is longer than 16 MiB", "") }
         if l < 0 { break }
         e = again(o, p, b[l >> 32 : l & 0xffffffff], k)
-        if e > 2 { return 1 }
+        if e > 2 { return 1 + (e == REFUSED) }
         # The code is in its cell now, and without new code the same one runs again. Not after a stop: to name the line,
         # the compiler may have been in this cell.
         p[CODE] = nil
@@ -750,10 +926,15 @@ fn one(d) {
     x[0] = d
     return x
 }
+# What it makes is released after each line, however many there are.
 fn again(o, p, d, k) {
     e = launch(o, p, one(d), k)
     if e != 0 { over(p, e); return e }
-    write(1, host(6, OUTPUT))
+    d = host(6, OUTPUT)
+    a = host(6, ANSWER)
+    # A program without put shows its answer, as with run.
+    if p[SHOWS] and len(d) == 0 and kind(a) == 1 { d = join(decimal(a), "\n", "") }
+    write(1, d)
     if len(k) > 0 { paste(k, 0, host(6, STATE)) }
     return 0
 }
@@ -1045,10 +1226,11 @@ fn server(o) {
     s = list(o[COUNT])
     for i in 0 .. len(s) {
         p = open(o, o[WORDS][i])
-        if kind(p) == 0 { return 2 }
+        if kind(p) == 1 { return p }
         r = translate(p, o[POWERS], 0x81, 0)
         if r != 0 { return complain(p, "refused", r, nil) }
         notes(p)
+        p[SENT] = 1
         s[i] = p
         t = toolname(p)
         if t == "run" or t == "make" or t == "show" or t == "table" { return wrong("a tool of the server has this name already: ", t) }
@@ -1192,6 +1374,7 @@ fn call(o, s, r, q) {
         if kind(t) == 0 { failed(r, -32602, "program has to be text"); return 0 }
         p = understood(t, nil)
         p[NAME] = "the program"
+        p[SENT] = 1
         if p[PROGRAM] == 0 { result(r, join(join("line ", decimal(p[CODE]), ": "), p[LINES], "\n"), 1); return 0 }
         # To make or show a program is not to run it.
         e = translate(p, (name != "run") * 0xdf, 0x81, 0)
@@ -1209,6 +1392,7 @@ fn call(o, s, r, q) {
         if kind(x) == 2 { h = len(trim(x)); x = unhex(x); if len(x) == 0 and h > 0 { failed(r, -32602, "input_hex has to be pairs of hexadecimal digits"); return 0 } }
     }
     if kind(x) == 0 and (i >= 0 or h >= 0) { failed(r, -32602, "an input has to be text"); return 0 }
+    if kind(x) == 2 { if len(x) > 0 and takes(origin(p)) == 0 { result(r, "main takes no input, and there is one", 1); return 0 } }
     k = o[POWERS]
     n = o[STEPS]
     if own == 0 {
@@ -1236,6 +1420,7 @@ fn ended(r, p, e) {
         result(r, report(p, "stopped", a, d), 1)
         return 0
     }
+    if e == REFUSED { result(r, "the server cannot use the folder it was given", 1); return 0 }
     if e != 0 { result(r, "a fault, or its machine code was not received", 1); return 0 }
     d = host(6, OUTPUT)
     a = host(6, ANSWER)
