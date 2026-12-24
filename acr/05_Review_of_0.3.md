@@ -61,3 +61,10 @@ A fourth review looked at commit `ae1dff2` on Windows and Linux. Its reviewers i
 | The tool server takes text and hexadecimal at once and ignores one of them. An input that is missing is empty | Two are refused. A missing one is nil, as with the command |
 | The new exit status needs a note for whoever relied on the old one | It is in the README |
 | The README still says version 0.3, no libraries, and below 400 KB | Brought up to date |
+
+## Found in use after version 0.4
+
+| Finding | Change |
+|---|---|
+| `humboldt serve d.hb` gives zeros and a stray byte for the line after one that divided by zero. With `d.txt` it is right. The notes of the Scarlett family have it from Linux, and Kirtus Justus passed it on, also seen on Windows | True on both. To name the line of a stop, the command compiles the text beside the program, in the cell where the program's code was waiting. The next line of input then went to the compiler. No limit was crossed, because the compiler ran in the same cell with the same powers, but the answer was wrong and the status was 0. After a stop the program's code is now put back. A test serves both forms with several stops, and a deliberate fault shows that the test notices |
+| Found while writing Canary's tools in Humboldt: `for i in 0 .. 3 { d = z[i] if d == "b" { f = d k = i } }`, and behind it `k` is no number | The serious one. A variable that begins inside a loop had its register for itself only from there on. Further up in the loop the same register held passing values, so the next turn overwrote the variable. The program then went on with a wrong value, or stopped. Memory was never at risk, because the receiver does not trust the compiler. Now a name can only be used where every way that leads there has given it a value, and the compiler says so with the line. That excludes the overwriting, costs no register and no byte, and also ends reading a name that got no value in one branch. The compiler found two such places in Humboldt's own sources, both harmless. The random comparison with Python had left out exactly these programs. It makes them now, and against the old compiler it fails at once |

@@ -1,4 +1,4 @@
-# 06d113026704c974e4d33e7ed27b63bbf7fbb734ef3d0f899d86433940bcc9ec
+# 90a9ed875266fd397b889bd94444b458cc3d7c3c5e9313a3d07ac6348ca48cfb
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -697,15 +697,19 @@ fn serve(o) {
     k = kept(o, p)
     r = translate(p, o[POWERS], 1, len(k) > 0)
     if r != 0 { return complain(p, "refused", r, nil) }
+    c = p[CODE]
     b = bytes(0x1000000)
     v = bytes(16)
     loop {
         l = next(b, v)
         if l == -2 { return wrong("a line is longer than 16 MiB", "") }
         if l < 0 { break }
-        if again(o, p, b[l >> 32 : l & 0xffffffff], k) > 2 { return 1 }
-        # The code is in its cell now. Without new code the same one runs again.
+        e = again(o, p, b[l >> 32 : l & 0xffffffff], k)
+        if e > 2 { return 1 }
+        # The code is in its cell now, and without new code the same one runs again. Not after a stop: to name the line,
+        # the compiler may have been in this cell.
         p[CODE] = nil
+        if e != 0 { p[CODE] = c }
     }
     if kind(o[KEEP]) != 0 { if wrote(o[KEEP], k) == 0 { return wrong("this file cannot be written: ", o[KEEP]) } }
     return 0

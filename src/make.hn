@@ -1,4 +1,4 @@
-# c3015b025c053f60c5b7ada4c9d2b189600e56e37fe3b6ba26105c102c9e043e
+# d1c077d963057d7775effcf33732d47462763b878901983581bdae0efa0fb374
 # Turns text into a Humboldt program. A second input can hold more text, a library: the program gets of it what it uses.
 # The answer is the length of the program, and the output is the program and then its notes: for each line of
 # the text the offset it led to or 0, u32, its length, u16, and the line. If the text has a mistake, the answer
@@ -111,15 +111,19 @@ const SAID = 32     # for each small number the block that returns it: block u16
 const STAMP = 33    # the function being made, as SAID names it
 const NEXT = 34     # the token behind an `if`
 const OWN = 35      # where the second input starts in the text
-const SINCE = 36    # where the file being read starts in the text
-const UNTIL = 37    # and where the next one does
-const FIRST = 38    # the token that defined a name before the one of the mistake did, or 0
+const HAS = 36      # which variables surely have a value here, among those used behind the block they begin in: 1 << FLOW - 1
+const FLOWS = 38    # how many variables HAS follows in this function
+const LEFT = 37     # the same for all places where the loop around this one is left by `break`
+const SINCE = 39    # where the file being read starts in the text
+const UNTIL = 40    # and where the next one does
+const FIRST = 41    # the token that defined a name before the one of the mistake did, or 0
 # Parts of a name.
 const START = 0     # u32
 const SIZE = 4      # u16
 const WHAT = 6      # 0 nothing, 2 constant, 3 data, 4 function
 const REG = 7       # register of the variable and 1 more
 const INDEX = 8     # u16
+const FLOW = 11     # 1 more than its place in HAS, or 0
 const LAST = 12     # token of its last use in this function, u32
 const VALUE = 16    # u64
 # Kinds of tokens.
@@ -144,7 +148,7 @@ const GE = 4
 # Binary operators: the operator, the instruction, how tightly it binds.
 data BINARY = "|\x96\x01^\x97\x02&\x95\x03\x05\x98\x04\x06\x99\x04+\x90\x05-\x91\x05*\x92\x06/\x93\x06%\x94\x06"
 fn main(text, more) {
-    s = list(39)
+    s = list(42)
     # The notes have 16 bits for the length of a line.
     at = 0
     while at < len(text) {
@@ -763,6 +767,12 @@ fn temp(s) {
     s[USED] = u | 1 << r
     return r
 }
+# The register of the variable y, which is read here. 0 if it has none
+fn valued(s, y) {
+    n = part(s, y, FLOW)
+    if n != 0 { if s[HAS] >> n - 1 & 1 == 0 { fail(s, "this name may have no value here. Give it one before the if or the loop") } }
+    return part(s, y, REG)
+}
 # Where a result goes. A variable keeps its value while the rest of the expression may still read it.
 fn dest(s, want) {
     if want == FIXED { return temp(s) }
@@ -1015,8 +1025,10 @@ fn atom(s, want) {
     }
     # r15 is never set in a function that uses nil
     if y == NIL { return 15 }
-    r = part(s, y, REG)
-    if r == 0 { s[P] = s[P] - 1; unknown(s, y, "this name has no value yet"); return 0 }
+    s[P] = s[P] - 1
+    r = valued(s, y)
+    if r == 0 { unknown(s, y, "this name has no value yet"); return 0 }
+    s[P] = s[P] + 1
     return r - 1
 }
 fn quoted(s) {
@@ -1288,6 +1300,7 @@ fn statement(s, out, on) {
         else if k == RETURN { back(s) }
         else {
             if k == CONTINUE { out = on }
+            if k == BREAK { s[LEFT] = s[LEFT] & s[HAS] }
             if out == 0 - 1 or k == ELSE { s[P] = s[P] - 1; fail(s, "this word has no place here") }
             jump(s, out)
         }
@@ -1335,7 +1348,7 @@ fn short(s, p, out, on) {
     }
     if look(s, p) != '}' or look(s, p + 1) == 256 + ELSE { return 0 - 1 }
     s[NEXT] = p + 1
-    if k == BREAK { return out }
+    if k == BREAK { s[LEFT] = s[LEFT] & s[HAS]; return out }
     if k == CONTINUE { return on }
     if k != RETURN or n > 127 or n < 0 - 128 { return 0 - 1 }
     return get2(s[SAID], said(s, n & 255))
@@ -1351,6 +1364,7 @@ fn plain(s, p) {
 }
 fn branch(s, out, on) {
     end = 0 - 1
+    all = 0 - 1
     loop {
         yes = short(s, s[P], out, on)
         if yes >= 0 {
@@ -1368,24 +1382,43 @@ fn branch(s, out, on) {
         either(s, yes, no, yes)
         s[USED] = u
         place(s, yes)
+        # What has a value behind it has one on every way that comes there.
+        u = s[HAS]
         body(s, out, on)
+        all = all & arrives(s)
+        s[HAS] = u
         if is(s, 256 + ELSE) == 0 { break }
         if end < 0 { end = block(s) }
         jump(s, end)
         place(s, no)
         no = 0 - 1
-        if is(s, 256 + IF) == 0 { body(s, out, on); break }
+        if is(s, 256 + IF) == 0 { body(s, out, on); s[HAS] = arrives(s); break }
     }
+    s[HAS] = s[HAS] & all
     if no >= 0 { place(s, no) }
     # `tidy` finds out whether anything goes there.
     if end >= 0 { place(s, end) }
 }
+# What surely has a value at the end of a body. Everything, if nobody gets there
+fn arrives(s) { if s[CLOSED] != 0 { return 0 - 1 } return s[HAS] }
 fn repeat(s, k) {
+    h = s[HAS]
+    left = s[LEFT]
+    s[LEFT] = 0 - 1
+    turns(s, k)
+    # A `while` can end before its first turn. A `loop` ends where a `break` stands.
+    if k == LOOP { h = s[LEFT] }
+    s[HAS] = h
+    s[LEFT] = left
+}
+fn turns(s, k) {
     top = block(s)
     no = block(s)
     on = top
     place(s, top)
     u = s[USED]
+    c = 0
+    yes = 0
     if k == WHILE {
         c = s[P]
         at = s[AT]
@@ -1401,6 +1434,7 @@ fn repeat(s, k) {
         at = s[P]
         s[P] = c
         place(s, on)
+        s[HAS] = 0 - 1
         u = s[USED]
         either(s, yes, no, no)
         s[USED] = u
@@ -1438,7 +1472,11 @@ fn range(s) {
     emit(s, 0xc1 | (e << 4 | r) << 8 | no << 16, 4)
     place(s, top)
     s[COUNTERS] = s[COUNTERS] | 1 << r
+    k = s[HAS]
+    own = s[LEFT]
     body(s, no, on)
+    s[HAS] = k
+    s[LEFT] = own
     s[COUNTERS] = s[COUNTERS] & (1 << r ^ 0xffff)
     place(s, on)
     three(s, 0xd0, r << 4 | r, 1)
@@ -1467,6 +1505,8 @@ fn variable(s, y) {
 fn known(s, y, r) {
     y = y * 24
     s[SYM][y + REG] = r + 1
+    n = s[SYM][y + FLOW]
+    if n != 0 { s[HAS] = s[HAS] | 1 << n - 1 }
     s[VARS] = s[VARS] | 1 << r
     set4(s[ENDS], r * 4, get4(s[SYM], y + LAST))
 }
@@ -1482,8 +1522,10 @@ fn assign(s, y) {
         known(s, y, r)
         return 0
     }
-    x = part(s, y, REG) - 1
-    if x < 0 { s[P] = s[P] - 1; unknown(s, y, "this name has no value yet"); return 0 }
+    s[P] = s[P] - 1
+    x = valued(s, y) - 1
+    if x < 0 { unknown(s, y, "this name has no value yet"); return 0 }
+    s[P] = s[P] + 1
     if k > 128 and k < 255 {
         # x += v
         s[P] = s[P] + 1
@@ -1558,6 +1600,9 @@ fn function(s, f) {
     s[USED] = 0
     s[COUNTERS] = 0
     s[STAMP] = f + 1
+    s[HAS] = 0
+    s[FLOWS] = 0
+    s[LEFT] = 0 - 1
     s[P] = p + 1
     emit(s, 1, 1)
     s[CLOSED] = 0
@@ -1597,7 +1642,12 @@ fn spans(s, p) {
     i = p
     while i < e {
         k = look(s, i) - 256
-        if k >= 0 { set4(t, k * 24 + LAST, 0); t[k * 24 + REG] = 0 }
+        if k >= 0 {
+            set4(t, k * 24 + LAST, 0)
+            t[k * 24 + REG] = 0
+            t[k * 24 + FLOW] = 0
+            if t[k * 24 + WHAT] == 0 { set4(t, k * 24 + VALUE, 0) }
+        }
         if k == NIL { s[USED] = 0x8000 }
         i = i + 1
     }
@@ -1611,11 +1661,31 @@ fn spans(s, p) {
             out = match(s, out)
         }
         if k >= 0 {
+            if t[k * 24 + WHAT] == 0 { behind(s, k * 24, i) }
             k = k * 24 + LAST
             if i < out { set4(t, k, out) } else { set4(t, k, i) }
         }
         i = i + 1
     }
+}
+# Whether the variable is used behind the { } in which it begins. Then it may have got no value, and HAS follows it.
+# VALUE says where that block ends. x: the place of its name, i: a token that names it
+fn behind(s, x, i) {
+    t = s[SYM]
+    e = get4(t, x + VALUE)
+    if e == 0 {
+        e = 0 - 1 >> 33
+        if look(s, i + 1) == '=' or look(s, i - 1) == 256 + FOR {
+            e = i
+            while look(s, e) != '}' and look(s, e) != 0 { if look(s, e) == '{' { e = match(s, e) } else { e = e + 1 } }
+        }
+        set4(t, x + VALUE, e)
+        return 0
+    }
+    if i < e or t[x + FLOW] != 0 { return 0 }
+    s[FLOWS] = s[FLOWS] + 1
+    if s[FLOWS] > 63 { s[P] = i; fail(s, "too many names in this function are used behind the { } they begin in"); return 0 }
+    t[x + FLOW] = s[FLOWS]
 }
 
 # Lengths of instructions by the high half of the first byte.
