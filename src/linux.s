@@ -246,8 +246,11 @@ os_lock:
 2:  test  ebx, ebx
     jz    4f
     lea   rdi, [rip + NAME]
+    lea   rdx, [rdi + 4095]
 3:  lodsb
     stosb
+    cmp   rdi, rdx                      # as long as a name can be
+    ja    refuse
     dec   ebx
     jz    5f
     test  al, al

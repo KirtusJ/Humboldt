@@ -1,6 +1,6 @@
 # Steelman
 
-The best case for Humboldt 0.4, as its author would make it. Reviews of version [0.2](04_Reviews.md) and [0.3](05_Review_of_0.3.md) broke parts of the first cases. What they broke is repaired here or no longer claimed.
+The best case for Humboldt 0.5, as its author would make it. Reviews of version [0.2](04_Reviews.md) and [0.3](05_Review_of_0.3.md) broke parts of the first cases. What they broke is repaired here or no longer claimed.
 
 ## The claim
 
@@ -18,7 +18,7 @@ This is worth more than it sounds. In October 2026 two mistakes in the compiler 
 
 **On Linux there is a second wall.** If the gate has a hole, the kernel still ends the process for anything the gate has no need for, and keeps every file outside the given folders closed. A test makes the running process ask for such things: 77 requests were answered as they should be. The test exists because the first form of this wall had a gap that nobody had looked for.
 
-**A step is bounded work.** Every loop and call counts, no way through the code runs more than 32,000 bytes without counting, and a power costs by the size of what it is handed and gives. Version 0.2 lacked the last two and could lose count below zero. Counting is hard to get right: Wasmtime had a mistake of the same kind this year [2], and had to add a cost for what programs hand to their host [3].
+**A step is bounded work.** Every loop and call counts, no way through a function runs more than 32,000 bytes without counting, so N steps are at most about 2 N times that, and a power costs by the size of what it is handed and gives. Version 0.2 lacked the last two and could lose count below zero. Counting is hard to get right: Wasmtime had a mistake of the same kind this year [2], and had to add a cost for what programs hand to their host [3].
 
 **The rules hold up.** Two receivers written in different languages gave the same verdict on 5 million altered images and on 89,653,248 combinations of prefix, operation and operands. The 143,303 forms they accept mean the same to Capstone, a disassembler that knows nothing of these rules. 1.6 million altered images that were still acceptable were run, whatever they did. None changed its code or ended the process. A third method agrees on how far code runs without counting. The audit read both receivers line by line and found nothing.
 

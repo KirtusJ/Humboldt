@@ -85,6 +85,9 @@ with tempfile.TemporaryDirectory() as d:
         loop = 'fn main(a) {\n put(decimal(len(a) + f(1) + count(a, 1)), "\\n")%s\n for i in 0 .. 3 { b = i * 100 + len(a) * (i + 7) + len(a) * (i * 3 + 1) * (i + 2)\n if i == 0 { NAME = 5 }\n put(decimal(NAME), " ", decimal(b), "\\n") } }\nfn f(x) { return x }'.replace('NAME', name)
         m = go('run', text(loop % ''), '=abc', status=2); assert ':5: this name may have no value here' in m and f', at {name}\n' in m, (name, m)
         assert go('run', text(loop % f' {name} = 0'), '=abc') == b'4\n5 27\n5 160\n5 311\n', name
+    # A name longer than a system can take is no reason to stop, and never leaves the room the gate has for it.
+    for o in ('--output', '--keep', '--read', '--write'): assert 'too long: ' + o in go('run', P + 'limit.hb', '=5', o, d + '/' + 'a' * 4500, status=2)
+    assert 'cannot be read' in go('run', 'a' * 4500, status=2)
     # Finding that line takes the compiler. The line of input after it still goes to the program, with its kept state.
     q = text('keep s 1\nfn main(a) { s[0] += 1 put(decimal(100 / number(a)), "\\n") }\n', 'share.txt'); go('make', q)
     for f in (q, d + '/share.hb'):
@@ -99,7 +102,7 @@ with tempfile.TemporaryDirectory() as d:
     # What it answers.
     assert go('run', text('fn main() { return -5 }')) == b'-5\n' and go('run', text('fn main() { put("a") return 7 }'), status=7) == 'a' and go('run', text('fn main() { return nil }')) == b''
     assert go('run', text('fn main(a, b, c, d) { return kind(a) * 1000 + kind(b) * 100 + kind(c) * 10 + kind(d) }'), '=', '=x') == b'2200\n'
-    assert go('run', text('fn main(a) { return bytes(3) }')) == b'\0\0\0' and go('version') == b'0.4.0\n'
+    assert go('run', text('fn main(a) { return bytes(3) }')) == b'\0\0\0' and go('version') == b'0.5.0\n'
     o = d + '/o.bin'; every = bytes(range(256)); assert go('run', text('fn main(a) { put(a) }'), '-', '--output', o, stdin=every) == b'' and content(o) == every
     assert go('run', text('fn main(a) { return 5 }'), '--output', o) == b'' and content(o) == b'5\n' and 'cannot be written' in go('run', p, '=1', '--output', d + '/none/x', status=0 if 0 else None if 0 else 0) if 0 else True
     assert 'cannot be written' in go('run', text('fn main(a) { return 5 }'), '--output', d + '/none/x', status=2)
@@ -275,7 +278,7 @@ with tempfile.TemporaryDirectory() as d:
     # A server that may start commands still can after it has run a program that may not.
     asks = [{'jsonrpc': '2.0', 'id': i, 'method': 'tools/call', 'params': {'name': k, 'arguments': a}} for i, (k, a) in enumerate((('cmd', {'input': ONE}), ('run', {'program': 'fn main() { return 7 }'}), ('cmd', {'input': ONE})))]
     said = go('mcp', text('fn main(a) { w = bytes(len(a) + 8) paste(w, 0, a) paste(w, len(a) + 1, "version") o = command(w, "") return o[0 : len(o) - 1] }', 'cmd.txt'), '--allow', 'commands', stdin=b''.join(json.dumps(q).encode() + b'\n' for q in asks))
-    assert [json.loads(l)['result']['content'][0]['text'] for l in said.splitlines()] == ['0.4.0\n', '7', '0.4.0\n'], said
+    assert [json.loads(l)['result']['content'][0]['text'] for l in said.splitlines()] == ['0.5.0\n', '7', '0.5.0\n'], said
     assert 'has this name already' in go('mcp', text('fn main() { return 1 }', 'show.txt'), status=2)
     # Hexadecimal, programs that are none, texts with other line ends, and machine code for other hosts.
     assert go('run', text('48423033 000000 01 8110 11 ff'), '=abcd') == b'4\n' and go('code', P + 'words.hb')[:1] == b'\xe9'

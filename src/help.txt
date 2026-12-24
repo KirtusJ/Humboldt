@@ -7,7 +7,7 @@ humboldt runs small checked programs.
   humboldt code PROGRAM [FILE]      its Emperor machine code (EH02, x86-64)
   humboldt mcp [PROGRAM...]         offer Humboldt and these programs to an AI model
   humboldt table                    all that is needed to write programs, one page
-  humboldt version                  0.4.0
+  humboldt version                  0.5.0
 
 PROGRAM is a program, or text that is turned into one first. INPUT is a file,
 - for standard input, or =TEXT for the text itself. A text that begins with

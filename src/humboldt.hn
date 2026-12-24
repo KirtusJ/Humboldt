@@ -1,4 +1,4 @@
-# 90a9ed875266fd397b889bd94444b458cc3d7c3c5e9313a3d07ac6348ca48cfb
+# 91bafe0f910926ff9f27f83b9c824aaf66f7bad4ed9ce6c69a033d97a5cc9d31
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -47,7 +47,8 @@ const NOTES = 5         # what lies beside it in a file .hn, or nil
 const MORE = 6          # the libraries its text names, or nil
 
 const LARGEST = 0x0fffffe0      # so many bytes an input can have
-const RELEASE = 4       # this is version 0.4
+const LONGNAME = 4000           # the name of a file is shorter
+const RELEASE = 5       # this is version 0.5
 
 # The command runs itself in the next cell to write a listing: then f is the program and l where its lines are.
 fn main(f, l) {
@@ -173,6 +174,7 @@ fn settings(o, w) {
         if i == len(w) { wrong("something has to follow ", a); return 0 }
         b = w[i]
         i += 1
+        if len(b) > LONGNAME { wrong("what follows is too long: ", a); return 0 }
         if a == "--steps" and whole(b) != 0 { o[STEPS] = number(b) }
         else if a == "--memory" and whole(b) != 0 {
             o[MEMORY] = number(b)
@@ -215,6 +217,7 @@ fn join(a, b, c) {
 # A file by its name, all input for -, or the text behind =
 fn load(name) {
     if starts(name, "=") != 0 { return name[1 : len(name)] }
+    if len(name) > LONGNAME { return nil }
     if name != "-" { return host(3, name, LARGEST + 1) }
     b = bytes(0x20000)
     n = 0

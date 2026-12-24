@@ -16,7 +16,7 @@ echo 'fn main(text) { put(decimal(count(text, 10)), " lines\n") }' > lines.txt
 
 The command is one file: [`humboldt`](humboldt) for Linux and [`humboldt.exe`](humboldt.exe) for Windows, both for x86-64 and about 445 KB. It needs nothing else: no Rust, C, Python or C library. It is itself written in Humboldt, apart from a gate of 4.8 KB, or 6.0 KB on Windows, and it builds itself.
 
-This is an alpha, version 0.4. It is tested on Linux and Windows after every change. Reviews found serious mistakes in versions [0.2](acr/04_Reviews.md) and [0.3](acr/05_Review_of_0.3.md). They are repaired and written down there. Do not rely on it where a mistake would hurt.
+This is an alpha, version 0.5. It is tested on Linux and Windows after every change. Reviews found serious mistakes in versions [0.2](acr/04_Reviews.md) and [0.3](acr/05_Review_of_0.3.md). They are repaired and written down there. Do not rely on it where a mistake would hurt.
 
 [One page](src/page.txt) · [Evidence](acr/03_Steelman.md) · [Reviews](acr/04_Reviews.md) · [Format](docs/HB03.md) · [Machine code](docs/EH02.md) · [Tests](tests/README.md) · [Artwork](design/README.md) · [License](LICENSE)
 
