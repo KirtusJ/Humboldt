@@ -2,7 +2,7 @@
 //!
 //! What it establishes: every instruction is known and complete, every jump
 //! names a block of its own function, every call, data item and power exists,
-//! no path leaves a function except through `ret`, and nothing is unreachable
+//! no path leaves a function except through `ret` or `stop`, and nothing is unreachable
 //! by position. The machine still checks each access, so a mistake here can
 //! give a wrong answer but not an access outside the program's memory.
 
@@ -12,8 +12,8 @@ use crate::{Fault, Stop, HEADER};
 pub fn width(op: u8) -> usize {
     match op {
         0x01 | 0x02 | 0xff | 0x10..=0x1f => 1,
-        0x03 | 0x20..=0x2f | 0x50..=0x5f | 0x80..=0x86 => 2,
-        0x30..=0x4f | 0x90..=0xa8 | 0xb0..=0xc7 | 0xd0..=0xd4 | 0xe0..=0xef => 3,
+        0x03 | 0x20..=0x2f | 0x50..=0x5f | 0x80..=0x88 => 2,
+        0x30..=0x4f | 0x90..=0xac | 0xb0..=0xc7 | 0xd0..=0xd4 | 0xe0..=0xef => 3,
         0x60..=0x6f => 4,
         0x70..=0x7f | 0xf0 => 5,
         _ => 0,
@@ -72,7 +72,7 @@ impl<'a> Program<'a> {
 
         // Measure. Every byte after this loop is known to belong to a whole instruction.
         let (mut functions, mut blocks, mut since, mut at) = (0usize, 0usize, code, code);
-        let mut closed = true; // the last instruction was ret or jmp
+        let mut closed = true; // the last instruction was ret, jmp or stop
         loop {
             let Some(&op) = file.get(at) else { return no(Stop::End, at) };
             let n = width(op);
@@ -104,7 +104,9 @@ impl<'a> Program<'a> {
                 _ => {}
             }
             let bad = match *bytes {
-                [0x90..=0xa3 | 0xa5, _, z] | [0x85, z] => z > 15,
+                [0x90..=0xa3 | 0xa5 | 0xa9..=0xac, _, z] | [0x85, z] => z > 15,
+                // Whether a message begins here, and the register.
+                [0x87 | 0x88, x] => x > 31,
                 [0xc4 | 0xc5, x, _] => x & 15 != 0,
                 // The number of bytes to read or write.
                 [0xa6 | 0xa7, _, w] => !matches!(w & 15, 2 | 4 | 8 | 10 | 12),
@@ -129,7 +131,7 @@ impl<'a> Program<'a> {
             if bad {
                 return no(Stop::Operand, at);
             }
-            closed = matches!(op, 0x03 | 0x10..=0x1f | 0x86);
+            closed = matches!(op, 0x03 | 0x10..=0x1f | 0x86 | 0x88);
             at += n;
             if at - since > BLOCK {
                 return no(Stop::Long, at - n);

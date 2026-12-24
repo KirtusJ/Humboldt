@@ -23,6 +23,12 @@ impl Host for Desk {
         self.0.extend(b);
         self.0.len() <= 1 << 30
     }
+    fn message(&mut self, part: Option<&[u8]>) -> bool {
+        match part {
+            None => { self.0.clear(); true }
+            Some(b) => self.put(b),
+        }
+    }
     fn power(&mut self, _: u8, _: [Arg; 4], _: &mut [u8]) -> Reply {
         Reply::Refused
     }
@@ -41,6 +47,7 @@ fn main() {
             let (mut keep, mut memory, mut frames, mut h) = (vec![0; p.keep()], vec![0; mem], vec![FRAME; 1000], Desk(vec![]));
             let i: Vec<&[u8]> = inputs.iter().map(|v| &v[..]).collect();
             let r = run(&p, &i, &mut keep, &mut frames, &mut memory, 1 << 40, &mut h);
+            if matches!(r, Err(Fault { why: Stop::Message, .. })) { std::io::stderr().write_all(&h.0).unwrap(); eprintln!(); h.0.clear() }
             std::io::stdout().write_all(&h.0).unwrap();
             match r {
                 Ok(d) => { if let Some(v) = d.answer { println!("{v}") } eprintln!("{} steps", (1u64 << 40) - d.steps_left) }

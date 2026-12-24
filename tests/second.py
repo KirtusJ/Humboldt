@@ -5,7 +5,7 @@ usage: tests/second.py run PROGRAM.hb [INPUT...]     (HUMBOLDT_TRACE=1 prints ea
        tests/second.py compare HOST [COUNT] [SEED]"""
 import os, struct, subprocess, sys
 
-TYPE, RANGE, ZERO, OVERFLOW, STEPS, MEMORY, DEPTH, HOST, OUTPUT, FIXED = range(32, 42)
+TYPE, RANGE, ZERO, OVERFLOW, STEPS, MEMORY, DEPTH, HOST, OUTPUT, FIXED, MESSAGE = range(32, 43)
 
 
 class Stop(Exception): pass
@@ -13,8 +13,8 @@ class Stop(Exception): pass
 
 def width(b):
     if b in (1, 2, 255) or 0x10 <= b < 0x20: return 1
-    if b == 3 or 0x20 <= b < 0x30 or 0x50 <= b < 0x60 or 0x80 <= b < 0x87: return 2
-    if 0x30 <= b < 0x50 or 0x90 <= b < 0xa9 or 0xb0 <= b < 0xc8 or 0xd0 <= b < 0xd5 or 0xe0 <= b < 0xf0: return 3
+    if b == 3 or 0x20 <= b < 0x30 or 0x50 <= b < 0x60 or 0x80 <= b < 0x89: return 2
+    if 0x30 <= b < 0x50 or 0x90 <= b < 0xad or 0xb0 <= b < 0xc8 or 0xd0 <= b < 0xd5 or 0xe0 <= b < 0xf0: return 3
     if 0x60 <= b < 0x70: return 4
     if 0x70 <= b < 0x80 or b == 0xf0: return 5
     return 0
@@ -46,14 +46,14 @@ def check(f, granted=5):
         elif b == 2: fns[-1][1].append(at); block = at
         elif closed: raise Stop(10, at)
         h = b >> 4
-        if (h == 9 or b in (0xa0, 0xa1, 0xa2, 0xa3, 0xa5)) and i[2] > 15: raise Stop(4, at)
-        if b == 0x85 and i[1] > 15 or b in (0xc4, 0xc5) and i[1] & 15: raise Stop(4, at)
+        if (h == 9 or b in (0xa0, 0xa1, 0xa2, 0xa3, 0xa5, 0xa9, 0xaa, 0xab, 0xac)) and i[2] > 15: raise Stop(4, at)
+        if b == 0x85 and i[1] > 15 or b in (0x87, 0x88) and i[1] > 31 or b in (0xc4, 0xc5) and i[1] & 15: raise Stop(4, at)
         if b in (0xa6, 0xa7) and i[2] & 15 not in (2, 4, 8, 10, 12): raise Stop(4, at)
         if b == 0xf0:
             if i[1] & 15 > 4: raise Stop(4, at)
             if i[2] > 7 or not f[4] >> i[2] & 1: raise Stop(9, at)
         if h == 5 and i[1] >= f[6]: raise Stop(8, at)
-        closed = b == 3 or h == 1 or b == 0x86
+        closed = b == 3 or h == 1 or b in (0x86, 0x88)
         if at + n - block > 256: raise Stop(12, at)
         at += n
     for k, (at, blocks) in enumerate(fns):
@@ -159,13 +159,18 @@ class Machine:
             elif h == 2: r[q] = a - 256 if a > 127 else a
             elif h == 3: r[q] = int.from_bytes(i[1:], "little", signed=True)
             elif h == 5: r[q] = Bytes(f, *s.data[a])
-            elif b == 0x85: s.put(r[y])
+            elif b in (0x85, 0x87, 0x88):
+                if x and type(r[y]) in (int, Bytes): s.out.clear()
+                s.put(r[y])
+                if b == 0x88: raise Stop(MESSAGE)
             elif h == 7: r[q] = int.from_bytes(i[1:], "little", signed=True)
             elif b == 0x80: r[x] = r[y]
             elif b == 0x81: r[x] = obj(y, Bytes, List).n
             elif b in (0x82, 0x83): r[x] = s.make(List if b & 1 else Bytes, num(y))
             elif b == 0x84: r[x] = [type(None), int, Bytes, List].index(type(r[y]))
             elif b == 0x9f: r[x] = s.same(r[y], r[c])
+            elif b in (0xa9, 0xaa, 0xab, 0xac):
+                u, v = num(y) % 2**64, num(c) % 2**64; r[x] = signed({0xa9: u + v, 0xaa: u * v, 0xab: u * v >> 64, 0xac: int(u < v)}[b] % 2**64)
             elif h == 9:
                 u, v = num(y), num(c); m = 2**32 - 1
                 if q in (3, 4):

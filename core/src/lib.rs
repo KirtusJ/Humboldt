@@ -39,6 +39,8 @@ pub enum Stop {
     Host,
     Output,
     Fixed,
+    /// It stopped itself, and its message says why.
+    Message,
 }
 
 impl Stop {
@@ -67,6 +69,7 @@ impl Stop {
             Stop::Host => "the host refused this use of a power",
             Stop::Output => "the host accepts no more output",
             Stop::Fixed => "inputs, data items and parts of them cannot be changed",
+            Stop::Message => "the program stopped itself, and its message says why",
         }
     }
     pub fn refused(self) -> bool {

@@ -24,6 +24,7 @@ pub struct Callbacks {
     power: Option<unsafe extern "C" fn(*mut c_void, u8, *const Value, *mut u8, usize, *mut Value) -> bool>,
     me: *mut c_void,
     powers: u8,
+    message: Option<unsafe extern "C" fn(*mut c_void, *const u8, usize) -> bool>,
 }
 #[repr(C)]
 pub struct Outcome {
@@ -38,6 +39,11 @@ impl Host for &Callbacks {
     fn put(&mut self, b: &[u8]) -> bool {
         // SAFETY: the slice is valid for the whole call.
         self.put.is_some_and(|f| unsafe { f(self.me, b.as_ptr(), b.len()) })
+    }
+    fn message(&mut self, part: Option<&[u8]>) -> bool {
+        let (at, n) = part.map_or((ptr::null(), 0), |b| (b.as_ptr(), b.len()));
+        // SAFETY: the slice is valid for the whole call.
+        self.message.map_or(true, |f| unsafe { f(self.me, at, n) })
     }
     fn power(&mut self, n: u8, args: [Arg; 4], room: &mut [u8]) -> Reply {
         let values = args.map(|a| match a {

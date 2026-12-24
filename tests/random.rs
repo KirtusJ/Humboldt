@@ -62,7 +62,7 @@ pub fn program(r: &mut Random) -> Vec<u8> {
                     5 => f.extend([0x82, to(r, &mut k, 2) << 4 | m]),
                     6 => f.extend([0x83, to(r, &mut k, 3) << 4 | m]),
                     7 => { let y = any(r); f.extend([0x84, to(r, &mut k, 4) << 4 | y]) }
-                    8..=11 => { let o = 0x90 | r.of(15) as u8; f.extend([o, to(r, &mut k, if o == 0x9e { 4 } else { 1 }) << 4 | i, j]) }
+                    8..=11 => { let o = if r.of(4) == 0 { 0xa9 + r.of(4) as u8 } else { 0x90 | r.of(15) as u8 }; f.extend([o, to(r, &mut k, if o == 0x9e || o == 0xac { 4 } else { 1 }) << 4 | i, j]) }
                     12 => { let (y, z) = if r.of(2) == 0 { (s, t) } else { (i, any(r)) }; f.extend([0x9f, to(r, &mut k, 4) << 4 | y, z]) }
                     13 | 14 => f.extend([0xa0, to(r, &mut k, 4) << 4 | s, m]),
                     15 => { let kind = r.of(4) as u8; f.extend([0xa0, to(r, &mut k, kind) << 4 | l, m]) }
@@ -83,7 +83,11 @@ pub fn program(r: &mut Random) -> Vec<u8> {
                         k.0[x as usize] = r.of(4) as u8;
                     }
                     25 => { let o = 0xd0 | r.of(5) as u8; let v = r.of(9) as u8; f.extend([o, to(r, &mut k, 1) << 4 | i, v]) }
-                    26 => if r.of(3) == 0 { f.extend([0x85, if r.of(2) == 0 { m } else { s }]) } else {
+                    26 => if r.of(3) == 0 {
+                        // To the output, or rarely to a message, which may begin here.
+                        let x = if r.of(2) == 0 { m } else { s };
+                        f.extend(if r.of(6) == 0 { [0x87, (r.of(2) as u8) << 4 | x] } else { [0x85, x] })
+                    } else {
                         let y = if r.of(2) == 0 { s } else { any(r) };
                         let v = any(r) << 4 | any(r);
                         let kind = if y == s { 2 } else { 1 };
@@ -98,12 +102,12 @@ pub fn program(r: &mut Random) -> Vec<u8> {
                 }
             }
             if b < blocks as usize {
-                if r.of(4) == 0 { f.extend([3, r.of(blocks) as u8]) }
+                if r.of(4) == 0 { f.extend([3, r.of(blocks) as u8]) } else if r.of(20) == 0 { f.extend([0x88, (r.of(2) as u8) << 4 | k.like(r, 2)]) }
                 f.push(2);
             }
         }
         let y = r.of(4) as u8;
-        if r.of(5) == 0 { f.extend([0x86, r.of(256) as u8]) } else { f.push(0x10 | k.like(r, y)) }
+        if r.of(5) == 0 { f.extend([0x86, r.of(256) as u8]) } else if r.of(20) == 0 { f.extend([0x88, r.of(32) as u8]) } else { f.push(0x10 | k.like(r, y)) }
     }
     f.push(0xff);
     if r.of(12) == 0 {
@@ -144,14 +148,14 @@ pub fn bulk(r: &mut Random) -> Vec<u8> {
                 1 => f.extend([0xa2, 0xb0 | x, 13, 0x85, 11]),
                 2 => f.extend([0xa3, 0xc0 | x, 13, 0x85, 12]),
                 3 | 4 => f.extend([0xa5, x << 4 | 12, y]),
-                5 | 6 => f.extend([0x85, x]),
+                5 | 6 => f.extend(if r.of(4) == 0 { [0x87, (r.of(2) as u8) << 4 | x] } else { [0x85, x] }),
                 7 if g == 0 => { f.extend([0xb0 | x, 1, y << 4 | y]); size[x as usize] = 0 }
                 8 => f.extend([0xf0, 0x61 + r.of(3) as u8, 2, x << 4 | y, y << 4, 0x85, 6]),
                 _ if sx > 0 && x < 4 => f.extend([0xa1, x << 4 | 12, 13]),
                 _ => {}
             }
         }
-        f.push(0x10 | 1 + r.of(4) as u8);
+        if r.of(9) == 0 { f.extend([0x88, (r.of(2) as u8) << 4 | 1 + r.of(4) as u8]) } else { f.push(0x10 | 1 + r.of(4) as u8) }
     }
     f.push(0xff);
     f

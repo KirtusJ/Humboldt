@@ -15,6 +15,12 @@ impl Host for Quiet {
         self.0.extend(b);
         self.0.len() < 4096
     }
+    fn message(&mut self, part: Option<&[u8]>) -> bool {
+        match part {
+            None => { self.0.clear(); true }
+            Some(b) => self.put(b),
+        }
+    }
     fn power(&mut self, n: u8, args: [Arg; 4], room: &mut [u8]) -> Reply {
         match args[0] {
             Arg::Nil => Reply::Nil,
@@ -73,7 +79,76 @@ fn values() {
     assert_eq!(answer("01 21ff 2203 9d3102 13", b""), Ok(Some(0xfffffffd)));
     assert_eq!(answer("01 2101 2201 9b3102 13", b""), Ok(Some(0x80000000)));
     assert_eq!(answer("01 9f1020 11", b""), Err(Stop::Operand)); // a stray high digit
+    for op in ["a9", "aa", "ab", "ac"] {
+        assert_eq!(answer(&(String::from("01 2101 ") + op + "1111 11"), b""), Err(Stop::Operand));
+        assert_eq!(answer(&(String::from("01 2101 ") + op + "1012 11"), b""), Err(Stop::Operand));
+        assert_eq!(answer(&(String::from("01 2101 ") + op + "1012 11"), b"x"), Err(Stop::Operand));
+        assert_eq!(answer(&(String::from("01 2101 ") + op + "1001 11"), b"x"), Err(Stop::Type)); // bytes
+        assert_eq!(answer(&(String::from("01 2101 ") + op + "1102 11"), b"x"), Err(Stop::Type)); // nil
+    }
     assert_eq!(answer("01 9f1002 11", b""), Err(Stop::Type)); // r2 was never set
+}
+/// The four that see 64 bits without a sign, against Rust's numbers of 128 bits.
+#[test]
+fn unsigned() {
+    let mut r = random::Random(0x243f6a8885a308d3);
+    let edge = [0u64, 1, 2, 3, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff, 1 << 32, (1 << 32) + 1, i64::MAX as u64, 1 << 63, (1 << 63) + 1, u64::MAX - 1, u64::MAX, 0xffff_ffff_0000_0000];
+    let mut pairs: Vec<(u64, u64)> = edge.iter().flat_map(|a| edge.iter().map(|b| (*a, *b))).collect();
+    let mut any = || r.of(1 << 32) << 32 | r.of(1 << 32);
+    pairs.extend((0..100_000).map(|i| (any() >> (i % 64), any() >> (i / 64 % 64))));
+    let mut room = std::vec![0; 64];
+    // r1 and r2 are 8 bytes of the input each. Four results of 8 bytes are the output.
+    let f = hex("48423033 000000 01 2f00 a610f8 2f08 a620f8 2308 8233 a94102 aa5102 ab6102 ac7102 2f00 a73f48 8503 a73f58 8503 a73f68 8503 a73f78 8503 8600 ff");
+    let (p, _) = Program::check(&f, 0, &mut room).unwrap();
+    for (a, b) in pairs {
+        let input: Vec<u8> = a.to_le_bytes().into_iter().chain(b.to_le_bytes()).collect();
+        let mut h = Quiet(Vec::new());
+        run(&p, &[&input], &mut [], &mut [FRAME; 2], &mut [0; 64], 99, &mut h).unwrap();
+        let out: Vec<u64> = h.0.chunks(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect();
+        let wide = a as u128 * b as u128;
+        assert_eq!(out, [(a as u128 + b as u128) as u64, wide as u64, (wide >> 64) as u64, (a < b) as u64], "{a:x} {b:x}");
+    }
+}
+/// A program stops itself: its message takes the place of the output, and a host that does not ask gets none.
+#[test]
+fn messages() {
+    let f = |s: &str| hex(&(String::from("48423033 000200 01 2141 2242 2343 8501 ") + s + "ff"));
+    let play = |s: &str, steps| {
+        let (mut room, f) = ([0; 64], f(s));
+        let (p, _) = Program::check(&f, 0, &mut room).unwrap();
+        let (mut h, mut k) = (Quiet(Vec::new()), [7, 7]);
+        let e = run(&p, &[b"input"], &mut k, &mut [FRAME; 3], &mut [0; 8], steps, &mut h).unwrap_err();
+        assert_eq!(k, [7, 7]);
+        (e.why, e.at, h.0)
+    };
+    assert_eq!(play("8811", 99), (Stop::Message, 16, b"A".to_vec()));
+    assert_eq!(play("8810", 99), (Stop::Message, 16, b"input".to_vec()));
+    assert_eq!(play("8712 8703 8800", 99), (Stop::Message, 20, b"BCinput".to_vec()));
+    assert_eq!(play("8702 8803", 99), (Stop::Message, 18, b"ABC".to_vec())); // nobody took back the output
+    assert_eq!(play("8712 8813", 99), (Stop::Message, 18, b"C".to_vec()));
+    assert_eq!(play("8712 8805", 99), (Stop::Type, 18, b"B".to_vec()));
+    assert_eq!(play("8815", 99), (Stop::Type, 16, b"A".to_vec()));
+    assert_eq!(play("21ff 8811", 99), (Stop::Range, 18, b"".to_vec()));
+    // One step for the function and one for each part.
+    assert_eq!(play("8712 8803", 3), (Stop::Steps, 18, b"B".to_vec()));
+    // From a function inside. Nothing can follow a stop but a block or a function.
+    assert_eq!(play("b10110 11 01 8813", 99).0, Stop::Type);
+    assert_eq!(play("b10112 11 01 8810", 99), (Stop::Message, 21, b"A".to_vec()));
+    let code = |s: &str| super::super::Program::check(&f(s), 0, &mut [0; 64]).err();
+    assert_eq!(code("8811 11"), Some(Fault { why: Stop::Unreachable, at: 18 }));
+    assert_eq!(code("8821"), Some(Fault { why: Stop::Operand, at: 16 }));
+    assert_eq!(code("87f1 11"), Some(Fault { why: Stop::Operand, at: 16 }));
+    assert_eq!(code("8711"), Some(Fault { why: Stop::End, at: 18 }));
+    assert_eq!(code("0388 88"), Some(Fault { why: Stop::Unreachable, at: 18 }));
+    // A host that knows nothing of messages, and takes no output.
+    struct Deaf;
+    impl Host for Deaf {
+        fn put(&mut self, _: &[u8]) -> bool { false }
+        fn power(&mut self, _: u8, _: [Arg; 4], _: &mut [u8]) -> Reply { Reply::Refused }
+    }
+    let (mut room, f) = ([0; 64], hex("48423033 000000 01 2141 8711 8801 ff"));
+    let (p, _) = Program::check(&f, 0, &mut room).unwrap();
+    assert_eq!(run(&p, &[], &mut [], &mut [FRAME; 2], &mut [], 99, &mut Deaf), Err(Fault { why: Stop::Message, at: 12 }));
 }
 #[test]
 fn objects() {

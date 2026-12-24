@@ -35,6 +35,13 @@ pub enum Reply {
 pub trait Host {
     /// Take output bytes. `false` stops the program.
     fn put(&mut self, bytes: &[u8]) -> bool;
+    /// Take a part of the message with which the program is about to stop itself. `None` says that one begins, and that the
+    /// output so far does not count. `false` stops the program at once, for too much output. A host without this ignores
+    /// messages, and `run` still says where the program stopped.
+    fn message(&mut self, part: Option<&[u8]>) -> bool {
+        let _ = part;
+        true
+    }
     /// Use a power. `room` is the free part of the program's memory.
     fn power(&mut self, n: u8, args: [Arg; 4], room: &mut [u8]) -> Reply;
 }
@@ -107,6 +114,13 @@ fn shift(m: &mut [u8], from: usize, to: usize, n: usize) -> Result<(), Stop> {
         *m.get_mut(to + i).ok_or(Stop::Range)? = b;
     }
     Ok(())
+}
+/// The upper half of the product. Made of four small ones, because u128 brings a library of its own to a small chip.
+fn high(a: u64, b: u64) -> u64 {
+    const LOW: u64 = 0xffff_ffff;
+    let one = (a >> 32) * (b & LOW) + ((a & LOW) * (b & LOW) >> 32);
+    let two = (a & LOW) * (b >> 32) + (one & LOW);
+    (a >> 32) * (b >> 32) + (one >> 32) + (two >> 32)
 }
 /// Memory an object of `n` bytes takes.
 fn round(n: u64) -> u64 {
@@ -327,19 +341,25 @@ impl Machine<'_> {
         }
         Ok(a == b)
     }
-    fn output(&mut self, v: Value, host: &mut dyn Host) -> Result<(), Stop> {
+    /// Writes to the output, or to a message, which may begin here.
+    fn output(&mut self, v: Value, message: bool, begins: bool, host: &mut dyn Host) -> Result<(), Stop> {
         if v.kind != INT && v.kind != BYTES {
             return Err(Stop::Type);
+        }
+        if begins && !host.message(None) {
+            return Err(Stop::Output);
         }
         self.spend(1)?;
         let one = if v.kind == INT { [byte(v.word as i64)?] } else { [0] };
         self.work(if v.kind == INT { 0 } else { v.len() })?;
-        if host.put(if v.kind == INT { &one } else { self.bytes(v)? }) { Ok(()) } else { Err(Stop::Output) }
+        let bytes = if v.kind == INT { &one } else { self.bytes(v)? };
+        let taken = if message { host.message(Some(bytes)) } else { host.put(bytes) };
+        if taken { Ok(()) } else { Err(Stop::Output) }
     }
     fn arithmetic(&self, op: u8, y: u8, z: u8) -> Result<i64, Stop> {
         let (a, b) = (self.now.int(y)?, self.now.int(z)?);
         let (u, v) = (a as u32, b as u32);
-        match op & 15 {
+        match op & 31 ^ 16 {
             0 => a.checked_add(b),
             1 => a.checked_sub(b),
             2 => a.checked_mul(b),
@@ -356,7 +376,12 @@ impl Machine<'_> {
             11 => Some(u.rotate_right(v & 31) as i64),
             12 => Some(u.wrapping_add(v) as i64),
             13 => Some(u.wrapping_mul(v) as i64),
-            _ => Some((a < b) as i64),
+            14 => Some((a < b) as i64),
+            // 0xa9 to 0xac see all 64 bits without a sign, and always fit.
+            25 => Some(a.wrapping_add(b)),
+            26 => Some(a.wrapping_mul(b)),
+            27 => Some(high(a as u64, b as u64) as i64),
+            _ => Some(((a as u64) < b as u64) as i64),
         }
         .ok_or(Stop::Overflow)
     }
@@ -416,7 +441,14 @@ impl Machine<'_> {
                     pc += 2;
                     let v = match op {
                         0x85 => {
-                            self.output(v, host).map_err(fail)?;
+                            self.output(v, false, false, host).map_err(fail)?;
+                            continue;
+                        }
+                        0x87 | 0x88 => {
+                            self.output(v, true, x == 1, host).map_err(fail)?;
+                            if op == 0x88 {
+                                return Err(fail(Stop::Message));
+                            }
                             continue;
                         }
                         0x80 => v,
@@ -432,7 +464,7 @@ impl Machine<'_> {
                     self.now.set(x, int(e as i64));
                     pc += 3;
                 }
-                9 => {
+                9 | 10 if op < 0xa0 || op > 0xa8 => {
                     let v = self.arithmetic(op, y, b).map_err(fail)?;
                     self.now.set(x, int(v));
                     pc += 3;
@@ -499,7 +531,7 @@ impl Machine<'_> {
                     None => {
                         if v.is_object() {
                             // The object may have moved.
-                            self.output(Value { kind: v.kind, word: self.now.words[0] }, host).map_err(fail)?;
+                            self.output(Value { kind: v.kind, word: self.now.words[0] }, false, false, host).map_err(fail)?;
                         }
                         return Ok((v.kind == INT).then_some(v.word as i64));
                     }

@@ -21,7 +21,7 @@ fn values() -> Vec<Box<dyn Fn(u8) -> Vec<u8>>> {
     v.push(Box::new(|x| vec![0x2f, 3, 0x83, x << 4 | 15, 0x2e, 1, 0xa1, x << 4 | 14, 15, 0x2e, 2, 0xa1, x << 4 | 14, 0])); // nil, 3, the input
     v
 }
-const NUMBERS: [i64; 27] = [0, 1, -1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 63, 64, 97, 127, 128, 255, 256, -128, i32::MAX as i64, 1 << 31, u32::MAX as i64, 1 << 32, i64::MAX, i64::MIN];
+const NUMBERS: [i64; 28] = [0, 1, -1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 63, 64, 97, 127, 128, 255, 256, -128, i32::MAX as i64, 1 << 31, u32::MAX as i64, 1 << 32, i64::MAX, i64::MIN, 0x9e37_79b9_7f4a_7c15u64 as i64];
 const SMALL: [u8; 14] = [0, 1, 2, 3, 7, 8, 15, 16, 31, 32, 63, 64, 128, 255];
 
 /// Every instruction with every combination of operands, twice: with its registers in memory and in machine registers.
@@ -50,6 +50,8 @@ pub fn matrix(t: &mut Translator, dump: &[u8], part: u64, parts: u64) {
             let jump = matches!(op[0], 0x40..=0x4f | 0xc0..=0xc7 | 0xe0..=0xef);
             f.extend(op);
             if jump { f.extend([0x2f, 74, 0x85, 15, 2]) }
+            // Nothing comes behind a stop. The block is for the rest.
+            if op[0] == 0x88 { f.push(2) }
             if op[0] & 0xf0 == 0x10 { f.push(1); f.extend(dump); f.push(0xff) } else { f.extend(&tail) }
             let want = trial::portable(&f);
             let got = translator::native(t, &mut m, &f, &mut code);
@@ -67,6 +69,7 @@ pub fn matrix(t: &mut Translator, dump: &[u8], part: u64, parts: u64) {
         let one = [set(2, a)];
         for op in 0x80..=0x84 { go(&one, &[op, 0x12]); go(&one, &[op, 0x22]) }
         go(&one, &[0x85, 2]);
+        for op in [0x87, 0x88] { go(&one, &[op, 2]); go(&one, &[op, 0x12]) }
         go(&one, &[0x12]);
         for k in SMALL {
             for op in 0xd0..=0xd4 { go(&one, &[op, 0x12, k]); go(&one, &[op, 0x22, k]) }
@@ -79,7 +82,7 @@ pub fn matrix(t: &mut Translator, dump: &[u8], part: u64, parts: u64) {
         for p in [0, 2] { go(&one, &[0xf0, 0x11, p, 0x20, 0]); go(&one, &[0xf0, 0x23, p, 0x22, 0x20]) }
         for b in 0..v.len() {
             let two = [set(2, a), set(3, b)];
-            for op in 0x90..=0x9f { go(&two, &[op, 0x12, 3]); go(&two, &[op, 0x22, 3]); go(&two, &[op, 0x32, 3]) }
+            for op in (0x90..=0x9f).chain(0xa9..=0xac) { go(&two, &[op, 0x12, 3]); go(&two, &[op, 0x22, 3]); go(&two, &[op, 0x32, 3]) }
             for op in [0xa0, 0xa2] { go(&two, &[op, 0x12, 3]); go(&two, &[op, 0x22, 3]) }
             for op in 0xc0..=0xc3 { go(&two, &[op, 0x23, 0]) }
             for c in 0..v.len() {
@@ -207,7 +210,7 @@ pub fn longest(code: &[u8]) -> usize {
 /// kinds the translator cannot know. The machine code of each has to be received: no block may become longer than a way.
 pub fn blocks(t: &mut Translator, count: u64, seed: u64) {
     let mut r = random::Random(0x13198a2e03707344 ^ seed << 32);
-    let ops: Vec<u8> = (0..=255u8).filter(|b| width(*b) > 0 && !matches!(b, 1 | 2 | 3 | 0x10..=0x1f | 0x86 | 0xff)).collect();
+    let ops: Vec<u8> = (0..=255u8).filter(|b| width(*b) > 0 && !matches!(b, 1 | 2 | 3 | 0x10..=0x1f | 0x86 | 0x88 | 0xff)).collect();
     let (mut most, mut worst, mut size) = (0, 0, 0);
     for i in 0..count {
         let mut f = vec![b'H', b'B', b'0', b'3', 0xff, 0, 1, 1, 0, 7];
@@ -242,7 +245,8 @@ pub fn blocks(t: &mut Translator, count: u64, seed: u64) {
                     0x81 => f.push(to << 4 | o),
                     0x82 | 0x83 => f.push(to << 4 | i),
                     0x85 => f.push(s),
-                    0x90..=0x9e => f.extend([to << 4 | i, j]),
+                    0x87 => f.push((n & 1) << 4 | s),
+                    0x90..=0x9e | 0xa9..=0xac => f.extend([to << 4 | i, j]),
                     0x9f => f.extend([to << 4 | any, too]),
                     0xa0 => f.extend([to << 4 | o, i]),
                     0xa1 => f.extend([o << 4 | i, if o == 9 { any } else { j }]),

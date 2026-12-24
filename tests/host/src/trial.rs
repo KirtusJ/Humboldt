@@ -21,6 +21,12 @@ impl Host for Small {
         self.0.extend(b);
         true
     }
+    fn message(&mut self, part: Option<&[u8]>) -> bool {
+        match part {
+            None => { self.0.clear(); true }
+            Some(b) => self.put(b),
+        }
+    }
     fn power(&mut self, n: u8, args: [Arg; 4], room: &mut [u8]) -> Reply {
         match args[0] {
             Arg::Nil => Reply::Nil,

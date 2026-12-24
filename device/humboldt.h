@@ -26,13 +26,16 @@ typedef struct {
     void *me;
     /* One bit for each power you allow. */
     uint8_t powers;
+    /* Take a part of the message of a program that is about to stop itself, which ends with why 42. First it gets NULL:
+       a message begins, and what `put` took so far does not count. May be NULL, which ignores messages. */
+    bool (*message)(void *me, const uint8_t *bytes, size_t length);
 } humboldt_host;
 
 typedef struct {
     int64_t answer;      /* valid if has_answer */
     uint32_t steps_left; /* valid if why is 0 */
     uint16_t at;         /* where in the file it was refused or stopped */
-    uint8_t why;         /* 0 finished, below 32 refused before running, otherwise stopped */
+    uint8_t why;         /* 0 finished, below 32 refused before running, 42 stopped by itself, otherwise stopped */
     bool has_answer;
 } humboldt_result;
 

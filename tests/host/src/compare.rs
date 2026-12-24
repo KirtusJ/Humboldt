@@ -209,6 +209,21 @@ pub fn machine_code(a: &[String]) {
                     }
                 }
             }
+            // Every operand of the instructions on objects and of the newer ones, right and wrong, and each of them cut off.
+            let mut n = 90;
+            for b in (0x80..=0x8fu8).chain(0xa0..=0xaf) {
+                for a in 0..=255 {
+                    for end in [&[0u8, 0x86, 0, 0xff][..], &[15, 0x86, 0, 0xff], &[16, 0x86, 0, 0xff], &[0x82, 2, 0x86, 0, 0xff], &[2, 0x86, 0, 0xff], &[0xff], &[]] {
+                        let mut f = b"HB03\0\0\0\x01".to_vec();
+                        f.extend([b, a]);
+                        f.extend(end);
+                        let want = Program::check(&f, 0, &mut vec![0; 4096]).map_or_else(|e| (e.at as i64) << 8 | e.why as i64, |_| 0);
+                        let got = t.code(&f, 0, 0).map_or_else(|e| e, |_| 0);
+                        if want != got { println!("DIFFERENT {f:02x?}: portable {want}, translator {got}"); exit(1) }
+                        n += 1;
+                    }
+                }
+            }
             // The largest numbers of functions and blocks that fit, and jumps to the last block a jump can name.
             let f = |functions: usize, blocks: usize, middle: &[u8]| {
                 let mut f = b"HB03\0\0\0".to_vec();
@@ -224,7 +239,7 @@ pub fn machine_code(a: &[String]) {
                 println!("{functions} functions of {blocks} blocks, {} bytes: {want}", f.len());
                 if want != got { println!("DIFFERENT: portable {want}, translator {got}"); exit(1) }
             }
-            println!("100 programs at the edge, no difference");
+            println!("{} programs at the edge, no difference", n + 10);
         }
         Some("blocks") => {
             // hh blocks TRANSLATOR.hb [COUNT] [SEED]: the longest blocks the format allows become code that is received.
