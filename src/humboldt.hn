@@ -1,4 +1,4 @@
-# 1eb0f13deac2f188415b1b9adea8cc9e7ba6e4d9e018442104c866c8c3c798fa
+# 528a12af0aac8b80504543e874eee00eab8050dc278c8f92eed15d3ef2099784
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -264,12 +264,13 @@ fn libraries(t, name) {
     }
     return all
 }
-data MARK = "# library "
+# A zero byte, so that no comment of a library looks like it.
+data NAMED = "#\0library "
 data INSIDE = ", in the library, line "
 # The place of the next line that names a library.
 fn section(all, at) {
     while at < len(all) {
-        if starts(all[at : len(all)], MARK) { return at }
+        if starts(all[at : len(all)], NAMED) { return at }
         at = least(find(all, '\n', at) + 1, len(all))
     }
     return len(all)
@@ -288,7 +289,7 @@ fn wanted(t, name, all) {
                 if known(all, l) { continue }
                 d = library(name, l)
                 if kind(d) == 0 { return 0 }
-                all = join(all, join(MARK, l, "\n"), join(d, "\n", ""))
+                all = join(all, join(NAMED, l, "\n"), join(d, "\n", ""))
             }
         } else if at < e { if t[at] != '#' and t[at] != '\r' { break } }
         at = e + 1
@@ -302,7 +303,7 @@ fn known(all, l) {
         at = section(all, at)
         if at == len(all) { return 0 }
         e = find(all, '\n', at)
-        if all[at + len(MARK) : e] == l { return 1 }
+        if all[at + len(NAMED) : e] == l { return 1 }
         at = e
     }
 }
@@ -330,7 +331,7 @@ fn within(all, n) {
     while n > 0 {
         e = find(all, '\n', at)
         line += 1
-        if starts(all[at : e], MARK) { name = all[at + len(MARK) : e] line = 0 }
+        if starts(all[at : e], NAMED) { name = all[at + len(NAMED) : e] line = 0 }
         at = least(e + 1, len(all))
         n -= 1
     }
@@ -453,7 +454,9 @@ fn place(name) {
 # ---- What went wrong
 
 data REASONS = "it does not start with HB03\0it ends too early or is too long\0there is no such instruction\0a register or number that this instruction does not allow\0a function does not end with a jump or return\0a block that is missing\0a function that is missing\0a data item that is missing\0a power that is not allowed\0nothing reaches this instruction\0too little room to check it\0more than 256 bytes without a new block\0"
-data STOPS = "a value of the wrong kind\0a place, size or value outside its limits\0division by zero\0a number that does not fit in 64 bits\0no steps left\0no memory left\0too many calls inside calls\0a power said no\0too much output\0this cannot be changed: it is an input or part of the program\0"
+data STOPS = "a value of the wrong kind\0a place, size or value outside its limits\0division by zero\0a number that does not fit in 64 bits\0no steps left\0no memory left\0too many calls inside calls\0a power said no\0too much output\0this cannot be changed: it is an input or part of the program\0it stopped itself\0"
+const MESSAGE = 42      # the program stopped itself. Its output is the message, of which this much is shown:
+const SHOWN = 1000
 
 fn reason(w) {
     t = REASONS
@@ -461,14 +464,23 @@ fn reason(w) {
     if w > 31 { t = STOPS; i = w - 32 }
     return nth(t, i)
 }
-# A report on offset * 256 + reason, in one text.
-fn report(p, how, r) {
+# What a program that stopped says about it, if it stopped itself. Its cell is used again when its lines are looked for.
+fn said(r) {
+    if r & 255 != MESSAGE { return nil }
+    d = clip(host(6, OUTPUT), SHOWN)
+    if len(d) > 0 { if d[len(d) - 1] == '\n' { d = d[0 : len(d) - 1] } }
+    if len(d) == 0 { return nil }
+    return d
+}
+# A report on offset * 256 + reason, in one text. m is the message of the program, if it has one.
+fn report(p, how, r, m) {
     b = bytes(2000)
     n = add(b, 0, how)
     n = add(b, n, " at offset ")
     n = add(b, n, decimal(r >> 8))
     n = add(b, n, ": ")
-    n = add(b, n, reason(r & 255))
+    if kind(m) == 0 { m = reason(r & 255) }
+    n = add(b, n, m)
     if r & 255 == 9 {
         # say which powers it wants
         w = p[PROGRAM][4]
@@ -588,22 +600,22 @@ fn kept(o, p) {
 # Translates and runs. Says what went wrong, or returns 0.
 fn once(o, p, x, k) {
     r = translate(p, o[POWERS], len(x), len(k) > 0)
-    if r != 0 { return complain(p, "refused", r) }
+    if r != 0 { return complain(p, "refused", r, nil) }
     return over(p, launch(o, p, x, k))
 }
 fn over(p, e) {
     if e == 0 { return 0 }
-    if e == STOPPED { return complain(p, "stopped", host(6, ANSWER)) }
+    if e == STOPPED { r = host(6, ANSWER) return complain(p, "stopped", r, said(r)) }
     if e == FAULT { wrong("a fault in ", p[NAME]) }
     if e == 3 { wrong("its machine code was not received: ", p[NAME]) }
     return 1
 }
-fn complain(p, how, r) {
+fn complain(p, how, r, m) {
     notes(p)
     say("humboldt: ")
     say(p[NAME])
     say(" ")
-    say(report(p, how, r))
+    say(report(p, how, r, m))
     return 1
 }
 
@@ -612,7 +624,7 @@ fn make(o) {
     p = open(o, name)
     if kind(p) == 0 { return 2 }
     r = translate(p, 255, 4, 1)
-    if r != 0 { return complain(p, "refused", r) }
+    if r != 0 { return complain(p, "refused", r, nil) }
     if kind(p[TEXT]) == 0 { return wrong("this is a program already: ", name) }
     if o[COUNT] > 1 { name = o[WORDS][1] }
     dot = len(name)
@@ -644,7 +656,7 @@ fn code(o) {
     p = open(o, o[WORDS][0])
     if kind(p) == 0 { return 2 }
     r = translate(p, 255, 4, 1)
-    if r != 0 { return complain(p, "refused", r) }
+    if r != 0 { return complain(p, "refused", r, nil) }
     if o[COUNT] < 2 { return 2 - 2 * tell(o, p[CODE]) }
     if wrote(o[WORDS][1], p[CODE]) == 0 { return wrong("this file cannot be written: ", o[WORDS][1]) }
     return 0
@@ -654,7 +666,7 @@ fn show(o) {
     p = open(o, o[WORDS][0])
     if kind(p) == 0 { return 2 }
     r = translate(p, 255, 4, 1)
-    if r != 0 { return complain(p, "refused", r) }
+    if r != 0 { return complain(p, "refused", r, nil) }
     notes(p)
     if kind(p[TEXT]) == 2 and o[PLAIN] == 0 { put(p[TEXT]) } else { put(listed(p)) }
     return 0
@@ -673,7 +685,7 @@ fn serve(o) {
     if kind(p) == 0 { return 2 }
     k = kept(o, p)
     r = translate(p, o[POWERS], 1, len(k) > 0)
-    if r != 0 { return complain(p, "refused", r) }
+    if r != 0 { return complain(p, "refused", r, nil) }
     b = bytes(0x1000000)
     v = bytes(16)
     loop {
@@ -741,11 +753,11 @@ fn more(b, n) {
 
 # ---- Instructions as text. `make` turns this into the same bytes again.
 
-data OBJECTS = "get\0set\0count\0find\0cut\0paste\0read\0write\0"
+data OBJECTS = "get\0set\0count\0find\0cut\0paste\0read\0write\0geti\0add64\0mul64\0high64\0below64\0"
 data COMPARE = "jlt\0jle\0jeq\0jne\0jz\0jnz\0jlti\0jgei\0"
 data NUMBERS = "addi\0andi\0shli\0shri\0muli\0"
 data ARITHMETIC = "add\0sub\0mul\0div\0rem\0and\0or\0xor\0shl\0shr\0sar\0ror\0wadd\0wmul\0lt\0eq\0"
-data SIMPLE = "mov\0len\0newb\0newl\0kind\0put\0retn\0"
+data SIMPLE = "mov\0len\0newb\0newl\0kind\0put\0retn\0say\0stop\0"
 data REST = "bl\0ret\0ldi\0ldh\0jnei\0dat\0call\0ldw\0\0\0\0call2\0\0\0jeqi\0host\0"
 data WIDTH = 02 01 02 03 03 02 04 05 02 03 03 03 03 03 03 05
 # What follows by the high half: 1 r, 2 r and a number, 3 a number, 4 r and 32 bits, 5 x y, 6 x y z, 7 x y z w, 8 x y z and a number,
@@ -820,10 +832,11 @@ fn instruction(f, at) {
     if b == 0x86 { form = 3 }
     if b == 0xa4 { form = 7 }
     if b == 0xa6 or b == 0xa7 { form = 8 }
-    if b == 0xa8 { w = "geti"; form = 9 }
+    if b == 0xa8 { form = 9 }
     if b > 0xc3 and h == 12 { form = 15 }
     put(w)
     a = f[at + 1]
+    if h == 8 and b > 0x86 { digits(a >> 4); register(a); return 0 }
     if form == 3 { if b == 0x86 { a = (a ^ 128) - 128 } digits(a); return 0 }
     if form == 10 { register(a); return 0 }
     if form < 5 or form > 10 and form < 14 {
@@ -986,7 +999,7 @@ fn server(o) {
         p = open(o, o[WORDS][i])
         if kind(p) == 0 { return 2 }
         r = translate(p, o[POWERS], 0x81, 0)
-        if r != 0 { return complain(p, "refused", r) }
+        if r != 0 { return complain(p, "refused", r, nil) }
         notes(p)
         s[i] = p
         t = toolname(p)
@@ -1134,7 +1147,7 @@ fn call(o, s, r, q) {
         if p[PROGRAM] == 0 { result(r, join(join("line ", decimal(p[CODE]), ": "), p[LINES], "\n"), 1); return 0 }
         # To make or show a program is not to run it.
         e = translate(p, (name != "run") * 0xdf, 0x81, 0)
-        if e != 0 { result(r, report(p, "refused", e), 1); return 0 }
+        if e != 0 { result(r, report(p, "refused", e, nil), 1); return 0 }
     }
     if name == "make" { result(r, join(join(tohex(p[PROGRAM]), "\n", decimal(len(p[PROGRAM]))), " bytes, SHA-256 ", hash(p[PROGRAM])), 0); return 0 }
     if name == "show" { result(r, listed(p), 0); return 0 }
@@ -1168,7 +1181,13 @@ fn call(o, s, r, q) {
     ended(r, p, e)
 }
 fn ended(r, p, e) {
-    if e == STOPPED { result(r, report(p, "stopped", host(6, ANSWER)), 1); return 0 }
+    if e == STOPPED {
+        a = host(6, ANSWER)
+        d = said(a)
+        if kind(d) == 2 { if readable(d) == 0 { d = join("in hexadecimal: ", tohex(d[0 : least(len(d), SHOWN / 2)]), "") } }
+        result(r, report(p, "stopped", a, d), 1)
+        return 0
+    }
     if e != 0 { result(r, "a fault, or its machine code was not received", 1); return 0 }
     d = host(6, OUTPUT)
     a = host(6, ANSWER)

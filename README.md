@@ -14,7 +14,7 @@ echo 'fn main(text) { put(decimal(count(text, 10)), " lines\n") }' > lines.txt
 ./humboldt run lines.txt README.md
 ```
 
-The command is one file: [`humboldt`](humboldt) for Linux and [`humboldt.exe`](humboldt.exe) for Windows, both for x86-64 and about 410 KB. It needs nothing else: no Rust, C, Python or C library. It is itself written in Humboldt, apart from a gate of 4.6 KB, or 6.0 KB on Windows, and it builds itself.
+The command is one file: [`humboldt`](humboldt) for Linux and [`humboldt.exe`](humboldt.exe) for Windows, both for x86-64 and about 430 KB. It needs nothing else: no Rust, C, Python or C library. It is itself written in Humboldt, apart from a gate of 4.6 KB, or 6.0 KB on Windows, and it builds itself.
 
 This is an alpha, version 0.4. It is tested on Linux and Windows after every change. Reviews found serious mistakes in versions [0.2](acr/04_Reviews.md) and [0.3](acr/05_Review_of_0.3.md). They are repaired and written down there. Do not rely on it where a mistake would hurt.
 
@@ -49,7 +49,7 @@ flowchart LR
   P -->|on a chip| M["portable machine"]
 ```
 
-The compiler, the translator and the receiver are Humboldt programs. Nobody has to trust the first two. The receiver looks at the finished machine code and accepts only code that stays in its memory and ends after a number of steps. It has 1,432 bytes, because each of its rules concerns one instruction or one jump.
+The compiler, the translator and the receiver are Humboldt programs. Nobody has to trust the first two. The receiver looks at the finished machine code and accepts only code that stays in its memory and ends after a number of steps. It has 1,429 bytes, because each of its rules concerns one instruction or one jump.
 
 ## What is here
 
@@ -99,11 +99,11 @@ python3 tests/bootstrap.py "target/release/hh run"
 
 To change a part, edit its `.hn` file, run `humboldt make` on it, and build.
 
-A text can begin with `use name`. Then it can use what `name.txt` beside it holds, and the program contains only what it uses of that.
+A text can begin with `use name`. Then it can use what `name.txt` beside it holds, except names that begin with `_`, and the program contains only what it uses of that.
 
 ## On a chip
 
-[`device`](device) is a static library with one C function. The checker and the machine take 8,326 bytes of program memory on a Cortex-M4, 9,732 on a Cortex-M0+ and 10,682 on RISC-V, and 1.8 to 2.4 KB of stack. [`heater.c`](device/heater.c) shows the idea: the firmware stays in C, and the rule that decides when to heat is a program that can be replaced while the heater runs.
+[`device`](device) is a static library with one C function. The checker and the machine of version 0.4 took 8,326 bytes of program memory on a Cortex-M4, 9,732 on a Cortex-M0+ and 10,682 on RISC-V, and 1.8 to 2.4 KB of stack. `stop` and the four functions on 64 bits came later and were not measured there. On x86-64 they add 4%. [`heater.c`](device/heater.c) shows the idea: the firmware stays in C, and the rule that decides when to heat is a program that can be replaced while the heater runs.
 
 ## Limits
 
@@ -115,7 +115,9 @@ A text can begin with `use name`. Then it can use what `name.txt` beside it hold
 - `humboldt.exe` is not signed, so Windows may warn before it starts.
 - A folder given to `serve` or `mcp` is the one that exists at the first run. If it is replaced by another of the same name, start again.
 - There are no fractions and no maps. Values other than integers, bytes and lists do not exist.
+- An integer has 64 bits. Longer ones can be made of `add64`, `mul64`, `high64` and `below64`, one step at a time.
 - A library is text beside the program. There is no collection of libraries yet.
+- A function cannot have the name of a built-in one. Texts for version 0.4 that define one, for example `stop`, need another name for it. Programs that were made from them still run.
 - With `put`, a program's answer is its exit status: 0 to 255, and any other answer becomes 255. In version 0.3 an answer of 256 looked like a success. Give 0 for success, and write counts to the output.
 
 It is named after the Humboldt penguin and after Alexander and Wilhelm von Humboldt. Kirtus Justus created and named it. [AI acknowledgements](ACKNOWLEDGEMENTS.md)

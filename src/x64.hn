@@ -1,4 +1,4 @@
-# f1789b957c30cad3b8e7198f640eca4c1dc137f3a8c6a4b8c23c982d525c298d
+# 82fc7799841cce21718bd92a5f876e997bfaeaeecd30011a5bbe5adbb7ae689a
 # Translates a Humboldt program to Emperor machine code (EH02). Nothing has to trust this program:
 # a receiver checks what it writes.
 # Input 0 is the program. Input 1 holds the powers granted, the number of inputs and 1 if state is kept.
@@ -63,6 +63,7 @@ f9 ff ff 4d 8b 64 1f 10 49 39 d4 0f 86 29 00 00 00 4d 39 ec 0f 87 11 00 00 00 49
 41 8b 5c 27 30 4d 8b 64 27 28 c3 49 83 ee 01 0f 82 cb f8 ff ff 48 83 ea 10 48 83 fa 10 0f 83 e8
 ff ff ff e9 1b 00 00 00 40 83 c0 fd e9 af f8 ff ff 40 83 c0 01 e9 a6 f8 ff ff 40 83 c0 05 e9 9d
 f8 ff ff 40 83 c0 04 e9 94 f8 ff ff
+
 # Their places.
 data ROUTINES = 05 00 35 00 e6 00 99 01 59 02 2b 03 2b 05 d5 05 45 06
 
@@ -79,7 +80,7 @@ const P = 8         # jumps to blocks not yet placed: position u32, block u32
 const Q = 9         # failures: position u32, offset * 256 + reason u32
 const R = 10        # calls: position u32, function u32
 const D = 11        # 4 bytes for each offset of the program: change of loop depth there
-const T = 12        # for each first byte the length of the instruction, and 8 if it names a block
+const T = 12        # for each first byte the length of the instruction, 8 more if it names a block, 16 if nothing follows it
 const N = 13        # 2 bytes for each first byte: what it needs. See NEED
 const U = 14        # 4 bytes for each offset: registers read there, and in the high half those whose kind is not certain
 const L = 15        # 4 bytes for each offset: registers and kinds something later still needs
@@ -119,6 +120,7 @@ const STEPS = 36
 
 # Memory of the running program, from r15.
 const TOP = 0
+const OUTPUT = 16
 const FEND = 32
 const ARG = 56
 const INPUT = 64
@@ -131,12 +133,12 @@ const FRAME = 216
 
 # Lengths of instructions by the high half of the first byte, and the greatest low half.
 data WIDTH = 02 01 02 03 03 02 04 05 02 03 03 03 03 03 03 05
-data MOST  = 03 0f 0f 0f 0f 0f 0f 0f 06 0f 08 0f 07 04 0f 00
+data MOST  = 03 0f 0f 0f 0f 0f 0f 0f 08 0f 0c 0f 07 04 0f 00
 # Kinds each instruction needs in x, y, z and then what x becomes.
-# By the high half, then 80 to 86, a0 to a8, c0 to c7, 9f.
+# By the high half, then 80 to 88, a0 to ac, c0 to c7, 9f.
 data NEED = 00 00 00 00 00 20 00 20 0e 00 00 40 00 00 00 20 00 00 20 22 00 00 00 00 00 00 20 20 0e 00 00 00
-    f0 00 c0 20 20 40 20 80 f0 20 60 00 00 00 c0 22 2c 0f 40 22 42 22 40 42 24 04 40 22 24 02 c0 20
-    22 00 22 00 ee 00 ee 00 02 00 02 00 02 00 02 00 e0 2e
+    f0 00 c0 20 20 40 20 80 f0 20 60 00 00 00 60 00 60 00 c0 22 2c 0f 40 22 42 22 40 42 24 04 40 22
+    24 02 c0 20 20 22 20 22 20 22 20 22 22 00 22 00 ee 00 ee 00 02 00 02 00 02 00 02 00 e0 2e
 # Machine registers for the busiest registers of a function.
 data REGS = 05 06 07 08 09 0a 0b 0c
 # The x86 instructions for 90 to 97.
@@ -213,11 +215,12 @@ fn tables(g) {
         if b == 1 or b == 2 or b == 255 { w = 1 }
         # the last byte of these names a block
         if b == 3 or h == 4 or h == 12 or h == 14 { w = w | 8 }
+        if b == 3 or h == 1 or b == 0x86 or b == 0x88 { w = w | 16 }
         t[b] = w
         if h == 8 { h = b - 0x70 }
-        else if h == 10 { h = b - 0x89 }
-        else if h == 12 { h = b - 0xa0 }
-        if b == 0x9f { h = 40 }
+        else if h == 10 { h = b - 0x87 }
+        else if h == 12 { h = b - 0x9a }
+        if b == 0x9f { h = 46 }
         if w & 7 != 0 { set2(n, b * 2, get2(NEED, h * 2)) }
         b = b + 1
     }
@@ -261,7 +264,8 @@ fn measure(g, at) {
     loop {
         if at >= len(f) { return at << 8 | 5 }
         b = f[at]
-        n = g[T][b] & 7
+        w = g[T][b]
+        n = w & 7
         if n == 0 { return at << 8 | 3 }
         if at + n > len(f) { return at << 8 | 4 }
         set2(p, (at + n) * 4 + 2, n)
@@ -280,7 +284,7 @@ fn measure(g, at) {
         e = operand(f, at)
         if e != 0 { return at << 8 | e }
         if at + n > since + 256 { return at << 8 | 12 }
-        closed = b == 3 or b >> 4 == 1 or b == 0x86
+        closed = w >> 4
         at = at + n
     }
 }
@@ -288,7 +292,9 @@ fn measure(g, at) {
 fn operand(f, at) {
     b = f[at]
     h = b >> 4
-    if h == 9 or b >= 0xa0 and b < 0xa4 or b == 0xa5 { if f[at + 2] > 15 { return 4 } }
+    if h < 5 { return 0 }
+    if h == 9 or b >= 0xa0 and b < 0xa4 or b == 0xa5 or h == 10 and b > 0xa8 { if f[at + 2] > 15 { return 4 } }
+    if b == 0x87 or b == 0x88 { if f[at + 1] > 31 { return 4 } }
     if b == 0x85 and f[at + 1] > 15 or (b == 0xc4 or b == 0xc5) and f[at + 1] & 15 != 0 { return 4 }
     if b == 0xa6 or b == 0xa7 {
         w = f[at + 2] & 15
@@ -411,7 +417,7 @@ fn walk(g, i) {
             k = k + 1
         } else if get8(v, NOW) != 0 {
             operands(g, b, at)
-            if mode == 2 { if get8(v, NOW) != 0 { write(g, b, at) } }
+            if mode == 2 { if get8(v, NOW) != 0 { translate(g, b, at) } }
             if get8(v, NOW) != 0 { after(g, b, at) }
         }
         at = at + (t[b] & 7)
@@ -437,12 +443,13 @@ fn flow(g, i) {
                 n = n - 4
                 if get4(g[B], n) != live { set4(g[B], n, live); again = 1 }
             } else {
-                if g[T][b] > 7 {
-                    k = f[at + (g[T][b] & 7) - 1]
+                w = g[T][b]
+                if w & 8 != 0 {
+                    k = f[at + (w & 7) - 1]
                     if b == 3 { live = 0 }
                     live = live | get4(g[B], (get2(g[F], i + FIRST) + k) * 4)
                 }
-                if b >> 4 == 1 or b == 0x86 { live = 0 }
+                if w & 24 == 16 { live = 0 }
                 set4(g[L], at * 4, live)
                 k = get2(x, at * 4)
                 live = live & ((k << 16 | k) ^ 0xffffffff)
@@ -512,7 +519,7 @@ fn operands(g, b, at) {
             # what may be stored depends on the object
             if get8(g[V], NOW) >> x * 4 & 15 == 4 { n = 0x200 }
         }
-        if b >= 0xa4 and b != 0xa5 { z = z >> 4 }
+        if b >= 0xa4 and b != 0xa5 and b < 0xa9 { z = z >> 4 }
         see(g, z, n >> 8 & 15)
     }
 }
@@ -562,6 +569,7 @@ fn after(g, b, at) {
     v = g[V]
     f = g[FILE]
     h = b >> 4
+    if b == 0x88 { set8(v, NOW, 0); return 0 }
     if h == 1 or b == 0x86 {
         k = 2
         if h == 1 { k = get8(v, NOW) >> (b & 15) * 4 & 15 }
@@ -572,7 +580,7 @@ fn after(g, b, at) {
     a = f[at + 1]
     x = a >> 4
     k = g[T][b]
-    if k > 7 {
+    if k & 8 != 0 {
         join(g, f[at + (k & 7) - 1] + get4(v, BASE))
         if b == 3 { set8(v, NOW, 0) }
         return 0
@@ -701,7 +709,7 @@ fn lea(g, r, b, x) {
     emit(g, 0x40 | w << 3 | r >> 3 << 2 | x >> 3 << 1 | b >> 3 | 0x8d << 8 | (0x44 | (r & 7) << 3) << 16 | (s << 6 | (x & 7) << 3 | b & 7) << 24, 5)
 }
 
-fn log(g, area, count, w) {
+fn append(g, area, count, w) {
     # Append a pair to one of the lists.
     v = g[V]
     n = get4(v, count)
@@ -712,7 +720,7 @@ fn log(g, area, count, w) {
 # Stop for this reason if the condition holds.
 fn stub(g, cc, why) {
     emit(g, 0x800f | cc << 8, 6)
-    log(g, Q, NQ, get4(g[V], AT) << 8 | why)
+    append(g, Q, NQ, get4(g[V], AT) << 8 | why)
 }
 
 # Jump to block k. 16 means always.
@@ -720,7 +728,7 @@ fn go(g, cc, k) {
     if cc == 16 { emit(g, 0xe9, 5) } else { emit(g, 0x800f | cc << 8, 6) }
     p = get4(g[V], POS)
     t = get4(g[A], k * 4)
-    if t != 0 { set4(g[C], p - 4, t - p) } else { log(g, P, NP, k) }
+    if t != 0 { set4(g[C], p - 4, t - p) } else { append(g, P, NP, k) }
 }
 
 # A jump forward inside one instruction. `here` completes it.
@@ -736,9 +744,9 @@ fn charge(g, at) {
     mark(g, at)
     emit(g, 0x820f01ee8349, 8)
     emit(g, 0, 2)
-    stop(g)
+    exit(g)
 }
-fn stop(g) { p = get4(g[V], POS); set4(g[C], p - 4, 0 - 64 - p) }
+fn exit(g) { p = get4(g[V], POS); set4(g[C], p - 4, 0 - 64 - p) }
 
 # The machine register that holds r. If r lives in memory it is loaded to t.
 fn use(g, r, t) {
@@ -787,7 +795,7 @@ fn kindof(g, r, t) {
 
 # Stop unless r has one of the needed kinds. m says which of them are possible.
 fn test(g, r, need, m) {
-    if m == 0 { skip(g, 16); log(g, Q, NQ, get4(g[V], AT) << 8 | 32); return 0 }
+    if m == 0 { skip(g, 16); append(g, Q, NQ, get4(g[V], AT) << 8 | 32); return 0 }
     if need == 6 {
         mem(g, 0x22b6, 0, r)
         ri(g, 5, 0, 1)
@@ -886,7 +894,7 @@ fn close(g) {
             last = w
             li(g, 0, w)
             emit(g, 0xe9, 5)
-            stop(g)
+            exit(g)
         }
         set4(c, p - 4, where - p)
         i = i + 1
@@ -908,7 +916,7 @@ fn begin(g) {
         i = i + 1
     }
     emit(g, 0xe8, 5)
-    log(g, R, NR, 0)
+    append(g, R, NR, 0)
     k = t[GIVES]
     if sure(k) < 4 { li(g, 2, sure(k)) }
     if k & 12 != 0 {
@@ -933,7 +941,7 @@ fn begin(g) {
             rr(g, 0x89, 0, 13)
             ri(g, 0, 0, 32 - STEPS)
             emit(g, 0xe9, 5)
-            stop(g)
+            exit(g)
         }
         here(g, p)
     }
@@ -959,29 +967,40 @@ fn call(g, n) {
 
 # ---- One instruction. The kinds of its operands are already checked.
 
-fn write(g, b, at) {
+fn translate(g, b, at) {
     f = g[FILE]
     h = b >> 4
     a = f[at + 1]
     r = b & 15
     if h == 0 { go(g, 16, a + get4(g[V], BASE)); return 0 }
     if h == 1 { leave(g, r, 0); return 0 }
-    if h == 2 { if a > 127 { a = a - 256 } number(g, r, a); return 0 }
-    if h == 3 { number(g, r, (get2(f, at + 1) ^ 0x8000) - 0x8000); return 0 }
-    if h == 7 { number(g, r, (get4(f, at + 1) ^ 0x80000000) - 0x80000000); return 0 }
+    if h == 2 { if a > 127 { a = a - 256 } integer(g, r, a); return 0 }
+    if h == 3 { integer(g, r, (get2(f, at + 1) ^ 0x8000) - 0x8000); return 0 }
+    if h == 7 { integer(g, r, (get4(f, at + 1) ^ 0x80000000) - 0x80000000); return 0 }
     if h == 5 { constant(g, r, a); return 0 }
-    if b == 0x85 { move(g, 2, a); kindof(g, a, 13); call(g, 8); return 0 }
     if b == 0x86 { leave(g, 16, (a ^ 128) - 128); return 0 }
+    if b == 0x85 or b > 0x86 and h == 8 { output(g, b, a, at); return 0 }
     if h == 8 { simple(g, b, a >> 4, a & 15); return 0 }
     if h == 11 or h == 6 { calls(g, r, a, at); return 0 }
     r = f[at + 2]
     if h == 4 or h == 12 or h == 14 { branch(g, b, a, r); return 0 }
-    if h == 10 { objects(g, b, a, r); return 0 }
+    if h == 10 and b < 0xa9 { objects(g, b, a, r); return 0 }
     if h == 15 { power(g, a, r, at + 1); return 0 }
     if b == 0x9f { same(g, a >> 4, a & 15, r) }
     else if h == 9 { arithmetic(g, b, a, r) }
+    else if h == 10 { unsigned(g, b, a, r) }
     else { immediate(g, b, a, r) }
     tag(g, a >> 4, 1)
+}
+
+# put, or a part of a message: that begins by taking back the output so far, and behind its last part the program stops.
+fn output(g, b, a, at) {
+    if a > 15 { li(g, 0, 0x60000000); mem(g, 0x189, 0, OUTPUT) }
+    a = a & 15
+    move(g, 2, a)
+    kindof(g, a, 13)
+    call(g, 8)
+    if b == 0x88 { li(g, 0, at << 8 | 42); emit(g, 0xe9, 5); exit(g) }
 }
 
 # Machine register t gets the value of r.
@@ -990,7 +1009,7 @@ fn move(g, t, r) {
     if d != t { rr(g, 0x189, t, d) }
 }
 
-fn number(g, r, k) {
+fn integer(g, r, k) {
     d = target(g, r)
     li(g, d, k)
     give(g, r, d)
@@ -1127,6 +1146,28 @@ fn arithmetic(g, b, a, z) {
     if o == 2 { two(g, 0x1af, d, e) }
     else { rr(g, 0x100 | OPS[o], d, e) }
     if o < 3 { stub(g, 0, 35) }
+    give(g, x, d)
+}
+
+# add64 mul64 high64 below64: all 64 bits, without a sign. None of them can fail.
+fn unsigned(g, b, a, z) {
+    x = a >> 4
+    y = use(g, a & 15, 0)
+    e = use(g, z, 2)
+    d = target(g, x)
+    if b == 0xab {
+        # mul e: rdx and rax become rax * e
+        if y != 0 { rr(g, 0x189, 0, y) }
+        rr(g, 0x1f7, e, 4)
+        give(g, x, 2)
+        return 0
+    }
+    if b == 0xac { rr(g, 0x139, y, e); flag(g, 2, d) }
+    else {
+        if d == e { e = y; y = d }
+        if d != y { rr(g, 0x189, d, y) }
+        if b == 0xa9 { rr(g, 0x101, d, e) } else { two(g, 0x1af, d, e) }
+    }
     give(g, x, d)
 }
 
@@ -1336,7 +1377,7 @@ fn set(g, x, y, z) {
     if k & 4 != 0 {
         if k == 12 {
             # the kind of what is stored was not checked yet
-            if kinds(g, z) & 2 == 0 { skip(g, 16); log(g, Q, NQ, get4(g[V], AT) << 8 | 32) }
+            if kinds(g, z) & 2 == 0 { skip(g, 16); append(g, Q, NQ, get4(g[V], AT) << 8 | 32) }
             else if kinds(g, z) != 2 { memk(g, 0x80, z, 1); stub(g, 5, 32) }
         }
         o = use(g, x, 2)
@@ -1454,7 +1495,7 @@ fn calls(g, x, i, at) {
     if i == 0 and m >> 20 & 1 != 0 { memk(g, 0xc6, FRAME + 4, 0) }
     ri(g, 0, 3, FRAME)
     emit(g, 0xe8, 5)
-    log(g, R, NR, i)
+    append(g, R, NR, i)
     ri(g, 5, 3, FRAME)
     k = sure(g[F][i * 16 + GIVES])
     give(g, x, 0)

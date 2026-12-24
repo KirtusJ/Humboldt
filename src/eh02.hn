@@ -1,4 +1,4 @@
-# 1079ad30e60727302df92cd5387a097f33125926b7bd3e2fe40e8a5aaa29daf5
+# 37d80f9911bfac68e11c4bbc17760e0475a3c27b09c81fc5fb1cd4f72aa538b5
 # Receives Emperor machine code of the profile EH02. Answers 1 if every rule holds.
 # Otherwise it answers -1 minus the offset of the first instruction that breaks one.
 # Accepted code reads and writes only the memory it is given, stays inside itself,
@@ -174,7 +174,7 @@ fn registers(m, rex, e) {
     if e < 3 or e > 8 { if e != 17 or g != 0 { return 0 } d = FREE }
     else if e < 5 { if g == 2 or g == 3 { return 0 } if g == 7 { d = FREE } }
     else if e == 5 { if g != 0 { return 0 } n = 6 }
-    else if e == 8 { if g < 2 or g == 4 or g == 5 { return 0 } if g > 5 { d = FREE } }
+    else if e == 8 { if g < 2 or g == 5 { return 0 } if g > 3 { d = FREE } }
     else {
         # ror, shl, shr, sar
         if 0xb2 >> g & 1 == 0 { return 0 }

@@ -77,10 +77,13 @@ OBJECTS len(x)            length of bytes or a list
         set2 set4 set8(b, i, v)    are never negative. get2b get4b set2b set4b: high byte first
         decimal(n)        the digits of n as bytes. number(b): the integer at the start of b, or 0
         ror wadd wmul     rotate, add and multiply the low 32 bits
+        add64 mul64(a, b) a + b and a * b, cut to 64 bits. high64(a, b): the upper 64 bits of a * b.
+                          below64(a, b): 1 if a < b, else 0. For these four 64 bits have no sign, and none is too large
         Inputs, strings and data cannot be changed. Copy them first: c = bytes(len(b)) paste(c, 0, b)
 
 LIBRARY use gui, net      at the top of a text: it can use the functions, const and data of the files gui.txt
         and net.txt beside it, which can use others. The program contains only what it uses.
+        A name that begins with _ is known only in its own file. No function can have the name of one on this page.
 
 CALLS   fn f(a, b) { } takes up to 4 values and returns one, 0 if it does not say. Any order, recursion
         works. What a function makes is released when it returns, except what it returns or stores in
@@ -101,6 +104,8 @@ POWERS  Each needs its option, or the program is refused before it starts.
 
 STOPS   A program stops with a reason and its line if it reads outside an object, gets the wrong kind,
         divides by zero, exceeds 64 bits, or uses up its steps or memory. Nothing is written then.
+        stop(x, y, ...) stops it on purpose. The values are its reason, written as with put: up to 1000 bytes, on
+        standard error. The exit status is 1. As behind return, nothing can follow in the same braces.
         A step is one pass through a loop or branch, a call, or 16 bytes of find, count, ==, paste,
         put, bytes, list and what a power gets or gives. Comparing with == or find is much cheaper than a loop over bytes.
         At most 16 variables and results on the way can be in use at once in one function. If the
