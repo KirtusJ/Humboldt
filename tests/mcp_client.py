@@ -23,7 +23,7 @@ async def main():
         assert 'no steps left' in await ask('run', bad=True, program='fn main() { loop { } }', steps=1000)
         assert 'line 2' in await ask('run', bad=True, program='fn main(a) {\n return a[9] }', input='x')
         assert (await ask('run', bad=True, program='fn main(a) {\n retrun 1 }')).startswith('line 2')
-        assert 'not allowed time' in await ask('run', bad=True, program='fn main() { return time() }')
+        assert 'not allowed: time. A program that comes in a message gets none' in await ask('run', bad=True, program='fn main() { return time() }')
         assert 'len r1 r0' in await ask('show', program='4842303300000001811011ff')
         assert await ask('words', input='café 🐧 "x"  y') == '4'
         assert await ask('words', input=' '.join('w' * 200000)) == '200000'

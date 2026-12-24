@@ -23,7 +23,8 @@ def rem(a, b): return a - b * div(a, b)
 def ror(a, b): a &= 2**32 - 1; b &= 31; return (a >> b | a << 32 - b) & 2**32 - 1
 def signed(v): v %= 2 * M; return v - 2 * M if v >= M else v
 def high64(a, b): return signed((a % (2 * M)) * (b % (2 * M)) // (2 * M))
-WHOLE = dict(add64=lambda a, b: signed(a + b), mul64=lambda a, b: signed(a * b), high64=high64, below64=lambda a, b: int(a % (2 * M) < b % (2 * M)))
+def low(a, b): k = fit(64 - b); return shl(a, k) >> (k & 63)
+WHOLE = dict(signed=low, add64=lambda a, b: signed(a + b), mul64=lambda a, b: signed(a * b), high64=high64, below64=lambda a, b: int(a % (2 * M) < b % (2 * M)))
 ENV = dict(fit=fit, shl=shl, shr=shr, div=div, rem=rem, ror=ror, Stop=Stop, **WHOLE)
 LEVEL = {'|': 1, '^': 2, '&': 3, '<<': 4, '>>': 4, '+': 5, '-': 5, '*': 6, '/': 6, '%': 6}
 PY = {'|': '(%s | %s)', '^': '(%s ^ %s)', '&': '(%s & %s)', '<<': 'shl(%s, %s)', '>>': 'shr(%s, %s)', '+': 'fit(%s + %s)', '-': 'fit(%s - %s)', '*': 'fit(%s * %s)', '/': 'div(%s, %s)', '%': 'rem(%s, %s)'}
@@ -109,9 +110,9 @@ with tempfile.TemporaryDirectory() as d:
         except Stop: want = None
         except NameError: want = 'a name without a value'; assert forgot
         open(d + '/p.txt', 'w', newline='', encoding='utf-8').write(h); r = subprocess.run([*H, 'run', d + '/p.txt', '--steps', '20000000'], capture_output=True, text=True)
-        if r.returncode == 2 and any(w in r.stderr for w in ('too many values', 'constant is too large', 'division by zero')): wide += 1; continue
+        if r.returncode == 1 and 'stopped' not in r.stderr and any(w in r.stderr for w in ('too many values', 'constant is too large', 'division by zero')): wide += 1; continue
         # Whoever forgets a value is refused, and nobody else
-        if forgot and r.returncode == 2 and 'may have no value' in r.stderr: lost += 1; ran += 1; continue
+        if forgot and r.returncode == 1 and 'may have no value' in r.stderr: lost += 1; ran += 1; continue
         ok = r.stdout == want if want is not None else r.returncode == 1 and 'stopped' in r.stderr
         if not ok: open('different.txt', 'w').write(h); sys.exit(f'program {k} differs, see different.txt\nPython   {want}\nHumboldt {r.stdout}{r.stderr}')
         ran += 1; stopped += want is None

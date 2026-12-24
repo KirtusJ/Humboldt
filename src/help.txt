@@ -7,7 +7,7 @@ humboldt runs small checked programs.
   humboldt code PROGRAM [FILE]      its Emperor machine code (EH02, x86-64)
   humboldt mcp [PROGRAM...]         offer Humboldt and these programs to an AI model
   humboldt table                    all that is needed to write programs, one page
-  humboldt version                  0.5.0
+  humboldt version                  0.5.1
 
 PROGRAM is a program, or text that is turned into one first. INPUT is a file,
 - for standard input, or =TEXT for the text itself. A text that begins with
@@ -20,11 +20,12 @@ PROGRAM is a program, or text that is turned into one first. INPUT is a file,
   --write FOLDER   let it write files in FOLDER
   --allow NAME     let it use time, random, log, programs (run programs in cells
                    of their own) or commands (start any command, as you can)
-  --output FILE    write the output to FILE
+  --output FILE    write the output to FILE, or with make the program
   --executable     and let FILE be run (Linux)
   --plain          show instructions even if the text is known
 
 A program can do only what these options allow. Its output appears when it
-finishes. A program without put shows its answer. With put the answer is the
-exit status. Otherwise: 0 finished, 1 refused or stopped,
-2 a mistake outside the program.
+finishes. A program without put shows its answer, with serve for each line.
+With put the answer is the exit status of run. Otherwise: 0 finished,
+1 the program has a mistake, was refused or stopped, 2 the mistake is outside
+of it, such as a missing file.
