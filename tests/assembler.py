@@ -150,7 +150,7 @@ def jumps(size):
             op = R.choice(['jmp'] * 3 + ['call'] + ['j' + c for c in CONDITIONS])
             out.append((R.choice(['{disp32} ', '']) if R.random() < .05 and op != 'call' else '') + f'{op} L{t}' + (R.choice([' + 1', ' - 3', ' + 40']) if R.random() < .04 else ''))
         elif r < .6: t = R.randrange(n); out.append(R.choice([f'lea rax, [rip + L{t} + 4]', f'mov ecx, OFFSET L{t} - L0', f'cmp byte ptr [rip + L{t}], 5', f'mov dword ptr [rip + L{t}], 500', f'.long L{t} - L1, L1 - L{t}', f'movdqu xmm9, [rip + L{t}]', f'.quad (L{t} - L0) / 2 * 3 + 1']))
-        elif r < .63 and lined: out.append(R.choice(['.balign 16', '.balign 8', '.p2align 4' if False else '.balign 32', '.byte 1, 2, 3', '.balign 4, 0xcc']))
+        elif r < .63 and lined: out.append(R.choice(['.balign 16', '.balign 8', '.balign 32', '.balign 512', '.byte 1, 2, 3', '.balign 4, 0xcc']))
         else: out.append(R.choice(FILL))
     while k < n: out.append(f'L{k}:'); k += 1
     return '\n'.join(out) + '\nnop\n'
@@ -197,3 +197,188 @@ def macros(size):
 for i in range(ROUNDS):
     same(jumps(R.choice((20, 60, 200, 600))), 'jumps'); same(numeric(R.choice((10, 100))), 'numbered labels'); same(values(40), 'numbers'); same(macros(30), 'macros')
 print(f'{4 * ROUNDS} random texts: the same bytes')
+
+# ---- Wrong lines. What the message has to say, and lines it has to say it about. ^ before one: GNU as takes it.
+WRONG = r'''
+no such instruction
+mvo rax, rbx | moov eax, 5 | j L | jx L | cmov eax, ebx | cmovq rax, rbx | set al | setzz al | ^ vaddps ymm0, ymm1, ymm2 | addl eax, 5 | movl eax, ebx | ^ xorq rax, rax | mov64 rax, 5 | enterr | fld1 qword ptr [rax] | 9mov eax, 5 | call_ L | jmpq L | syscal | lock ad [rax], ecx
+these operands do not go together
+mov 5, eax | je eax | mov [rax], [rbx] | mov eax | mov | mov eax, ebx, ecx | add [rax], [rbx] | lea eax, ebx | lea eax, 5 | lea [rax], eax | push 5, 6 | push | pop 5 | xchg eax, 5 | test eax | inc | inc 5 | ^ inc eax, ebx | ret eax | nop eax, ebx | cqo rax | syscall 5 | jmp | call | call L, L | shl eax, ebx | shl eax, dl | shl eax, 5, 6 | ^ shld eax, ebx | shld eax, ebx, dl | movzx eax | movzx [rax], al | bswap | bswap [rax] | setne | setne al, bl | cmove [rax], eax | cmove eax, 5 | bt eax | bsf [rax], eax | imul | imul [rax], eax | ^ imul eax, ebx, ecx | imul eax, [rax], ebx | mul 5 | mul eax, ebx | div 7 | not 5 | neg eax, 5 | movaps xmm0, eax | movaps eax, xmm0 | movaps [rax], [rbx] | pxor xmm0, 5 | pxor [rax], xmm0 | pxor eax, eax | movd xmm0, xmm1 | movd [rax], [rbx] | pmovmskb xmm0, eax | pmovmskb eax, [rax] | pshufd xmm0, xmm1 | pshufd [rax], xmm0, 5 | ^ movq rax, rbx | in ebx, dx | in al, cx | out dx, bl | out 5, 6 | mov cr0, 5 | mov cr0, [rax] | mov cs, 5 | lgdt eax | lgdt 5 | rdrand [rax] | cmpxchg eax, [rbx] | cmpxchg eax | xadd eax, 5 | cpuid eax | movntdq xmm0, [rax] | movsb al | rep movsb al | movups [rax], 5 | movabs [rax], rbx | movabs rax | ^ retfq 5 | int | int eax | psrlw [rax], 5 | cvtsi2sd eax, xmm0 | fxsave rax | invlpg rax | ltr 5 | bts eax, xmm0 | xchg [rax], [rbx] | xchg xmm0, xmm1 | adc 1, 2 | sbb eax, xmm1
+differ in width
+mov eax, rbx | mov rax, ebx | mov al, bx | mov ax, bl | add eax, bl | add rax, r8d | cmp r9w, r10d | xchg eax, rbx | test al, ecx | mov eax, qword ptr [rax] | mov qword ptr [rax], ebx | add byte ptr [rax], ecx | cmove eax, rbx | bsf eax, bx | shld eax, rbx, 5 | cmpxchg [rax + 1 * 5], eax ~ xadd eax, rbx | xadd word ptr [rax], cl | imul eax, rbx | imul ax, ebx, 5 | adc r8b, r9 | popcnt rax, ecx | or bpl, si
+no form of this width
+movzx al, bl | bswap ax | push eax | push dword ptr [rax] | pop ebx | call eax | ^ jmp dword ptr [rax] | ^ jmp ax | lea al, [rax] | cmove al, bl | bt al, 5 | setne eax | setne dword ptr [rax] | movd xmm0, ax | cvtsi2sd xmm0, ax | imul al, bl | popcnt al, bl | shld al, bl, 5 | movnti [rax], ax | in rax, dx | ^ movmskps rax, xmm0
+how wide is it
+mov [rax], 5 | add [rax + 8], 1 | inc [rax] | not [rbx] | neg [rbx] | shl [rax], 1 | shl [rax], cl | cmp [rip + 5], 0 | movzx eax, [rax] | movsx rax, [rbx] | test [rax], 1 | mul [rax] | idiv [rcx] | bts [rax], 5 | and [r15 + riz + 4], 1 | cvtsi2sd xmm0, [rax] | crc32 eax, [rax]
+does not fit
+mov al, 256 | ^ mov al, -129 | mov ax, 65536 | ^ mov ax, -32769 | mov eax, 0x100000000 | ^ mov eax, -2147483649 | add rax, 0x80000000 | add rax, 0xffffffff | cmp al, 500 | add eax, 0x1ffffffff | push 0x80000000 | and rcx, 0xfffffffff | mov qword ptr [rax], 0x80000000 | shl eax, 256 | ret 65536 | int 256 | out 256, al | pshufd xmm0, xmm1, 256 | imul rax, rbx, 0x80000000 | bt eax, 300 | mov eax, [rax + 0x80000000] | mov eax, [rax - 0x80000001] | lea rax, [rip + 0x100000000] | ^ mov eax, [0x80000000] | ^ {disp8} mov eax, [rax + 128]
+write OFFSET
+^ mov eax, L | ^ add rbx, L | ^ cmp L, 5 | ^ push L | ^ mov [rax], L
+expected a label
+jmp 5 | je 0x1000 | ^ call 7 | jmp LATER - L
+nothing has this name
+^ mov eax, NOWHERE | jmp nowhere | ^ mov eax, [rax + NOWHERE] | ^ .long NOWHERE | ^ lea rax, [rip + nowhere] | jz L_ | ^ mov eax, OFFSET Nowhere + 5 | ^ .quad L - nowhere | ^ sub rsp, UNKNOWN
+no such label
+jmp 9f | jne 8b | jmp 7b | mov eax, [rip + 5f] | jmp 1f
+twice
+L: | ^ .set CONSTANT, L | ^ here: here: | ^ .set again, L ~ .set again, L + 1
+name of a register
+^ rax: | ^ al: | ^ .set ecx, 5 | ^ xmm3: | ^ r8d: | ^ R8D:
+one digit
+^ 10: | 1a: | ^ 123: | 0x5:
+an address is made of 64-bit registers
+^ mov eax, [ebx] | mov eax, [rax + ecx] | mov eax, [ax] | mov eax, [rax + xmm0] | mov eax, [al + 5] | ^ lea rax, [r8d + 5] | mov eax, [rbx + cr0] | mov eax, [ds + 5]
+multiplied by 1, 2, 4 or 8
+mov eax, [rbx*3] | lea rax, [rax + rcx*5] | lea rax, [rcx*0] | lea rax, [rcx*16 + 5] | lea rax, [rcx*-1] | lea rax, [rbx + rcx*9]
+one register and one more
+mov eax, [rax + rbx + rcx] | lea rax, [rax*2 + rbx*2] | mov eax, [rsp*2] | mov eax, [rax + rsp*2] | mov eax, [rsp + rsp] | mov eax, [rax*2 + rsp + rcx] | lea rax, [rsp*1 + 5]
+rip goes with
+mov eax, [rip + rax] | mov eax, [rax + rip] | lea rax, [rip + rbx*2] | lea rax, [rip + rip]
+cannot be part of a number
+mov eax, [rax - rbx] | mov eax, 5 + rax | ^ mov eax, [8*rcx] | .long eax | .if rcx ~ .endif
+expected + or - or ]
+mov eax, [rax | mov eax, [rax + 5 | mov eax, [rax rbx] | mov eax, [rax * 2 : 5] | mov eax, [rax + 5, 6]
+expected a number or a name
+mov eax, | ^ nop ; nop | mov eax, [] | mov eax, [rax +] | mov eax, 5 + | mov eax, () | ^ .long | .long 5, | add , eax | mov eax,, ebx | mov eax, * 5 | .set FIVE, | FIVE = | ^ .balign
+expected )
+mov eax, (5 | .long (1 + (2) | mov eax, [rax + (5] | .quad ((((1)))
+this is too much
+mov eax, 5 6 | .long 5 5 + , | mov eax, rax + 5 | ret 5 5 | mov eax, ebx ecx | .long 5 5 | ^ mov eax, [rax][rbx] | ^ mov eax, [rax] + 5 | ^ mov eax, ds:[5] | .balign 8 8 | jmp L L | .text 5 6 | ^ .asciz "a" "b"
+no number of up to 64 bits
+mov eax, 0xzz | ^ mov eax, 5h | .quad 0x10000000000000000 | ^ .quad 18446744073709551616 | .long 12ab | mov eax, 5h7 | .quad 99999999999999999999999 | .long 0x5g | mov eax, 1.5
+would be octal
+^ mov eax, 010 | ^ .long 0777 | .byte 08
+after a backslash
+^ .ascii "\q" | ^ .byte '\q' | ^ .ascii "\8" | ^ .ascii "\ "
+all hexadecimal digits
+^ .ascii "\x123" | ^ .ascii "\xg"
+write a character
+^ .byte 'a | .byte 'ab' | ^ .byte '' | .byte '
+does not end in its line
+.ascii "abc | .ascii "abc\" | .ascii " | nop /* and
+expected a text in quotes
+.ascii abc | .ascii | .ascii 5 | ^ .ascii "a", | .include 5 | .include linux.s | .asciz 'a'
+cannot be read
+.include "nothing.s" | .include "../t.s" | .include ""
+more bits than its place
+^ .byte 256 | ^ .byte -129 | ^ .word 65536 | ^ .short -32769 | ^ .long 0x100000000 | ^ .long 5, -2147483649 | ^ .fill 2, 2, 70000
+more than 8 bits
+^ .fill 5, 1, 256 | ^ .zero 5, 300 | ^ .balign 8, 256
+no such directive
+.foo | .proc | .quadd 5 | . | .align8 | .ifdeff X
+a power of two
+^ .balign 3 | ^ .balign 0 | ^ .balign -8 | ^ .balign 0x20000 | ^ .align 12
+expected a number of bytes
+^ .zero -1 | ^ .fill 0x10000000 | ^ .skip 0x7fffffffffffffff
+has 1, 2, 4 or 8 bytes
+^ .fill 5, 3, 1 | ^ .fill 5, 0, 1 | ^ .fill 5, 16
+must not depend on labels
+^ .zero LATER - L | .rept L ~ .endr | .if LATER ~ .endif | ^ .balign L
+expected .endif
+.ifdef X | .if 1 | .ifndef X | .if 0 | .if 1 ~ .else | .if 0 ~ .if 1 ~ .endif
+nothing began that
+.endif | .else
+a second .else
+.if 1 ~ .else ~ .else ~ .endif | .if 0 ~ .else ~ .endif ~ .if 1 ~ .else ~ .else ~ .endif
+expected .endm
+.macro m | .macro m a ~ nop | .macro m ~ .macro n ~ .endm
+expected .endr
+.rept 5 | .irp x, 1, 2 | .rept 2 ~ .rept 3 ~ .endr
+no such directive
+.endm | .endr
+too many values
+.macro m ~ .endm ~ m 5 | .macro m a b ~ .endm ~ m 1, 2, 3
+already a macro
+.macro m ~ .endm ~ .macro m ~ .endm
+more than 60 deep
+.macro m ~ m ~ .endm ~ m
+expected a name
+.ifdef | .set | .equ , 5 | .irp ~ .endr | .macro m [ ~ .endm
+expected the name
+.macro | .section | ^ .section "x"
+expected ,
+.set FIVE | .set FIVE 5 | .equ FIVE = 5
+does not begin with a digit
+.set 5, 6 | 5 = 6 | .equ 1x, 5
+repeated 0 to 65536
+^ .rept -1 ~ .endr | ^ .rept 100000 ~ .endr
+divides by zero
+^ .long 5 / 0 | ^ .long 5 % (3 - 3) | mov eax, 1 / 0
+shifted by 0 to 63
+^ .long 1 << 64 | ^ .long 1 >> -1 | ^ mov eax, 5 << 100
+an address can only be added to
+.long L * 2 | mov eax, OFFSET L / 2 | .long ~L | .long L \| L
+an address plus an address
+.long L + L | mov eax, OFFSET -L | .long 5 - L | lea rax, [rip + L + L]
+does not fit here
+^ .byte L + 500 - LATER | .word LATER - L + 70000 | mov al, OFFSET LATER - L + 300
+lock goes only
+lock mov [rax], eax | lock add eax, ebx | lock nop | lock cmp [rax], eax | lock lea eax, [rax] | lock inc eax | lock bt [rax], eax | lock movsb | lock jmp L | lock add rax, [rbx]
+rep and repne go only
+rep add eax, 5 | rep mov eax, ebx | repne pxor xmm0, xmm1 | rep call L | ^ rep nop
+only one of lock
+rep rep movsb | lock rep movsb | rep lock add [rax], eax | repne repe scasb
+do not go with 64 bits
+mov ah, r8b | add r9b, ch | mov ah, sil | mov byte ptr [r8], ah | movzx rax, ah | ^ {rex} mov ah, 5 | xchg spl, bh
+expected disp8, disp32 or rex
+{vex} mov eax, 5 | {} nop | {disp16} jmp L | {5} nop
+expected }
+{rex mov eax, ebx | {disp8
+expected an instruction behind }
+^ {rex} | ^ {disp32}
+expected ptr
+mov eax, dword [rax | ^ mov eax, dword | add dword ptr 5, 6 | mov byte ptr, 5 | mov qword
+at most three operands
+mov eax, ebx, ecx, edx | nop 1, 2, 3, 4 | .rept 1 ~ add 1,1,1,1 ~ .endr
+expected an instruction, a directive or a label
+, | [rax] | (mov eax, 5) | "text" | + | : | %rax | @ | é nop
+too many brackets
+''' + '^ .long ' + '(' * 400 + '1' + ')' * 400 + ' | ^ mov eax, ' + '-' * 300 + '5\n'
+seen = 0; want = None
+for l in WRONG.strip('\n').split('\n'):
+    if want is None: want = l; continue
+    for x in re.split(r'(?<!\\) \| ', l):
+        loose = x.startswith('^'); x = x.lstrip('^').strip().replace('\\|', '|'); text = 'L: nop\n.set CONSTANT, 5\n' + x.replace(' ~ ', '\n') + '\nLATER: nop\n'
+        o, m = ours(text)
+        if o is not None: sys.exit(f'taken, though wrong: {x}')
+        if want.lower() not in m.lower(): sys.exit(f'{x}: expected "{want}", got: {m}')
+        assert re.match(r"t\.s, line \d+(, in [.\w]+, line \d+)*: \S", m), m
+        if not loose and gnu(text)[0] is not None: sys.exit(f'GNU as takes this: {x}')
+        seen += 1
+    want = None
+with open(d + '/r.s', 'w') as f: f.write('.include "r.s"\n')
+assert '60 deep' in ours('.include "r.s"\n')[1]
+print(f'{seen} wrong lines: each refused with a reason')
+
+# ---- Damaged lines of the gates. What both take must be the same
+base = [l.split('#')[0].strip() for f in ('gate.s', 'linux.s', 'windows.s', 'routines.s') for l in open(S + f) if not re.match(r"\s*(\.(if|else|endif|macro|endm|rept|irp|endr|include|section|intel|set|globl)|api|op |\\|imports|entry |again |called )", l)]
+base = [l for l in base if l]; every = [r for r in names_of('REGISTERS').split() if r != '.']
+words = sorted({w for l in base for w in re.findall(r'\w+|[^\w\s]', l)} | {'0x80000000', '-1', '255', '256', '128', 'xmm3', 'ah', 'spl', 'word', '*8', 'lock', 'rep', 'cr3', 'ds'})
+verbs = sorted({l.split()[0] for l in base if re.match(r'[a-z]\w*( |$)', l)} | {'movsx', 'movsxd', 'cmovne', 'setg', 'lzcnt', 'xadd', 'cmpxchg', 'btc', 'shld', 'imul', 'ror', 'pand', 'cvtsi2sd', 'movd', 'movq', 'bswap', 'xchg', 'lock add'})
+names = sorted({w for l in base for w in re.findall(r'[A-Za-z_]\w*', l) if re.search('[A-Z]', w)} - set(every) - {'DWORD', 'PTR', 'WORD', 'BYTE', 'OFFSET', 'A', 'Z'})
+head = ''.join(f'.set {w}, {i * 8}\n' if i % 2 else f'{w}: .byte 5\n' for i, w in enumerate(names)) + '1: 2: 3: 4: start: stopped: refuse: mem: nop\n'
+def damaged(l):
+    for _ in range(R.choice((1, 1, 2, 3))):
+        t = re.findall(r'\w+|[^\w\s]|\s+', l)
+        if not t: return l
+        k = R.randrange(9); i = R.randrange(len(t))
+        if k == 0: t[i] = R.choice(words)
+        elif k == 1: del t[i]
+        elif k == 2: t.insert(i, R.choice(words))
+        elif k == 3: t[i] += R.choice('0123456789abdwx[]+-*,"\'')
+        elif k == 4 and re.match('[a-z]', t[0]): t[0] = R.choice(verbs)
+        else:
+            i = R.choice([i for i, x in enumerate(t) if x in every or x[0].isdigit()] or [i])
+            t[i] = R.choice(every[16 * (every.index(t[i]) // 16):][:16] if R.random() < .5 and t[i] in every else every if t[i] in every else ['0', '1', '4', '8', '127', '128', '255', '256', '0x7fffffff', '0x80000000', '0xffffffff', '0x100000000', '0xffffffffffffffff', str(R.randrange(1 << 16))])
+        l = ''.join(t)
+    return l
+both = refused = 0
+for i in range(10 * ROUNDS):
+    l = damaged(R.choice(base)); text = head + l + '\n1: 2: 3: 4: 5: 6: 7: nop\n'; g, e = gnu(text); o, m = ours(text)
+    if g is not None and o is not None:
+        if g != o: sys.exit(f'{l}: as {g[len(g) - 24:].hex()} here {o[len(o) - 24:].hex()}')
+        both += 1
+    refused += o is None
+print(f'{10 * ROUNDS} damaged lines: {both} taken by both, with the same bytes, {refused} refused')
+assert forms >= 440 and checked >= 130000
+done(seen, 400, 'wrong lines')
