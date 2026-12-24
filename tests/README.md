@@ -52,7 +52,7 @@ These work with `./humboldt` on Linux and `humboldt.exe` on Windows, except `wal
 
 ## The tests themselves
 
-`tests/faults.py` puts one deliberate fault at a time into Humboldt and runs the tests that should notice. All 61 are noticed.
+`tests/faults.py` puts one deliberate fault at a time into Humboldt and runs the tests that should notice. All 83 are noticed.
 
 `tests/faults.py --random COUNT SEED` makes small random changes instead. Many of them change nothing, for example in a shortcut. In two rounds 271 could be made: 229 were noticed, and of the other 42, 13 showed gaps in the tests, which are closed since. The other 29 change nothing that a test can see here.
 
