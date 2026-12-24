@@ -116,6 +116,9 @@ for names, code, kinds, width in rows:
             lines += new
             if 'lock' in code.split(): lines += [f'lock {l}' for l in R.sample([l for l in new if '[' in l], 12)]
             if 'rep' in code.split() and n != 'ret': lines += [f'{p} {n}' for p in ('rep', 'repne')]
+            if n != 'lea':
+                more = [l for l in new if '[' in l]
+                lines += [('lock ' if 'lock' in code.split() and R.random() < .3 else '') + l.replace('[', R.choice(('fs:[', 'gs:[', 'FS:[', 'gs: [')), 1) for l in R.sample(more, min(8, len(more)))]
             for p in ('{rex}', '{disp8}', '{disp32}'):
                 more = R.sample(new, min(8, len(new)))
                 if p == '{rex}': lines += [f'{p} {l}' for l in more if not any(h in re.split(r'\W+', l) for h in HIGH)]
@@ -272,7 +275,7 @@ mov eax, | ^ nop ; nop | mov eax, [] | mov eax, [rax +] | mov eax, 5 + | mov eax
 expected )
 mov eax, (5 | .long (1 + (2) | mov eax, [rax + (5] | .quad ((((1)))
 this is too much
-mov eax, 5 6 | .long 5 5 + , | mov eax, rax + 5 | ret 5 5 | mov eax, ebx ecx | .long 5 5 | ^ mov eax, [rax][rbx] | ^ mov eax, [rax] + 5 | ^ mov eax, ds:[5] | .balign 8 8 | jmp L L | .text 5 6 | ^ .asciz "a" "b"
+mov eax, 5 6 | .long 5 5 + , | mov eax, rax + 5 | ret 5 5 | mov eax, ebx ecx | .long 5 5 | ^ mov eax, [rax][rbx] | ^ mov eax, [rax] + 5 | .balign 8 8 | jmp L L | .text 5 6 | ^ .asciz "a" "b"
 no number of up to 64 bits
 mov eax, 0xzz | ^ mov eax, 5h | .quad 0x10000000000000000 | ^ .quad 18446744073709551616 | .long 12ab | mov eax, 5h7 | .quad 99999999999999999999999 | .long 0x5g | mov eax, 1.5
 would be octal
@@ -357,6 +360,10 @@ expected an instruction behind }
 ^ {rex} | ^ {disp32}
 expected ptr
 mov eax, dword [rax | ^ mov eax, dword | add dword ptr 5, 6 | mov byte ptr, 5 | mov qword
+only fs and gs
+mov eax, ax:[rbx] | ^ mov eax, dword ptr es:[rbx] | ^ mov eax, ds:[5] | ^ mov eax, cs:[5] | mov xmm1:[rax], eax
+behind this colon
+^ mov eax, gs:5 | mov gs:eax, ebx | ^ mov eax, dword ptr fs:L | mov fs:, eax
 at most three operands
 mov eax, ebx, ecx, edx | nop 1, 2, 3, 4 | .rept 1 ~ add 1,1,1,1 ~ .endr
 expected an instruction, a directive or a label

@@ -1,4 +1,4 @@
-# b72402a1e5643b4056d9adba61a9f491e3c7111fd05e79a8aee8f57243fb5e14
+# 1cd14cb9c2166b49e47addf79f508db78c057dcd070f6e176b0fafa223f8ff1b
 # An assembler for x86-64. It takes lines as GNU as takes them after `.intel_syntax noprefix`, and gives the same bytes.
 #   humboldt run as.hb =gate.s =linux.ld --read . --output FILE
 #   humboldt run as.hb =gate.s =windows.ld =WINDOWS =.imports --read . --output FILE
@@ -365,7 +365,8 @@ const LINES = 52    # lines read in this round
 const CLOSE = 55
 const CLOSED = 54   # 1 if all files are here and no other is read
 const START = 56    # where the first of them began
-const PARTS = 57
+const OVER = 57     # 0x64 or 0x65: the address counts from fs or gs
+const PARTS = 58
 # Of a section, 8 bytes each
 const EACH = 64
 const BASE = 8      # behind its length: where it lies
@@ -1456,6 +1457,7 @@ fn alike(s, w) {
 fn operands(s) {
     n = 0
     for i in 0 .. 3 { s[A + i][KIND] = 0 }
+    s[OVER] = 0
     if peek(s) != 0 {
         loop {
             if n == 3 { return fail(s, "an instruction has at most three operands", "") }
@@ -1477,11 +1479,19 @@ fn operand(s, o) {
     if c > '9' {
         w = small(word(s))
         k = look(s[KNOWN], w)
-        if k >= 0 { return register(o, k) }
+        if k >= 0 {
+            if peek(s) == ':' { return over(s, o, k) }
+            return register(o, k)
+        }
         k = nth("byte\0word\0dword\0qword\0xmmword\0", w)
         if k >= 0 {
-            if small(word(s)) != "ptr" or peek(s) != '[' { return fail(s, "expected ptr [ and an address after ", w) }
-            memory(s, o)
+            if small(word(s)) != "ptr" { return fail(s, "expected ptr [ and an address after ", w) }
+            if peek(s) == '[' { memory(s, o) } else {
+                k += look(s[KNOWN], small(word(s))) << 8
+                if peek(s) != ':' { return fail(s, "expected ptr [ and an address after ", w) }
+                over(s, o, k >> 8)
+                k = k & 255
+            }
             o[BITS] = 8 << k
             return 0
         }
@@ -1494,6 +1504,14 @@ fn operand(s, o) {
     o[AHEAD] = s[LATER]
     o[THERE] = s[REGION]
     return 0
+}
+# gs:[8] or fs:[rax]: an address that counts from there. k: which register stands before the colon
+fn over(s, o, k) {
+    if k >> 4 != SEGMENTS or k & 15 < 4 { return fail(s, "only fs and gs can stand before an address", "") }
+    is(s, ':')
+    if peek(s) != '[' { return fail(s, "expected [ and an address behind this colon", "") }
+    s[OVER] = 0x60 | k & 15
+    return memory(s, o)
 }
 fn register(o, k) {
     g = k >> 4
@@ -1808,6 +1826,7 @@ fn prefixes(s, q, rex, m) {
         if ok == 0 { return fail(s, "lock goes only with an instruction that changes memory: add or adc sbb and sub xor not neg inc dec xchg xadd cmpxchg bts btr btc", "") }
     }
     else { if l != 0 and f & FREP == 0 { return fail(s, "rep and repne go only with movs, stos, lods, scas, cmps", "") } }
+    if s[OVER] != 0 { byte(s, s[OVER]) }
     if p == 0x66 or f & F16 and s[SIZE] == 16 { byte(s, 0x66) }
     if l != 0 { byte(s, l) }
     if p > 0x66 { byte(s, p) }
