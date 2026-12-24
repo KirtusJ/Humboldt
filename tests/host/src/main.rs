@@ -42,7 +42,7 @@ fn main() {
     match a.first().map(|s| s.as_str()) {
         Some("run") => {
             let (file, inputs) = (load(&a[1]), a[2..].iter().map(|p| load(p)).collect::<Vec<_>>());
-            let mut room = vec![0; 1 << 18];
+            let mut room = vec![0; 1 << 22];
             let (p, _) = Program::check(&file, 0xff, &mut room).unwrap_or_else(|f| { eprintln!("refused at {}: {}", f.at, f.why.text()); exit(1) });
             let (mut keep, mut memory, mut frames, mut h) = (vec![0; p.keep()], vec![0; mem], vec![FRAME; 1000], Desk(vec![]));
             let i: Vec<&[u8]> = inputs.iter().map(|v| &v[..]).collect();

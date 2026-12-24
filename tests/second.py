@@ -22,7 +22,7 @@ def width(b):
 
 def check(f, granted=5):
     """Returns the data items and for each function its start and its blocks, or raises Stop(reason, offset)."""
-    if len(f) > 65534: raise Stop(2, 0)
+    if len(f) > 2**18: raise Stop(2, 0)
     if len(f) < 7 or f[:4] != b"HB03": raise Stop(1, 0)
     if f[4] & ~granted: raise Stop(9, 4)
     at, data = 7, []

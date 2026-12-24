@@ -48,7 +48,7 @@ impl Stop {
     pub fn text(self) -> &'static str {
         match self {
             Stop::Header => "the file does not start with 48 42 30 33 and a complete header",
-            Stop::Length => "the file is longer than 65534 bytes or a data item runs past its end",
+            Stop::Length => "the file is longer than 262144 bytes or a data item runs past its end",
             Stop::Opcode => "this byte is not an instruction",
             Stop::Operand => "an operand is missing or not allowed here",
             Stop::End => "code must start with 01, every function must end in ret or jmp, and ff must be the last byte",
@@ -81,7 +81,7 @@ impl Stop {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Fault {
     pub why: Stop,
-    pub at: u16,
+    pub at: u32,
 }
 
 /// Bytes in the header before the data items.

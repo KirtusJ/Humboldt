@@ -86,7 +86,7 @@ pub struct Frame {
     /// Where this function's own objects start.
     base: u32,
     /// Return address, and the function, times 16, with the caller's register for the result.
-    back: u16,
+    back: u32,
     function: u16,
 }
 pub const FRAME: Frame = Frame { words: [0; REGISTERS], kinds: [NIL; REGISTERS], base: 0, back: 0, function: 0 };
@@ -316,7 +316,7 @@ impl Machine<'_> {
             g.set(i, self.now.get(v >> 4));
             g.set(i + 1, self.now.get(v & 15));
         }
-        (g.base, g.back, g.function) = (self.top, back as u16, (function as u16) << 4 | x as u16);
+        (g.base, g.back, g.function) = (self.top, back as u32, (function as u16) << 4 | x as u16);
         self.depth += 1;
         self.now = g;
         Ok(())
@@ -387,10 +387,10 @@ impl Machine<'_> {
 
     fn go(&mut self, p: &Program, host: &mut dyn Host) -> Result<Option<i64>, Fault> {
         let (mut pc, mut blocks) = p.function(0);
-        self.spend(1).map_err(|why| Fault { why, at: pc as u16 - 1 })?;
+        self.spend(1).map_err(|why| Fault { why, at: pc as u32 - 1 })?;
         loop {
             let at = pc;
-            let fail = |why| Fault { why, at: at as u16 };
+            let fail = |why| Fault { why, at: at as u32 };
             // Every instruction of a checked file is followed by at least the final ff.
             let (op, a, b) = match self.file.get(pc..pc + 3) {
                 Some(&[op, a, b]) => (op, a, b),
@@ -429,7 +429,7 @@ impl Machine<'_> {
                     let (into, function) = if op == 0xf1 { wide(self.file, pc) } else { (r, a as usize) };
                     let (start, first) = p.function(function);
                     let values = self.file.get(pc + from..pc + n).ok_or(fail(Stop::Operand))?;
-                    self.enter(into, function, pc + n, values).map_err(|why| Fault { why, at: start as u16 - 1 })?;
+                    self.enter(into, function, pc + n, values).map_err(|why| Fault { why, at: start as u32 - 1 })?;
                     (pc, blocks) = (start, first);
                 }
                 7 => {

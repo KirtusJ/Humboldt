@@ -34,7 +34,7 @@ typedef struct {
 typedef struct {
     int64_t answer;      /* valid if has_answer */
     uint32_t steps_left; /* valid if why is 0 */
-    uint16_t at;         /* where in the file it was refused or stopped */
+    uint32_t at;         /* where in the file it was refused or stopped */
     uint8_t why;         /* 0 finished, below 32 refused before running, 42 stopped by itself, otherwise stopped */
     bool has_answer;
 } humboldt_result;

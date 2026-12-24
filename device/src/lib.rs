@@ -5,7 +5,7 @@
 use core::{ffi::c_void, ptr, slice};
 use humboldt::{run, Arg, Fault, Host, Program, Reply, Stop, FRAME};
 
-/// How deep calls may nest. Each level takes 152 bytes of stack.
+/// How deep calls may nest. Each level takes 160 bytes of stack.
 const FRAMES: usize = 8;
 
 /// A value on its way to or from a power. The kinds are those of the format: 0 nil, 1 integer, 2 bytes.
@@ -30,7 +30,7 @@ pub struct Callbacks {
 pub struct Outcome {
     answer: i64,
     steps_left: u32,
-    at: u16,
+    at: u32,
     why: u8,
     has_answer: bool,
 }

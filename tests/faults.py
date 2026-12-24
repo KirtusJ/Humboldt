@@ -70,7 +70,7 @@ faults = [
     ('the server does not say which protocol it speaks', 'humboldt.hn', '        string(r, VERSION)\n        say2(r, "],', '        say2(r, "],', MESSAGES),
     ('a large input is read at once', 'humboldt.hn', 'd = host(3, 0, 65536)', 'd = host(3, 0)', COMMAND),
     ('an answer is shown beside no output', 'humboldt.hn', 'if w or len(out) > 0 {', 'if len(out) > 0 {', COMMAND),
-    ('output before its steps', '../core/src/machine.rs', '        self.work(if v.kind == INT { 0 } else { v.len() })?;\n        if host.put(if v.kind == INT { &one } else { self.bytes(v)? }) { Ok(()) } else { Err(Stop::Output) }', '        if !host.put(if v.kind == INT { &one } else { self.bytes(v)? }) { return Err(Stop::Output) }\n        self.work(if v.kind == INT { 0 } else { v.len() })', CORE),
+    ('output is not paid for', '../core/src/machine.rs', '        self.work(if v.kind == INT { 0 } else { v.len() })?;\n        let bytes', '        let bytes', CORE),
     ('a host says it wrote more than there is', '../core/src/machine.rs', 'if n > free || round', 'if round', CORE),
     ('what a function between keeps is not in order', '../core/src/machine.rs', '                    from = f.base;\n', '', SECOND),
     ('a place just behind the end', '../core/src/machine.rs', 'i as u64 + w as u64 <= n as u64', 'i as u64 + w as u64 <= n as u64 + 1', SECOND),

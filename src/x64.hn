@@ -1,4 +1,4 @@
-# dc49deea64d49a4885e7f24d03990fc430c25b6ebfded5c95f86b5d74b9b5ed2
+# a00d03bf34dd7a0afa41b9b6c7144efa351445a6b196854315263d43f042ed2c
 # Translates a Humboldt program to Emperor machine code (EH02). Nothing has to trust this program:
 # a receiver checks what it writes.
 # Input 0 is the program. Input 1 holds the powers granted, the number of inputs and 1 if state is kept.
@@ -72,7 +72,7 @@ const FILE = 0      # the program
 const F = 1         # 16 bytes for each function, below
 const E = 2         # 8 bytes for each function: kinds of all registers at its start
 const S = 3         # 8 bytes for each block: kinds at its start. All blocks of the program are numbered in order
-const O = 4         # 2 bytes for each block: its offset
+const O = 4         # 4 bytes for each block: its offset
 const A = 5         # 4 bytes for each block: its address
 const C = 6         # the machine code
 const V = 7         # single values, below
@@ -87,9 +87,8 @@ const L = 15        # 4 bytes for each offset: registers and kinds something lat
 const B = 16        # 4 bytes for each block: the same at its start
 const X = 17        # 4 bytes for each offset: registers written there, and the length of the instruction before it
 const W = 18        # 64 bytes for each function: how often it uses each register
+const Z = 19        # 8 bytes for each function and one more behind the last: offset u32, its first block u32
 # Parts of F.
-const START = 0     # offset, u16
-const FIRST = 2     # its first block, u16
 const NEEDS = 4     # registers and kinds needed at its start, u32
 const GIVES = 8     # kinds it may return
 const MAKES = 9     # 1 if it may take memory
@@ -148,7 +147,7 @@ data OPS = 01 29 00 00 00 21 09 31
 data SHIFTS = 04 05 07
 
 fn main(file, setup) {
-    g = list(19)
+    g = list(20)
     v = bytes(88)
     g[FILE] = file
     g[V] = v
@@ -234,7 +233,7 @@ fn tables(g) {
 
 fn scan(g) {
     f = g[FILE]
-    if len(f) >= 0xffff { return 2 }
+    if len(f) > 0x40000 { return 2 }
     if len(f) < 7 { return 1 }
     if get4(f, 0) != 0x33304248 { return 1 }
     if f[4] & (get4(g[V], GRANT) ^ 255) != 0 { return 4 << 8 | 9 }
@@ -313,29 +312,30 @@ fn operand(f, at) {
 
 fn place(g, at) {
     f = g[FILE]
-    t = bytes(get4(g[V], COUNT) * 16 + 16)
-    o = bytes(get4(g[V], BLOCKS) * 2 + 2)
+    t = bytes(get4(g[V], COUNT) * 8 + 8)
+    o = bytes(get4(g[V], BLOCKS) * 4 + 4)
     i = 0
     n = 0
     while f[at] != 255 {
         b = f[at]
         if b == 1 {
-            set2(t, i, at)
-            set2(t, i + 2, n)
-            i = i + 16
+            set4(t, i, at)
+            set4(t, i + 4, n)
+            i = i + 8
         }
-        if b == 2 { set2(o, n * 2, at); n = n + 1 }
+        if b == 2 { set4(o, n * 4, at); n = n + 1 }
         at = at + (g[T][b] & 7)
     }
-    set2(t, i, at)
-    set2(t, i + 2, n)
-    g[F] = t
+    set4(t, i, at)
+    set4(t, i + 4, n)
+    g[Z] = t
+    g[F] = bytes(i * 2)
     g[O] = o
 }
 
 fn resolve(g, at) {
     f = g[FILE]
-    t = g[F]
+    t = g[Z]
     o = g[O]
     d = bytes(len(f) * 4 + 8)
     i = 0
@@ -345,11 +345,11 @@ fn resolve(g, at) {
         w = g[T][b]
         n = w & 7
         k = f[at + n - 1]
-        if b == 1 { here = i; i = i + 16 }
+        if b == 1 { here = i; i = i + 8 }
         else if w & 8 != 0 {
-            k = k + get2(t, here + 2)
-            if k >= get2(t, here + 18) { return at << 8 | 6 }
-            k = get2(o, k * 2)
+            k = k + get4(t, here + 4)
+            if k >= get4(t, here + 12) { return at << 8 | 6 }
+            k = get4(o, k * 4)
             if k <= at {
                 # a loop from the block to here
                 set4(d, k * 4, get4(d, k * 4) + 1)
@@ -396,9 +396,9 @@ fn walk(g, i) {
     f = g[FILE]
     t = g[T]
     mode = get4(v, MODE)
-    at = get2(g[F], i * 16) + 1
+    at = get4(g[Z], i * 8) + 1
     set4(v, FN, i)
-    set4(v, BASE, get2(g[F], i * 16 + FIRST))
+    set4(v, BASE, get4(g[Z], i * 8 + 4))
     set8(v, NOW, get8(g[E], i * 8))
     set4(v, DEPTH, 0)
     k = get4(v, BASE)
@@ -428,12 +428,14 @@ fn flow(g, i) {
     f = g[FILE]
     x = g[X]
     u = g[U]
+    z = get4(g[Z], i * 8 + 4)
+    e = i * 8 + 8
     i = i * 16
     loop {
         again = 0
         live = 0
-        at = get2(g[F], i + 16)
-        n = get2(g[F], i + 16 + FIRST) * 4
+        at = get4(g[Z], e)
+        n = get4(g[Z], e + 4) * 4
         loop {
             at = at - get2(x, at * 4 + 2)
             b = f[at]
@@ -446,7 +448,7 @@ fn flow(g, i) {
                 if w & 8 != 0 {
                     k = f[at + (w & 7) - 1]
                     if b == 3 { live = 0 }
-                    live = live | get4(g[B], (get2(g[F], i + FIRST) + k) * 4)
+                    live = live | get4(g[B], (z + k) * 4)
                 }
                 if w & 24 == 16 { live = 0 }
                 set4(g[L], at * 4, live)
@@ -835,7 +837,7 @@ fn test(g, r, need, m) {
 fn open(g, i) {
     v = g[V]
     t = g[F]
-    at = get2(t, i * 16)
+    at = get4(g[Z], i * 8)
     set4(v, AT, at)
     homes(g, i)
     set4(t, i * 16 + PLACE, get4(v, POS))

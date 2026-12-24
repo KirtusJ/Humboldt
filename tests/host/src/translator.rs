@@ -19,7 +19,7 @@ impl Translator {
         use crate::native::End;
         let keep = f.get(5).map_or(0, |k| (*k > 0) as u8);
         let m = self.1.as_mut().unwrap();
-        match m.run(&self.0, &[f, &[powers, inputs, keep]], &[], 1 << 25, 4000, 1 << 30, 1 << 24).0 {
+        match m.run(&self.0, &[f, &[powers, inputs, keep]], &[], 1 << 28, 4000, 1 << 30, 1 << 26).0 {
             End::Returned(v, 1) => Err(v as i64),
             End::Returned(..) => Ok(m.output().to_vec()),
             _ => panic!("the translator stopped for {} bytes: {}", f.len(), &hex(f)[..(f.len() * 2).min(2000)]),

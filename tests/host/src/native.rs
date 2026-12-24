@@ -113,7 +113,7 @@ extern "C" fn on_fault(_: i32, _: *mut c_void, ctx: *mut c_void) {
     // Continue in `faulted`: the saved RIP is general register 16 of the context.
     unsafe { *(ctx as *mut u64).add(5 + 16) = faulted as *const () as u64; }
 }
-const CODE: usize = 1 << 20;
+const CODE: usize = 1 << 24;
 impl Arena {
     pub fn new() -> Self {
         unsafe {

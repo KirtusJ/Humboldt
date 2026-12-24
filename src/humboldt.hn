@@ -1,4 +1,4 @@
-# 2e05263bf768ac2d103648868046f2bbfbe93854a8068cf1a1b80efe74fc9ca4
+# 816cbbc064708dcb42a91c6514c2412da5bb4edc60b6546fae1aabdc1d3a3eeb
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -531,16 +531,16 @@ fn line(t, offset) {
     most = 0
     while at < len(t) {
         n += 1
-        k = get2(t, at)
+        k = get4(t, at)
         if k <= offset and k > most { most = k; best = n }
-        at = at + 4 + get2(t, at + 2)
+        at = at + 6 + get2(t, at + 4)
     }
     return best
 }
 fn entry(t, n) {
     at = 0
-    while n > 1 { at = at + 4 + get2(t, at + 2); n -= 1 }
-    return t[at + 4 : at + 4 + get2(t, at + 2)]
+    while n > 1 { at = at + 6 + get2(t, at + 4); n -= 1 }
+    return t[at + 6 : at + 6 + get2(t, at + 4)]
 }
 
 # ---- Commands

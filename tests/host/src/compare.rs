@@ -231,15 +231,15 @@ pub fn machine_code(a: &[String]) {
                 f.push(0xff);
                 f
             };
-            let most = 65534 - 8;
-            for (functions, blocks, middle) in [(256, 253, &[0x10u8][..]), (252, 256, &[3, 255]), (253, 256, &[3, 255]), (252, 257, &[3, 255]), (1, most - 2, &[0x10]), (1, most - 1, &[0x10]), (most / 2, 0, &[0x10]), (256, 0, &[0x86, 1]), (100, 256, &[3, 254]), (100, 255, &[3, 255])] {
+            let most = (1 << 18) - 8;
+            for (functions, blocks, middle) in [(256, 253, &[0x10u8][..]), (252, 256, &[3, 255]), (253, 256, &[3, 255]), (252, 257, &[3, 255]), (1, most - 2, &[0x10]), (1, most - 1, &[0x10]), (most / 2, 0, &[0x10]), (256, 0, &[0x86, 1]), (1032, 253, &[0x10]), (1008, 256, &[3, 255]), (1012, 256, &[3, 255]), (1, 65535 - 9, &[0x10]), (1, 65535 - 10, &[0x10]), (4097, 60, &[3, 59]), (100, 256, &[3, 254]), (100, 255, &[3, 255])] {
                 let f = f(functions, blocks, middle);
                 let want = Program::check(&f, 0, &mut vec![0; 1 << 22]).map_or_else(|e| (e.at as i64) << 8 | e.why as i64, |_| 0);
                 let got = t.code(&f, 0, 0).map_or_else(|e| e, |_| 0);
                 println!("{functions} functions of {blocks} blocks, {} bytes: {want}", f.len());
                 if want != got { println!("DIFFERENT: portable {want}, translator {got}"); exit(1) }
             }
-            println!("{} programs at the edge, no difference", n + 10);
+            println!("{} programs at the edge, no difference", n + 16);
         }
         Some("blocks") => {
             // hh blocks TRANSLATOR.hb [COUNT] [SEED]: the longest blocks the format allows become code that is received.

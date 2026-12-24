@@ -1,7 +1,7 @@
-# 7d8f5e9777e1eea632103485328eb32781938861bca82b76126d1f3c938d6b0b
+# e526ac355c85e177b7b0fa7d5ce94c7e5b651df38e1dbbf630dc12208cc6b910
 # Turns text into a Humboldt program. A second input can hold more text, a library: the program gets of it what it uses.
 # The answer is the length of the program, and the output is the program and then its notes: for each line of
-# the text the offset it led to or 0, u16, its length, u16, and the line. If the text has a mistake, the answer
+# the text the offset it led to or 0, u32, its length, u16, and the line. If the text has a mistake, the answer
 # is minus the line, and the output says what is wrong.
 
 # Words with a meaning. Their place here is their number. Only the first 14 cannot be used as names.
@@ -132,6 +132,8 @@ const OPER = 5
 const FIXED = 16
 # So many functions a program can have, because no call can name more.
 const MOST = 4096
+# And so many bytes.
+const LARGEST = 0x40000
 
 # Operators of two characters: the characters and the number of the pair.
 data PAIRS = "==\x01!=\x02<=\x03>=\x04<<\x05>>\x06..\x07"
@@ -453,9 +455,10 @@ fn program(s, n) {
     k = len(s[SRC])
     s[RAW] = bytes(k * 6 + 64)
     s[FROM] = bytes(k * 24 + 256)
-    s[OUT] = bytes(0x10000)
-    s[OFROM] = bytes(0x40000)
-    s[ITEMS] = bytes(0x10000)
+    # Data is never longer than its text, and has two bytes more for each item. These two grow.
+    s[ITEMS] = bytes(k + 512)
+    s[OUT] = bytes(0x4000)
+    s[OFROM] = bytes(0x10000)
     s[ENDS] = bytes(64)
     s[SAID] = bytes(2048)
     s[STAMP] = 0
@@ -690,7 +693,7 @@ fn item(s, b, same) {
         at = at + 2 + k
         i = i + 1
     }
-    if n > 254 or at + len(b) > 65000 { fail(s, "too much data"); return 0 }
+    if n > 254 { fail(s, "too much data"); return 0 }
     set2(d, at, len(b))
     paste(d, at + 2, b)
     s[IAT] = at + 2 + len(b)
@@ -1726,9 +1729,18 @@ fn longer(size, b) {
     if size > 256 { return 1 + width(b) }
     return size
 }
+fn twice(b) {
+    o = bytes(len(b) * 2)
+    paste(o, 0, b)
+    return o
+}
 fn finished(s, b, from) {
     at = s[OAT]
-    if at > 65000 { fail(s, "the program is too long"); return 0 }
+    if at + 5 > len(s[OUT]) {
+        if at > LARGEST { fail(s, "the program is too long"); return 0 }
+        s[OUT] = twice(s[OUT])
+        s[OFROM] = twice(s[OFROM])
+    }
     paste(s[OUT], at, b)
     set4(s[OFROM], at * 4, from)
     s[OAT] = at + len(b)
@@ -1872,7 +1884,7 @@ fn mistake(s) {
     return 0 - count(t[0 : a], '\n')
 }
 fn finish(s, text, more) {
-    if 8 + s[IAT] + s[OAT] > 65534 { put("the program is too long. Its data takes "); put(figures(s[IAT])); put(" bytes and its code "); put(figures(s[OAT])); return 0 - 1 }
+    if 8 + s[IAT] + s[OAT] > LARGEST { put("the program is too long. Its data takes "); put(figures(s[IAT])); put(" bytes and its code "); put(figures(s[OAT])); return 0 - 1 }
     h = bytes(7)
     set4(h, 0, 0x33304248)
     h[4] = s[POWER]
@@ -1891,18 +1903,18 @@ fn finish(s, text, more) {
 fn notes(s, text, from, base) {
     m = places(s, len(text), from, base)
     at = 0
-    h = bytes(4)
+    h = bytes(6)
     loop {
         e = find(text, '\n', at)
         k = 0
         i = at
         while i < e {
-            n = get2(m, i * 2)
+            n = get4(m, i * 4)
             if n != 0 and (k == 0 or n < k) { k = n }
             i = i + 1
         }
-        set2(h, 0, k)
-        set2(h, 2, e - at)
+        set4(h, 0, k)
+        set2(h, 4, e - at)
         put(h)
         put(text[at : e])
         if e >= len(text) { return 0 }
@@ -1911,11 +1923,11 @@ fn notes(s, text, from, base) {
 }
 # For each place in the text the first instruction from there.
 fn places(s, n, from, base) {
-    m = bytes(n * 2 + 2)
+    m = bytes(n * 4 + 4)
     i = 0
     while i < s[OAT] {
         k = get4(s[OFROM], i * 4) - from
-        if k >= 0 and k < n { if get2(m, k * 2) == 0 { set2(m, k * 2, i + base) } }
+        if k >= 0 and k < n { if get4(m, k * 4) == 0 { set4(m, k * 4, i + base) } }
         i = i + 1
     }
     return m

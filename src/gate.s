@@ -705,11 +705,11 @@ childinput:
     ja    full
 2:  call  input
     jmp   nothing
-# 5: the program file
+# 5: the program file. None is longer than 256 KiB
 childfile:
     mov   edi, 1
     call  bytes
-    cmp   ecx, 0xffff
+    cmp   ecx, 0x40000
     ja    refuse
     mov   edi, FILE
     call  place

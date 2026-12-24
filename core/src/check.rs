@@ -24,15 +24,21 @@ pub fn width(op: u8) -> usize {
 #[derive(Clone, Copy)]
 pub struct Program<'a> {
     pub(crate) file: &'a [u8],
-    code: u16,
-    functions: u16,
+    code: u32,
+    functions: u32,
     map: &'a [u8],
+    /// Bytes for each number in the map: 2, or 4 if the program is too long for that.
+    size: usize,
 }
 
-fn put16(m: &mut [u8], i: usize, v: u16) {
-    if let Some(s) = m.get_mut(i..i + 2) {
-        [s[0], s[1]] = v.to_le_bytes();
+/// Number `i` of the map becomes `v`. The loops run `size` times, so a small number takes two bytes of memory.
+fn set(m: &mut [u8], size: usize, i: usize, v: usize) {
+    if let Some(s) = m.get_mut(i * size..i * size + size) {
+        s.iter_mut().enumerate().for_each(|(k, b)| *b = (v >> (k * 8)) as u8);
     }
+}
+fn get(m: &[u8], size: usize, i: usize) -> usize {
+    m.get(i * size..i * size + size).map_or(0, |s| s.iter().rev().fold(0, |v, b| v << 8 | *b as usize))
 }
 pub(crate) fn get16(m: &[u8], i: usize) -> u16 {
     match m.get(i..i + 2) {
@@ -48,14 +54,14 @@ pub(crate) fn wide(file: &[u8], at: usize) -> (u8, usize) {
     }
 }
 /// The longest program, and the most bytes from one function or block to the next.
-const LONGEST: usize = 0xfffe;
+const LONGEST: usize = 1 << 18;
 const BLOCK: usize = 256;
 
 impl<'a> Program<'a> {
     /// Check `file`. `granted` has a bit for each power the host allows.
     /// The map is written to the start of `room`. The rest of it comes back.
     pub fn check(file: &'a [u8], granted: u8, room: &'a mut [u8]) -> Result<(Self, &'a mut [u8]), Fault> {
-        let no = |why, at: usize| Err(Fault { why, at: at as u16 });
+        let no = |why, at: usize| Err(Fault { why, at: at as u32 });
         if file.len() > LONGEST {
             return no(Stop::Length, 0);
         }
@@ -145,23 +151,24 @@ impl<'a> Program<'a> {
             }
         }
 
-        // Four bytes for each function: where it starts, and the number of blocks before it. Then two for each block:
-        // where it starts. Both numbers fit, because every function and block takes a byte of the file.
-        let base = functions * 4;
-        let size = base + blocks * 2;
-        if size > room.len() {
+        // Two numbers for each function: where it starts, and how many blocks are before it. Then one for each block:
+        // where it starts. All fit, because every function and block takes a byte of the file.
+        let size = if file.len() > 0xffff { 4 } else { 2 };
+        let base = functions * 2;
+        let all = base + blocks;
+        if all * size > room.len() {
             return no(Stop::Room, 0);
         }
-        let (map, rest) = room.split_at_mut(size);
+        let (map, rest) = room.split_at_mut(all * size);
         // Place the functions and blocks.
         let (mut f, mut b, mut at) = (0usize, 0usize, code);
         while let Some(&op) = file.get(at) {
             if op == 0x01 {
-                put16(map, f * 4, at as u16 + 1);
-                put16(map, f * 4 + 2, b as u16);
+                set(map, size, f * 2, at + 1);
+                set(map, size, f * 2 + 1, b);
                 f += 1;
             } else if op == 0x02 {
-                put16(map, base + b * 2, at as u16);
+                set(map, size, base + b, at);
                 b += 1;
             }
             at += width(op).max(1);
@@ -173,27 +180,27 @@ impl<'a> Program<'a> {
             let last = file.get(at + n - 1).copied().unwrap_or(0) as usize;
             match op {
                 0x01 => {
-                    here = base + get16(map, f * 4 + 2) as usize * 2;
+                    here = base + get(map, size, f * 2 + 1);
                     f += 1;
-                    next = if f < functions { base + get16(map, f * 4 + 2) as usize * 2 } else { size };
+                    next = if f < functions { base + get(map, size, f * 2 + 1) } else { all };
                 }
-                0x03 | 0x40..=0x4f | 0xc0..=0xc7 | 0xe0..=0xef if here + last * 2 >= next => return no(Stop::Block, at),
+                0x03 | 0x40..=0x4f | 0xc0..=0xc7 | 0xe0..=0xef if here + last >= next => return no(Stop::Block, at),
                 0xf1 if wide(file, at).1 >= functions => return no(Stop::Function, at),
                 0x60..=0x6f | 0xb0..=0xbf if file.get(at + 1).copied().unwrap_or(0) as usize >= functions => return no(Stop::Function, at),
                 _ => {}
             }
             at += n;
         }
-        let p = Program { file, code: code as u16, functions: functions as u16, map: &*map };
+        let p = Program { file, code: code as u32, functions: functions as u32, map: &*map, size };
         Ok((p, rest))
     }
 
     /// First instruction of function `f`, and the map index of its block 0. A block's entry is the offset of its `bl`.
     pub(crate) fn function(&self, f: usize) -> (usize, usize) {
-        (get16(self.map, f * 4) as usize, self.functions as usize * 4 + get16(self.map, f * 4 + 2) as usize * 2)
+        (get(self.map, self.size, f * 2), self.functions as usize * 2 + get(self.map, self.size, f * 2 + 1))
     }
     pub(crate) fn block(&self, base: usize, n: u8) -> usize {
-        get16(self.map, base + n as usize * 2) as usize
+        get(self.map, self.size, base + n as usize)
     }
     /// Start and length of a data item.
     pub fn data(&self, n: u8) -> Option<(usize, usize)> {
