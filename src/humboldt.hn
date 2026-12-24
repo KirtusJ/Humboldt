@@ -1,4 +1,4 @@
-# 1ddeb99cd4697a9f2f829cb761811070a3524902195d77fecab9785d028935aa
+# c4f0517cf1e5939bff95cfece180b850a2ff418e4ead54cfd1cff983e72ce1a7
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -567,7 +567,7 @@ fn functions(t) {
             k = t[at + 4 + i]
             if k == 0 { break }
             if i > 0 { put(", ") }
-            if k & 15 > 1 { put("bytes") if k > 15 { put(" in ", decimal(1 << (k >> 4)), "s") } if k & 1 { put(", changed") } }
+            if k & 2 { put("bytes") if k & 4 { put(", ", decimal(get2(t, at + 72 + 2 * i)), " elements") } if k > 15 { put(" in ", decimal(1 << (k >> 4)), "s") } if k & 1 { put(", changed") } }
             else { if k & 64 { put("i") } else { put("u") } put(decimal(8 << (k >> 4 & 3))) }
         }
         k = t[at + 7]

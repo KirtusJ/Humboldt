@@ -963,9 +963,11 @@ childknows:
     jmp   number
 
 # 5: for the command one of its arguments. For others such a function, by its name, with up to three values. The table has 80 bytes for
-# each: 4 its place, 3 for the values, 1 for the result, 1 the length of its name and the name. The last one has no name.
+# each: 4 its place, 3 for the values, 1 for the result, 1 the length of its name and the name, up to 63 bytes. At 72, 74 and 76 fixed
+# numbers of elements. The last one has no name.
 # A value: 0 none. 1 a number, and 16 * k more: of 8 * 2^k bits, or with k from 4 on of so many with a sign less 4. 2 bytes to read,
-# 3 bytes to change, and 16 * k more for elements of 2^k bytes. Bytes become two registers, where they are and how many elements.
+# 3 bytes to change, and 16 * k more for elements of 2^k bytes. Bytes become two registers, where they are and how many elements. With 4
+# more there is a fixed number of elements at least, and they become one register.
 # So a function asks for nothing that could be missing.
 guest:
     movabs rcx, PAGE
@@ -1044,19 +1046,25 @@ guestbytes:
     test  edx, eax                      # whole elements, at a multiple of their size
     jnz   beyond
     mov   [r9], rsi
+    add   r9, 8
     mov   eax, r10d
     shr   eax, cl
-    mov   [r9 + 8], rax
-    add   r9, 16
+    test  r8d, 4
+    jz    2f
+    movzx edx, word ptr [rbx + rdi*2 + 70]
+    cmp   eax, edx
+    jb    beyond
+    jmp   3f
+2:  mov   [r9], rax
+    add   r9, 8
+3:
     # What is changed does not lie in another value.
     mov   edx, edi
 2:  dec   edx
     jz    guestnext
     movzx eax, byte ptr [rbx + rdx + 3]
-    mov   ecx, eax
-    and   ecx, 15
-    cmp   ecx, 1
-    je    2b
+    test  al, 2
+    jz    2b
     or    eax, r8d
     test  al, 1
     jz    2b

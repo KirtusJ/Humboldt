@@ -39,22 +39,23 @@ def code(values):
     c, r = bytearray(b'\xb8\x07\0\0\0'), iter(REGISTERS)                      # eax = 7
     step = bytes.fromhex('486bc01f')                                          # rax *= 31
     add = lambda x: bytes([0x48 | x >> 3 << 2, 1, 0xc0 | (x & 7) << 3])       # rax += x
-    for k, w in values:
+    for k, w, fixed in values:
         x = next(r)
         if k == 1: c += step + add(x); continue
-        n = next(r)
+        if k & 4: n = 11; c += b'\x41\xbb' + struct.pack('<I', fixed)          # r11d = as many as it always wants
+        else: n = next(r)
         c += step + add(n) + bytes([0x48 | n >> 3, 0xc1, 0xe0 | n & 7, w])    # rax += n, n <<= w
         turn = bytes([0x44 | x >> 3, 0x0f, 0xb6, 0x10 | x & 7]) + step + add(10)
-        if k == 3: turn += bytes([0x40 | x >> 3, 0xfe, x & 7])                # one more in memory
+        if k & 1: turn += bytes([0x40 | x >> 3, 0xfe, x & 7])                # one more in memory
         turn += bytes([0x48 | x >> 3, 0xff, 0xc0 | x & 7, 0x48 | n >> 3, 0xff, 0xc8 | n & 7])
         c += bytes([0x48 | (n >> 3) * 5, 0x85, 0xc0 | (n & 7) * 9, 0x74, len(turn) + 2]) + turn + bytes([0xeb, 256 - len(turn) - 7])
     return bytes(c + b'\xc3')
 def line(at, values, result, name):
-    v = bytes(k | w << 4 for k, w in values)
-    return struct.pack('<I', at) + v.ljust(3, b'\0') + bytes([result, len(name)]) + name.encode().ljust(71, b'\0')
+    v = bytes(k | w << 4 for k, w, _ in values)
+    return struct.pack('<I', at) + v.ljust(3, b'\0') + bytes([result, len(name)]) + name.encode().ljust(63, b'\0') + struct.pack('<4H', *([n for *_, n in values] + [0] * 4)[:4])
 functions = []
 for i in range(120):
-    v = [(k, R.randrange(8) if k == 1 else R.randrange(4)) for k in (R.choice((1, 2, 3)) for _ in range(R.randrange(4)))]
+    v = [(k, R.randrange(8) if k == 1 else R.randrange(4), R.randrange(9) if k & 4 else 0) for k in (R.choice((1, 2, 3, 6, 7)) for _ in range(R.randrange(4)))]
     functions.append((f'f{i}' if i % 9 else 'long_name_' * 6 + str(i), v, R.choice((0, *(128 | s | b for s in (0, 64) for b in (0, 32, 48, 56)))), code(v)))
 functions += [('lost', [], 128, bytes.fromhex('4d31ff0f0b')),                 # r15 = 0, and an instruction that no processor has
               ('leaves', [], 0, bytes.fromhex('b8ffffffff660f6ee8c3')),       # xmm5 = -1
@@ -92,7 +93,7 @@ def expected(f, given):
     memory = [bytearray(FRESH), bytearray(INPUT)]
     seen = []
     for i in range(3):
-        k, w = values[i] if i < len(values) else (0, 0)
+        k, w, fixed = values[i] if i < len(values) else (0, 0, 0)
         text, v, at, where = given[i] if i < len(given) else ('nil', None, 0, 0)
         if k < 2:
             if (0 if v is None else 1 if isinstance(v, int) else 2) != k: return 32
@@ -101,21 +102,23 @@ def expected(f, given):
             if bits < 64 and not low <= v < high: return 33
             continue
         if v is None or isinstance(v, int): return 32
-        if k == 3 and where: return 41
+        if k & 1 and where: return 41
         n = len(v) if where == 2 else v[1] - v[0]
         if n % (1 << w) or where != 2 and at % (1 << w): return 33
         if where == 2 and w and at_own(n, w): return None
+        if k & 4 and n >> w < fixed: return 33
         for kk, a, b, there in seen:
-            if (kk == 3 or k == 3) and there == where != 2 and at < b and a < at + n: return 33
+            if (kk & 1 or k & 1) and there == where != 2 and at < b and a < at + n: return 33
         seen.append((k, at or 0, (at or 0) + n, where))
     r = 7
-    for (k, w), (text, v, at, where) in zip(values, given):
+    for (k, w, fixed), (text, v, at, where) in zip(values, given):
         if k == 1: r = (r * 31 + v) % MANY; continue
         d = v if where == 2 else memory[where][v[0]:v[1]]
+        if k & 4: d = d[:fixed << w]
         r = (r * 31 + (len(d) >> w)) % MANY
         for j, b in enumerate(d):
             r = (r * 31 + b) % MANY
-            if k == 3: memory[0][v[0] + j] = (b + 1) & 255
+            if k & 1: memory[0][v[0] + j] = (b + 1) & 255
     if result == 0: return b'nil ' + memory[0]
     bits = 64 - (result & 63); r %= 1 << bits
     if result & 64 or bits == 64: r -= (r >> bits - 1) << bits
@@ -130,7 +133,7 @@ def ask(text, *more):
 n = good = 0
 while n < CASES:
     f = R.choice(functions[:120])
-    given = [value(k) for k, w in f[1]]
+    given = [value(min(k, 2)) for k, *_ in f[1]]
     if R.random() < .1: given = given[:-1] if R.random() < .5 else (given + [value(1)])[:3]
     e = expected(f, given)
     if e is None: continue
