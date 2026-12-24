@@ -71,6 +71,11 @@ with tempfile.TemporaryDirectory() as d:
     m = go('run', p, '=y', '--keep', k, status=1); assert 'x' not in m.split('humboldt')[0] and 'outside its limits' in m and 'line 2' in m and content(k) == b'\x08'
     assert go('serve', p, '--keep', k, stdin=b'\n\n') == b'xx' and content(k) == b'\x0a'
     assert go('serve', P + 'words.hb', stdin=b'a b\n') == b'' and go('serve', text('fn main(a) { put(decimal(len(a)), "\\n") }'), stdin=b'a b\n\nc') == b'3\n0\n1\n'
+    # After a line that went wrong the next ones are right, also when the program is no text, and nothing of what was kept is lost.
+    q = text('keep s 8\nfn main(a) {\n    set8(s, 0, get8(s, 0) + 100 / number(a))\n    put(decimal(get8(s, 0)), "\\n")\n}\n', 'share.txt'); go('make', q)
+    for x in (q, d + '/share.hb'):
+        k = d + '/total'; assert go('serve', x, '--keep', k, stdin=b'5\n0\n4\n0\n0\n1\n') == b'20\n45\n145\n' and struct.unpack('<Q', content(k)) == (145,), x
+        os.remove(k)
     # The line is found in the notes beside a program, although the program itself may open no files.
     go('make', text('# a program\nfn main(a) {\n    return a[9]\n}\n', 'noted.txt')); assert 'line 4: return a[9]' in go('run', d + '/noted.hb', '=', status=1)
     os.remove(d + '/noted.hn'); m = go('run', d + '/noted.hb', '=', status=1); assert 'at offset 8: ' in m and 'line' not in m, m

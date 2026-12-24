@@ -1,4 +1,4 @@
-# 1eb0f13deac2f188415b1b9adea8cc9e7ba6e4d9e018442104c866c8c3c798fa
+# f492a3dc35d478015a3f3628c3a333f1a54198a7d37701c61c15624fe6498c21
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -674,15 +674,19 @@ fn serve(o) {
     k = kept(o, p)
     r = translate(p, o[POWERS], 1, len(k) > 0)
     if r != 0 { return complain(p, "refused", r) }
+    c = p[CODE]
     b = bytes(0x1000000)
     v = bytes(16)
     loop {
         l = next(b, v)
         if l == -2 { return wrong("a line is longer than 16 MiB", "") }
         if l < 0 { break }
-        if again(o, p, b[l >> 32 : l & 0xffffffff], k) > 2 { return 1 }
+        e = again(o, p, b[l >> 32 : l & 0xffffffff], k)
+        if e > 2 { return 1 }
         # The code is in its cell now. Without new code the same one runs again.
         p[CODE] = nil
+        # What went wrong may have been said with help of the compiler, which then stands in the cell.
+        if e != 0 { p[CODE] = c }
     }
     if kind(o[KEEP]) != 0 { if wrote(o[KEEP], k) == 0 { return wrong("this file cannot be written: ", o[KEEP]) } }
     return 0

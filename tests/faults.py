@@ -69,6 +69,7 @@ faults = [
     ('line ends inside a text', 'humboldt.hn', "            if c < ' ' { return -1 }\n", '', MESSAGES),
     ('the server does not say which protocol it speaks', 'humboldt.hn', '        string(r, VERSION)\n        say2(r, "],', '        say2(r, "],', MESSAGES),
     ('a large input is read at once', 'humboldt.hn', 'd = host(3, 0, 65536)', 'd = host(3, 0)', COMMAND),
+    ('after a line that went wrong the compiler stands in the cell', 'humboldt.hn', '        if e != 0 { p[CODE] = c }\n', '', COMMAND),
     ('an answer is shown beside no output', 'humboldt.hn', 'if w or len(out) > 0 {', 'if len(out) > 0 {', COMMAND),
     ('output before its steps', '../core/src/machine.rs', '        self.work(if v.kind == INT { 0 } else { v.len() })?;\n        if host.put(if v.kind == INT { &one } else { self.bytes(v)? }) { Ok(()) } else { Err(Stop::Output) }', '        if !host.put(if v.kind == INT { &one } else { self.bytes(v)? }) { return Err(Stop::Output) }\n        self.work(if v.kind == INT { 0 } else { v.len() })', CORE),
     ('a host says it wrote more than there is', '../core/src/machine.rs', 'if n > free || round', 'if round', CORE),

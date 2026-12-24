@@ -10,7 +10,7 @@ These work with `./humboldt` on Linux and `humboldt.exe` on Windows, except `wal
 |---|---|---|
 | `tests/gate.py ./humboldt` | Attacks the gate with machine code that no translator would write, and with programs that misuse their powers | 83 attacks and uses on Linux, 75 on Windows |
 | `tests/wall.py ./humboldt` | What the Linux kernel still allows the process if the gate had a hole. It makes the running process ask for it | 77 requests |
-| `tests/command.py ./humboldt` | Options, powers, folders, state, serving, notes, exit status, and the programs against Python | 2,172 uses on Linux, 2,191 on Windows |
+| `tests/command.py ./humboldt` | Options, powers, folders, state, serving, notes, exit status, and the programs against Python | 2,175 uses on Linux, 2,194 on Windows |
 | `tests/messages.py ./humboldt 40000` | Damaged messages to the tool server. Python's `json` decides what each one still is | 20,026 messages on each system |
 | `tests/mcp_client.py ./humboldt` | The official MCP client (`pip install mcp`) | 16 calls on each system |
 | `tests/text.py ./humboldt 1200 1` | Random programs as Humboldt text and as Python | 626 texts, no difference. The rest needed too many registers |
@@ -49,7 +49,7 @@ These work with `./humboldt` on Linux and `humboldt.exe` on Windows, except `wal
 
 ## The tests themselves
 
-`tests/faults.py` puts one deliberate fault at a time into Humboldt and runs the tests that should notice. All 58 are noticed.
+`tests/faults.py` puts one deliberate fault at a time into Humboldt and runs the tests that should notice. All 59 are noticed.
 
 `tests/faults.py --random COUNT SEED` makes small random changes instead. Many of them change nothing, for example in a shortcut. In two rounds 271 could be made: 229 were noticed, and of the other 42, 13 showed gaps in the tests, which are closed since. The other 29 change nothing that a test can see here.
 
