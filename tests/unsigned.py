@@ -8,7 +8,7 @@ Every pair of numbers near an edge, and COUNT more of every length. The numbers 
 or in the text, and a result takes the place of an operand. Then numbers of 64 to 1024 bits, made of these four."""
 import random, struct
 from common import *
-HH = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else None; N = int(sys.argv[3]) if len(sys.argv) > 3 else 100000; R = random.Random(sys.argv[4] if len(sys.argv) > 4 else '1')
+HH = os.path.abspath(sys.argv[2]) if ''.join(sys.argv[2:3]) else None; N = int(sys.argv[3]) if len(sys.argv) > 3 else 100000; R = random.Random(sys.argv[4] if len(sys.argv) > 4 else '1')
 M = 2**64; n = 0; signed = lambda v: v - M if v >= M // 2 else v
 WANT = [('add64', lambda a, b: (a + b) % M), ('mul64', lambda a, b: a * b % M), ('high64', lambda a, b: a * b >> 64), ('below64', lambda a, b: int(a < b))]
 EDGE = sorted({v % M for k in (0, 1, 8, 31, 32, 33, 62, 63, 64) for d in (-2, -1, 0, 1, 2) for v in (2**k + d,)} | {0xffffffff00000000, 0x5555555555555555, 0xaaaaaaaaaaaaaaaa})

@@ -5,7 +5,7 @@ and wrong numbers of functions.
 usage: tests/many.py HUMBOLDT [HH]        HH is target/release/hh. Without it only machine code runs"""
 import random, re
 from common import *
-HH = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else None; R = random.Random(8); n = 0; M = 0xffffff
+HH = os.path.abspath(sys.argv[2]) if ''.join(sys.argv[2:3]) else None; R = random.Random(8); n = 0; M = 0xffffff
 with tempfile.TemporaryDirectory() as d:
     def made(text): open(d + '/p.txt', 'w', newline='').write(text); run('make', d + '/p.txt'); return open(d + '/p.hb', 'rb').read()
     def both(*inputs, status=0, name='p.hb'):

@@ -8,27 +8,29 @@ These work with `./humboldt` on Linux and `humboldt.exe` on Windows, except `wal
 
 | Test | What it does | Last run |
 |---|---|---|
-| `tests/gate.py ./humboldt` | Attacks the gate with machine code that no translator would write, and with programs that misuse their powers | 83 attacks and uses on Linux, 75 on Windows |
-| `tests/wall.py ./humboldt` | What the Linux kernel still allows the process if the gate had a hole. It makes the running process ask for it | 77 requests |
-| `tests/command.py ./humboldt` | Options, powers, folders, state, serving, notes, exit status, and the programs against Python | 2,172 uses on Linux, 2,191 on Windows |
+| `tests/gate.py ./humboldt` | Attacks the gate with machine code that no translator would write, and with programs that misuse their powers | 91 attacks and uses on Linux, 83 on Windows |
+| `tests/wall.py ./humboldt` | What the Linux kernel still allows the process if the gate had a hole. It makes the running process ask for it, also while the command makes a file that can be run | 94 requests |
+| `tests/command.py ./humboldt` | Options, powers, folders, state, serving, notes, exit status, libraries and their names, `stop`, `--executable`, and the programs against Python | 2,172 uses on Linux, 2,191 on Windows |
 | `tests/messages.py ./humboldt 40000` | Damaged messages to the tool server. Python's `json` decides what each one still is | 20,026 messages on each system |
 | `tests/mcp_client.py ./humboldt` | The official MCP client (`pip install mcp`) | 16 calls on each system |
-| `tests/text.py ./humboldt 1200 1` | Random programs as Humboldt text and as Python | 626 texts, no difference. The rest needed too many registers |
+| `tests/text.py ./humboldt 1200 1` | Random programs as Humboldt text and as Python | 898 texts, no difference. The rest needed too many registers |
+| `tests/unsigned.py ./humboldt target/release/hh 1000000 7` | `add64`, `mul64`, `high64` and `below64` against Python's numbers: edges, random ones, and numbers of up to 1,024 bits made of them. By machine code and the portable machine | 1,001,600 pairs in 11 programs, no difference |
+| `tests/many.py ./humboldt target/release/hh` | Programs with up to 4,096 functions and of up to 256 KiB, and wrong numbers of functions, by both | 128 runs, no difference |
 
 ## The formats
 
 | Test | What it compares | Last run |
 |---|---|---|
-| `cargo test --release` | Rules of the portable machine. Random programs, with every reference checked before every instruction | 13 tests, 200,000 programs. `ROUNDS=4000000` for more |
+| `cargo test --release` | Rules of the portable machine. Random programs, with every reference checked before every instruction | 15 tests, 200,000 programs. `ROUNDS=4000000` for more |
 | `hh fuzz src/x64.hb 3000000 101` | The portable machine and translated machine code: output, state, steps, reason and offset | 3,000,000 programs, no difference |
-| `hh matrix src/x64.hb dump.hb`, after `humboldt make tests/host/dump.txt dump.hb` | The same for every instruction with 39 values for each operand | 1,287,702 cases, no difference |
-| `hh edge src/x64.hb` | Both checkers on blocks of about 256 bytes and on the largest programs | 100 programs, no difference |
+| `hh matrix src/x64.hb dump.hb`, after `humboldt make tests/host/dump.txt dump.hb` | The same for every instruction with 40 values for each operand | 1,421,600 cases, no difference |
+| `hh edge src/x64.hb` | Both checkers on blocks of about 256 bytes, on the largest programs, and on right and wrong operands of the instructions from `80`, `a0` and `f0` on | 86,122 programs, no difference |
 | `tests/second.py compare target/release/hh 60000 1` | The portable machine and a second implementation in Python | 60,000 programs, no difference |
-| `hh receivers src/x64.hb src/eh02.hb 5000000 102` | The two receivers on altered machine code. What they accept is run | 5,000,000 images, no difference. 1,558,937 accepted and run |
+| `hh receivers src/x64.hb src/eh02.hb 3000000 102` | The two receivers on altered machine code. What they accept is run | 3,000,000 images, no difference. 932,135 accepted and run |
 | `hh ways src/x64.hb src/eh02.hb 20000` | How far code runs without counting, by both receivers and a third method | 20,000 images, no difference |
 | `hh blocks src/x64.hb 20000` | The longest blocks that exist become code that is received | 20,000 programs, all received |
 | `tests/forms.py target/release/hh` | Every combination of prefix, operation and operands, by both receivers and Capstone (`pip install capstone`) | 89,653,248 combinations, no difference |
-| `hh texts src/x64.hb src/make.hb 700000 11 programs/*.hn src/*.hn` | The compiler on damaged texts. It must name a line or give a program the checker accepts | 2,100,000 texts in three runs, no failure |
+| `hh texts src/x64.hb src/make.hb 700000 11 programs/*.hn src/*.hn` | The compiler on damaged texts. It must name a line or give a program the checker accepts | 800,000 texts in two runs, no failure |
 
 ## The build
 
