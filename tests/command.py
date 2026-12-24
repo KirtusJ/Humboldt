@@ -99,6 +99,10 @@ with tempfile.TemporaryDirectory() as d:
     text('data UNUSED = "nobody asks for this"\nconst K = 5\nfn twice(n) { return n * 2 }\nfn never() { return twice(1) }\n', 'lib.txt'); u = text('use lib\nfn main() { return twice(K) }\n', 'u.txt')
     assert go('run', u) == b'10\n' and go('make', u) and len(content(d + '/u.hb')) < 40 and go('show', d + '/u.hb').startswith(b'# ' + hashlib.sha256(content(d + '/u.hb')).hexdigest().encode())
     text('const K = 5\nfn twice(n) { return n * qq }\n', 'lib.txt'); assert 'in library lib, line 2: fn twice' in go('run', u, status=2)
+    # One of its functions can be much longer than the text that uses it.
+    text('fn big(a) {\n x = len(a)\n' + ' x = x * 3 & 0xffff\n' * 3000 + ' return x }\n', 'lib.txt'); x = 3
+    for _ in range(3000): x = x * 3 & 0xffff
+    assert go('run', text('use lib\nfn main(a) { return big(a) }'), '=abc') == b'%d\n' % x
     # A library that is missing is a mistake even if nothing is used of it. One can use others, also in a circle.
     for t in ('fn main() { return other() }', 'fn main() { return 1 }'): assert 'cannot be read: nolib' in go('run', text('use nolib\n' + t, 'v.txt'), status=2)
     text('# first\nuse two, three\nfn one(n) { return two(n) + 1 }\n', 'one.txt'); text('use one\nfn two(n) { return three(n) * 2 }\nfn back(n) { return one(n) }', 'two.txt'); text('\nfn three(n) { return n + 7 }\nfn wrong(n) {\n return m }\n', 'three.txt')

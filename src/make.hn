@@ -1,4 +1,4 @@
-# 3b911500b28a5b23633a0ed22e93872456dd3db7809d3bfa074b6d5ea717a3d5
+# b7abf019d77d5866a3f5ae0b197be7d5e706356e80633c26b94e08f3606bb414
 # Turns text into a Humboldt program. A second input can hold more text, a library: the program gets of it what it uses.
 # The answer is the length of the program, and the output is the program and then its notes: for each line of
 # the text the offset it led to or 0, u16, its length, u16, and the line. If the text has a mistake, the answer
@@ -445,8 +445,10 @@ fn part(s, y, i) { return s[SYM][y * 24 + i] }
 # ---- The text as a whole
 
 fn program(s, n) {
-    s[RAW] = bytes(n * 6 + 64)
-    s[FROM] = bytes(n * 24 + 256)
+    # A function can fill the text, or a library beside it.
+    k = len(s[SRC])
+    s[RAW] = bytes(k * 6 + 64)
+    s[FROM] = bytes(k * 24 + 256)
     s[OUT] = bytes(0x10000)
     s[OFROM] = bytes(0x40000)
     s[ITEMS] = bytes(0x10000)
