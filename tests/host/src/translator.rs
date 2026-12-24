@@ -19,7 +19,7 @@ impl Translator {
         use crate::native::End;
         let keep = f.get(5).map_or(0, |k| (*k > 0) as u8);
         let m = self.1.as_mut().unwrap();
-        match m.run(&self.0, &[f, &[powers, inputs, keep]], &[], 1 << 25, 1500, 1 << 30, 1 << 24).0 {
+        match m.run(&self.0, &[f, &[powers, inputs, keep]], &[], 1 << 25, 4000, 1 << 30, 1 << 24).0 {
             End::Returned(v, 1) => Err(v as i64),
             End::Returned(..) => Ok(m.output().to_vec()),
             _ => panic!("the translator stopped for {} bytes: {}", f.len(), &hex(f)[..(f.len() * 2).min(2000)]),
@@ -30,7 +30,7 @@ impl Translator {
         let mut room = vec![0; 1 << 17];
         let (p, _) = Program::check(&self.0, 0, &mut room).expect("the translator is refused");
         let keep = f.get(5).map_or(0, |k| (*k > 0) as u8);
-        let (mut memory, mut frames, mut h) = (vec![0; 1 << 26], vec![FRAME; 1500], Large(vec![]));
+        let (mut memory, mut frames, mut h) = (vec![0; 1 << 26], vec![FRAME; 4000], Large(vec![]));
         match run(&p, &[f, &[powers, inputs, keep]], &mut [], &mut frames, &mut memory, 1 << 30, &mut h) {
             Ok(d) => d.answer.map_or(Ok(h.0), Err),
             Err(e) => panic!("the translator stopped: {e:?}"),

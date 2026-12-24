@@ -16,7 +16,7 @@ def width(b):
     if b == 3 or 0x20 <= b < 0x30 or 0x50 <= b < 0x60 or 0x80 <= b < 0x89: return 2
     if 0x30 <= b < 0x50 or 0x90 <= b < 0xad or 0xb0 <= b < 0xc8 or 0xd0 <= b < 0xd5 or 0xe0 <= b < 0xf0: return 3
     if 0x60 <= b < 0x70: return 4
-    if 0x70 <= b < 0x80 or b == 0xf0: return 5
+    if 0x70 <= b < 0x80 or b in (0xf0, 0xf1): return 5
     return 0
 
 
@@ -61,7 +61,7 @@ def check(f, granted=5):
         while at < end:
             b, n = f[at], width(f[at])
             if (b == 3 or b >> 4 in (4, 12, 14)) and f[at + n - 1] >= len(blocks): raise Stop(6, at)
-            if b >> 4 in (6, 11) and f[at + 1] >= len(fns): raise Stop(7, at)
+            if b >> 4 in (6, 11) and f[at + 1] >= len(fns) or b == 0xf1 and (f[at + 1] % 16 * 256 + f[at + 2]) >= len(fns): raise Stop(7, at)
             at += n
     return data, fns
 
@@ -216,8 +216,9 @@ class Machine:
             elif b == 0xa7:
                 o, j, v = obj(x), num(y), num(c >> 4); own(o); w = c & 7 or 8; inside(o.n, j, w)
                 s.mem[o.at + j:o.at + j + w] = (v & (1 << 8 * w) - 1).to_bytes(w, "big" if c & 15 > 8 else "little")
-            elif h in (6, 11):
-                back = s.at; v = s.call(a, [r[k] for z in i[2:] for k in (z >> 4, z & 15)] + [None] * (12 if h == 6 else 14)); r[q] = v; s.at = back
+            elif h in (6, 11) or b == 0xf1:
+                g, to, args = (y << 8 | c, x, i[3:]) if h == 15 else (a, q, i[2:])
+                back = s.at; v = s.call(g, [r[k] for z in args for k in (z >> 4, z & 15)] + [None] * (16 - 2 * len(args))); r[to] = v; s.at = back
             elif b in (0xc0, 0xc1):
                 if num(x) < num(y) + (b & 1): go = c
             elif b in (0xc6, 0xc7):

@@ -1,4 +1,4 @@
-# 82fc7799841cce21718bd92a5f876e997bfaeaeecd30011a5bbe5adbb7ae689a
+# dc49deea64d49a4885e7f24d03990fc430c25b6ebfded5c95f86b5d74b9b5ed2
 # Translates a Humboldt program to Emperor machine code (EH02). Nothing has to trust this program:
 # a receiver checks what it writes.
 # Input 0 is the program. Input 1 holds the powers granted, the number of inputs and 1 if state is kept.
@@ -80,7 +80,7 @@ const P = 8         # jumps to blocks not yet placed: position u32, block u32
 const Q = 9         # failures: position u32, offset * 256 + reason u32
 const R = 10        # calls: position u32, function u32
 const D = 11        # 4 bytes for each offset of the program: change of loop depth there
-const T = 12        # for each first byte the length of the instruction, 8 more if it names a block, 16 if nothing follows it
+const T = 12        # for each first byte the length of the instruction, 8 more if it names a block, 16 if nothing follows it, 32 if it calls
 const N = 13        # 2 bytes for each first byte: what it needs. See NEED
 const U = 14        # 4 bytes for each offset: registers read there, and in the high half those whose kind is not certain
 const L = 15        # 4 bytes for each offset: registers and kinds something later still needs
@@ -114,6 +114,7 @@ const COUNT = 56    # functions
 const BLOCKS = 60
 const HOME = 64     # for each register its machine register, or 255
 const GRANT = 80
+const DEEP = 84     # functions being followed inside each other
 
 const RANGE = 33
 const STEPS = 36
@@ -133,7 +134,7 @@ const FRAME = 216
 
 # Lengths of instructions by the high half of the first byte, and the greatest low half.
 data WIDTH = 02 01 02 03 03 02 04 05 02 03 03 03 03 03 03 05
-data MOST  = 03 0f 0f 0f 0f 0f 0f 0f 08 0f 0c 0f 07 04 0f 00
+data MOST  = 03 0f 0f 0f 0f 0f 0f 0f 08 0f 0c 0f 07 04 0f 01
 # Kinds each instruction needs in x, y, z and then what x becomes.
 # By the high half, then 80 to 88, a0 to ac, c0 to c7, 9f.
 data NEED = 00 00 00 00 00 20 00 20 0e 00 00 40 00 00 00 20 00 00 20 22 00 00 00 00 00 00 20 20 0e 00 00 00
@@ -216,6 +217,7 @@ fn tables(g) {
         # the last byte of these names a block
         if b == 3 or h == 4 or h == 12 or h == 14 { w = w | 8 }
         if b == 3 or h == 1 or b == 0x86 or b == 0x88 { w = w | 16 }
+        if h == 6 or h == 11 or b == 0xf1 { w = w | 32 }
         t[b] = w
         if h == 8 { h = b - 0x70 }
         else if h == 10 { h = b - 0x87 }
@@ -281,10 +283,9 @@ fn measure(g, at) {
         } else if fns == 0 { return at << 8 | 5 }
         else if b == 2 { blocks = blocks + 1; since = at }
         else if closed and at != start { return at << 8 | 10 }
-        e = operand(f, at)
-        if e != 0 { return at << 8 | e }
+        if b > 0x4f { e = operand(f, at); if e != 0 { return at << 8 | e } }
         if at + n > since + 256 { return at << 8 | 12 }
-        closed = w >> 4
+        closed = w >> 4 & 1
         at = at + n
     }
 }
@@ -292,7 +293,6 @@ fn measure(g, at) {
 fn operand(f, at) {
     b = f[at]
     h = b >> 4
-    if h < 5 { return 0 }
     if h == 9 or b >= 0xa0 and b < 0xa4 or b == 0xa5 or h == 10 and b > 0xa8 { if f[at + 2] > 15 { return 4 } }
     if b == 0x87 or b == 0x88 { if f[at + 1] > 31 { return 4 } }
     if b == 0x85 and f[at + 1] > 15 or (b == 0xc4 or b == 0xc5) and f[at + 1] & 15 != 0 { return 4 }
@@ -342,12 +342,11 @@ fn resolve(g, at) {
     here = 0
     while f[at] != 255 {
         b = f[at]
-        n = g[T][b]
-        w = n & 8
-        n = n & 7
+        w = g[T][b]
+        n = w & 7
         k = f[at + n - 1]
         if b == 1 { here = i; i = i + 16 }
-        else if w != 0 {
+        else if w & 8 != 0 {
             k = k + get2(t, here + 2)
             if k >= get2(t, here + 18) { return at << 8 | 6 }
             k = get2(o, k * 2)
@@ -356,7 +355,7 @@ fn resolve(g, at) {
                 set4(d, k * 4, get4(d, k * 4) + 1)
                 set4(d, (at + n) * 4, get4(d, (at + n) * 4) + 0xffffffff)
             }
-        } else if b >> 4 == 11 or b >> 4 == 6 { if f[at + 1] >= get4(g[V], COUNT) { return at << 8 | 7 } }
+        } else if w & 32 != 0 { if callee(f, at) >= get4(g[V], COUNT) { return at << 8 | 7 } }
         at = at + n
     }
     g[D] = d
@@ -455,7 +454,7 @@ fn flow(g, i) {
                 live = live & ((k << 16 | k) ^ 0xffffffff)
                 k = get4(u, at * 4)
                 # a call needs what the function needs
-                if b >> 4 == 11 or b >> 4 == 6 { k = k & taken(f, at, get4(g[F], f[at + 1] * 16 + NEEDS)) }
+                if w & 32 != 0 { k = k & taken(f, at, get4(g[F], callee(f, at) * 16 + NEEDS)) }
                 live = live | k
             }
         }
@@ -466,13 +465,20 @@ fn flow(g, i) {
     return 1
 }
 
-# How many values the call at this place hands over, and the register of value i.
-fn handed(f, at) { return (f[at] < 0x70) * 2 + 2 }
+# The function the call at this place names.
+fn callee(f, at) {
+    if f[at] == 0xf1 { return (f[at + 1] & 15) << 8 | f[at + 2] }
+    return f[at + 1]
+}
+# How many values a call with this first byte hands over. And the register of value i, where they lie from at + 2 on. Behind
+# f1 and f0 that is a byte later.
+fn handed(b) { return (b >> 4 != 11) * 2 + 2 }
 fn handing(f, at, i) { return f[at + 2 + (i >> 1)] >> (~i & 1) * 4 & 15 }
 # The registers of a call, and those whose kind matters, if the function needs m of its values.
 fn taken(f, at, m) {
     k = 0
-    i = handed(f, at)
+    i = handed(f[at])
+    if f[at] == 0xf1 { at = at + 1 }
     while i > 0 {
         i = i - 1
         k = k | (m >> i & 0x10001) << handing(f, at, i)
@@ -501,7 +507,9 @@ fn operands(g, b, at) {
     if h == 11 or h == 6 or h == 15 {
         # Values of a call can have any kind. A power gets no list.
         t = 15
-        if h == 15 { t = 7; k = a & 15; at = at + 1 } else { k = handed(f, at) }
+        k = handed(b)
+        if h == 15 { at = at + 1 }
+        if b == 0xf0 { t = 7; k = a & 15 }
         i = 0
         while i < k { see(g, handing(f, at, i), t); i = i + 1 }
         return 0
@@ -585,14 +593,20 @@ fn after(g, b, at) {
         if b == 3 { set8(v, NOW, 0) }
         return 0
     }
+    w = k
     k = get2(g[N], b * 2) >> 12
-    if b == 0x80 { k = get8(v, NOW) >> (a & 15) * 4 & 15 }
-    if b == 0xa0 or b == 0xa8 { if get8(v, NOW) >> (a & 15) * 4 & 8 != 0 { k = 15 } }
-    if b == 0xa1 { if get8(v, NOW) >> x * 4 & 15 != 4 { if get8(v, NOW) >> f[at + 2] * 4 & 12 != 0 { set4(v, PINS, 1) } } }
-    if b == 0x82 or b == 0x83 or h == 15 { gives(g, MAKES, 1) }
-    if h == 15 { k = 7 }
-    if h == 11 or h == 6 { x = b & 15; k = invoke(g, a); if k == 0 { set8(v, NOW, 0); return 0 } }
-    if h < 8 { x = b & 15 }
+    if h == 10 {
+        if b == 0xa0 or b == 0xa8 { if get8(v, NOW) >> (a & 15) * 4 & 8 != 0 { k = 15 } }
+        if b == 0xa1 { if get8(v, NOW) >> x * 4 & 15 != 4 { if get8(v, NOW) >> f[at + 2] * 4 & 12 != 0 { set4(v, PINS, 1) } } }
+    } else if h == 8 {
+        if b == 0x80 { k = get8(v, NOW) >> (a & 15) * 4 & 15 }
+        if b == 0x82 or b == 0x83 { gives(g, MAKES, 1) }
+    } else if w & 32 != 0 {
+        if b != 0xf1 { x = b & 15 }
+        k = invoke(g, callee(f, at))
+        if k == 0 { set8(v, NOW, 0); return 0 }
+    } else if h < 8 { x = b & 15 }
+    else if b == 0xf0 { k = 7; gives(g, MAKES, 1) }
     if k != 0 { become(g, x, k) }
 }
 
@@ -615,12 +629,14 @@ fn invoke(g, i) {
     now = get8(v, NOW)
     at = get4(v, AT)
     k = 0x1111111111111111
-    n = handed(f, at)
+    n = handed(f[at])
+    if f[at] == 0xf1 { at = at + 1 }
     while n > 0 { n = n - 1; k = k ^ ((now >> handing(f, at, n) * 4 & 15) ^ 1) << n * 4 }
     old = get8(g[E], i * 8)
     if k | old != old {
         set8(g[E], i * 8, k | old)
-        if t[i * 16 + BUSY] == 1 { set4(v, AGAIN, 1) }
+        # Each function on the way costs this program five calls, and it has 4000. Behind 700 another round goes on.
+        if t[i * 16 + BUSY] == 1 or get4(v, DEEP) > 700 { set4(v, AGAIN, 1) }
         else { apart(g, i); set8(v, NOW, now) }
     }
     t[i * 16 + SEEN] = 1
@@ -635,7 +651,9 @@ fn apart(g, i) {
     here = get4(v, FN)
     base = get4(v, BASE)
     changed = get4(v, CHANGED)
+    set4(v, DEEP, get4(v, DEEP) + 1)
     solve(g, i)
+    set4(v, DEEP, get4(v, DEEP) - 1)
     set4(v, AT, at)
     set4(v, FN, here)
     set4(v, BASE, base)
@@ -985,7 +1003,8 @@ fn translate(g, b, at) {
     r = f[at + 2]
     if h == 4 or h == 12 or h == 14 { branch(g, b, a, r); return 0 }
     if h == 10 and b < 0xa9 { objects(g, b, a, r); return 0 }
-    if h == 15 { power(g, a, r, at + 1); return 0 }
+    if b == 0xf0 { power(g, a, r, at + 1); return 0 }
+    if b == 0xf1 { calls(g, a >> 4, callee(f, at), at); return 0 }
     if b == 0x9f { same(g, a >> 4, a & 15, r) }
     else if h == 9 { arithmetic(g, b, a, r) }
     else if h == 10 { unsigned(g, b, a, r) }
@@ -1481,7 +1500,8 @@ fn store(g, r, d) {
 fn calls(g, x, i, at) {
     f = g[FILE]
     m = get4(g[F], i * 16 + NEEDS)
-    n = handed(f, at)
+    n = handed(f[at])
+    if f[at] == 0xf1 { at = at + 1 }
     k = 0
     while k < 4 {
         if k < n {

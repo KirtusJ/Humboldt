@@ -78,8 +78,13 @@ pub fn program(r: &mut Random) -> Vec<u8> {
                         let (x, g, few) = (any(r), r.of(functions) as u8, r.of(2) == 0);
                         let mut v = [0; 4].map(|_| if r.of(3) == 0 { k.like(r, 4) } else { any(r) });
                         if r.of(4) == 0 { v[1] = v[0] }
-                        f.extend([if few { 0xb0 } else { 0x60 } | x, g, v[0] << 4 | v[1]]);
-                        if !few { f.push(v[2] << 4 | v[3]) }
+                        if r.of(4) == 0 {
+                            // The call for functions with large numbers takes small ones too, and here now and then a wrong one.
+                            f.extend([0xf1, x << 4 | (r.of(300) == 0) as u8, g, v[0] << 4 | v[1], v[2] << 4 | v[3]]);
+                        } else {
+                            f.extend([if few { 0xb0 } else { 0x60 } | x, g, v[0] << 4 | v[1]]);
+                            if !few { f.push(v[2] << 4 | v[3]) }
+                        }
                         k.0[x as usize] = r.of(4) as u8;
                     }
                     25 => { let o = 0xd0 | r.of(5) as u8; let v = r.of(9) as u8; f.extend([o, to(r, &mut k, 1) << 4 | i, v]) }
@@ -197,7 +202,8 @@ pub fn nested(r: &mut Random) -> Vec<u8> {
                     // Making one value can have replaced another.
                     for (v, want) in v.iter_mut().zip(s) { if k[*v as usize] != want { *v = fresh(r, &mut f, &mut k, want) } }
                     let x = 2 + r.of(11) as u8;
-                    f.extend([0x60 | x, g, v[0] << 4 | v[1], v[2] << 4 | v[3]]);
+                    if r.of(3) == 0 { f.extend([0xf1, x << 4, g]) } else { f.extend([0x60 | x, g]) }
+                    f.extend([v[0] << 4 | v[1], v[2] << 4 | v[3]]);
                     k[x as usize] = s[4];
                 }
                 8 => if let Some(o) = of(r, &k, 3) { f.extend([0xa8, 0xe0 | o, 0, 0x84, 0xee, 0x85, 14]) }

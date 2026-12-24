@@ -4,8 +4,8 @@
 //! objects are placed one after another in memory the caller supplies. There is
 //! no collector: what a function makes is released when it returns.
 
-use crate::check::get16;
-use crate::{Fault, Program, Stop, INPUTS, REGISTERS};
+use crate::check::{get16, wide};
+use crate::{width, Fault, Program, Stop, INPUTS, REGISTERS};
 
 const NIL: u8 = 0;
 const INT: u8 = 1;
@@ -85,12 +85,11 @@ pub struct Frame {
     kinds: [u8; REGISTERS],
     /// Where this function's own objects start.
     base: u32,
-    /// Return address, function, and the caller's register for the result.
+    /// Return address, and the function, times 16, with the caller's register for the result.
     back: u16,
-    function: u8,
-    into: u8,
+    function: u16,
 }
-pub const FRAME: Frame = Frame { words: [0; REGISTERS], kinds: [NIL; REGISTERS], base: 0, back: 0, function: 0, into: 0 };
+pub const FRAME: Frame = Frame { words: [0; REGISTERS], kinds: [NIL; REGISTERS], base: 0, back: 0, function: 0 };
 
 /// Copy `s` into `m` at `to`. Unlike `copy_from_slice` it has no way to panic, and compiles to the same code.
 fn copy(m: &mut [u8], to: usize, s: &[u8]) -> Result<(), Stop> {
@@ -279,7 +278,7 @@ impl Machine<'_> {
     }
     /// Leave the current function. Keep only what can still be reached. `None` ends the program.
     fn leave(&mut self, mut v: Value) -> Result<Option<usize>, Stop> {
-        let (base, back, into) = (self.now.base, self.now.back, self.now.into);
+        let (base, back, into) = (self.now.base, self.now.back, self.now.function as u8 & 15);
         if v.is_object() {
             self.spend(1)?;
         }
@@ -306,7 +305,7 @@ impl Machine<'_> {
         Ok(Some(back as usize))
     }
     /// Call a function with up to four values, four bits for the register of each. `x` gets the result.
-    fn enter(&mut self, x: u8, function: u8, back: usize, values: &[u8]) -> Result<(), Stop> {
+    fn enter(&mut self, x: u8, function: usize, back: usize, values: &[u8]) -> Result<(), Stop> {
         self.spend(1)?;
         if self.depth + 1 >= self.frames.len() {
             return Err(Stop::Depth);
@@ -317,7 +316,7 @@ impl Machine<'_> {
             g.set(i, self.now.get(v >> 4));
             g.set(i + 1, self.now.get(v & 15));
         }
-        (g.base, g.back, g.function, g.into) = (self.top, back as u16, function, x);
+        (g.base, g.back, g.function) = (self.top, back as u16, (function as u16) << 4 | x as u16);
         self.depth += 1;
         self.now = g;
         Ok(())
@@ -424,11 +423,13 @@ impl Machine<'_> {
                     self.now.set(r, object(BYTES, s as u32, n as u32));
                     pc += 2;
                 }
-                6 | 11 => {
-                    let (start, first) = p.function(a as usize);
-                    let n = if op < 0x70 { 4 } else { 3 };
-                    let values = self.file.get(pc + 2..pc + n).ok_or(fail(Stop::Operand))?;
-                    self.enter(r, a, pc + n, values).map_err(|why| Fault { why, at: start as u16 - 1 })?;
+                6 | 11 | 15 if op != 0xf0 => {
+                    // Four values or two, or four behind a function with a large number.
+                    let (from, n) = (if op == 0xf1 { 3 } else { 2 }, width(op));
+                    let (into, function) = if op == 0xf1 { wide(self.file, pc) } else { (r, a as usize) };
+                    let (start, first) = p.function(function);
+                    let values = self.file.get(pc + from..pc + n).ok_or(fail(Stop::Operand))?;
+                    self.enter(into, function, pc + n, values).map_err(|why| Fault { why, at: start as u16 - 1 })?;
                     (pc, blocks) = (start, first);
                 }
                 7 => {
@@ -526,7 +527,7 @@ impl Machine<'_> {
                 match self.leave(v).map_err(fail)? {
                     Some(back) => {
                         pc = back;
-                        blocks = p.function(self.now.function as usize).1;
+                        blocks = p.function(self.now.function as usize >> 4).1;
                     }
                     None => {
                         if v.is_object() {

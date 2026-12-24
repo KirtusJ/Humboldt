@@ -262,6 +262,7 @@ pub fn blocks(t: &mut Translator, count: u64, seed: u64) {
                     0xc4 | 0xc5 => f.extend([i << 4, n]),
                     0xc6 | 0xc7 => f.extend([i << 4 | n, n]),
                     0xd0..=0xd4 => f.extend([to << 4 | i, n]),
+                    0xf1 => f.extend([to << 4, 1, any << 4 | too, s << 4 | i]),
                     0xf0 => f.extend([to << 4 | n % 5, n % 8, any << 4 | s, i << 4 | too]),
                     _ => (1..width(b)).for_each(|_| f.push(n)),
                 }

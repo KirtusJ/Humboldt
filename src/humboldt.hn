@@ -1,4 +1,4 @@
-# da8a8214854e202f9a716f7872b3549a3fadf48fe22d4529dd8e73cfb1b37e59
+# 2e05263bf768ac2d103648868046f2bbfbe93854a8068cf1a1b80efe74fc9ca4
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -376,7 +376,7 @@ fn notesname(n) {
 
 # Runs the compiler. PROGRAM becomes the program, or 0 if there is a mistake. Then LINES says where and what.
 fn compile(p) {
-    cell(0x20000000, 1 << 40, 0)
+    cell(0x20000000, 1 << 40, 0, 1000)
     host(6, 0, p[TEXT])
     if kind(p[MORE]) == 2 { host(6, 1, p[MORE]) }
     r = host(6, START, COMPILER)
@@ -400,11 +400,11 @@ fn mistake(p) {
     say(p[LINES])
     say("\n")
 }
-# The next cell with fresh memory.
-fn cell(memory, steps, powers) {
+# The next cell with fresh memory, and so many calls inside calls.
+fn cell(memory, steps, powers, depth) {
     l = bytes(40)
     set8(l, 0, memory)
-    set8(l, 8, 1000)
+    set8(l, 8, depth)
     set8(l, 16, 0x1ffffff0)
     set8(l, 24, steps)
     set8(l, 32, powers)
@@ -417,7 +417,7 @@ fn translate(p, powers, inputs, keeps) {
     s[0] = powers
     s[1] = inputs
     s[2] = keeps
-    cell(0x40000000, 1 << 40, 0)
+    cell(0x40000000, 1 << 40, 0, 4000)
     host(6, 0, p[PROGRAM])
     host(6, 1, s)
     if host(6, START, TRANSLATOR) != 0 { return 37 }
@@ -429,7 +429,7 @@ fn translate(p, powers, inputs, keeps) {
 
 # Starts a program. x holds its inputs, y its kept state. Returns how it ended.
 fn launch(o, p, x, y) {
-    cell(o[MEMORY], o[STEPS], o[POWERS])
+    cell(o[MEMORY], o[STEPS], o[POWERS], 1000)
     if kind(o[READING]) != 0 { if kind(host(6, FOLDER, o[READING], 0)) == 0 { wrong("this is not a folder: ", o[READING]); return REFUSED } }
     if kind(o[WRITING]) != 0 { if kind(host(6, FOLDER, o[WRITING], 1)) == 0 { wrong("this is not a folder: ", o[WRITING]); return REFUSED } }
     # A file that is there already becomes executable now, because behind the second wall nobody can do that any more.
@@ -680,7 +680,7 @@ fn show(o) {
     return 0
 }
 fn listed(p) {
-    cell(0x10000000, 1 << 40, 0)
+    cell(0x10000000, 1 << 40, 0, 1000)
     host(6, 0, p[PROGRAM])
     if kind(p[LINES]) == 2 { host(6, 1, p[LINES]) }
     if host(6, START, 2) != 0 { return "this program cannot be shown" }
@@ -836,6 +836,7 @@ fn instruction(f, at) {
     if h == 12 { w = nth(COMPARE, b & 15) }
     if h == 13 { w = nth(NUMBERS, b & 15) }
     if b == 3 { w = "jmp" }
+    if b == 0xf1 { w = "callw" }
     if b == 0x85 { form = 10 }
     if b == 0x86 { form = 3 }
     if b == 0xa4 { form = 7 }
@@ -845,6 +846,7 @@ fn instruction(f, at) {
     put(w)
     a = f[at + 1]
     if h == 8 and b > 0x86 { digits(a >> 4); register(a); return 0 }
+    if b == 0xf1 { register(a >> 4); digits((a & 15) << 8 | f[at + 2]); both(f[at + 3]); both(f[at + 4]); return 0 }
     if form == 3 { if b == 0x86 { a = (a ^ 128) - 128 } digits(a); return 0 }
     if form == 10 { register(a); return 0 }
     if form < 5 or form > 10 and form < 14 {

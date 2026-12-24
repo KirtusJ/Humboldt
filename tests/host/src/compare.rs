@@ -211,7 +211,7 @@ pub fn machine_code(a: &[String]) {
             }
             // Every operand of the instructions on objects and of the newer ones, right and wrong, and each of them cut off.
             let mut n = 90;
-            for b in (0x80..=0x8fu8).chain(0xa0..=0xaf) {
+            for b in (0x80..=0x8fu8).chain(0xa0..=0xaf).chain(0xf0..=0xff) {
                 for a in 0..=255 {
                     for end in [&[0u8, 0x86, 0, 0xff][..], &[15, 0x86, 0, 0xff], &[16, 0x86, 0, 0xff], &[0x82, 2, 0x86, 0, 0xff], &[2, 0x86, 0, 0xff], &[0xff], &[]] {
                         let mut f = b"HB03\0\0\0\x01".to_vec();

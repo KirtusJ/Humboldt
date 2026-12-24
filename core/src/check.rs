@@ -15,7 +15,7 @@ pub fn width(op: u8) -> usize {
         0x03 | 0x20..=0x2f | 0x50..=0x5f | 0x80..=0x88 => 2,
         0x30..=0x4f | 0x90..=0xac | 0xb0..=0xc7 | 0xd0..=0xd4 | 0xe0..=0xef => 3,
         0x60..=0x6f => 4,
-        0x70..=0x7f | 0xf0 => 5,
+        0x70..=0x7f | 0xf0 | 0xf1 => 5,
         _ => 0,
     }
 }
@@ -38,6 +38,13 @@ pub(crate) fn get16(m: &[u8], i: usize) -> u16 {
     match m.get(i..i + 2) {
         Some(&[a, b]) => u16::from_le_bytes([a, b]),
         _ => 0,
+    }
+}
+/// For the call with a large number at this place the register for its result, and the function.
+pub(crate) fn wide(file: &[u8], at: usize) -> (u8, usize) {
+    match file.get(at + 1..at + 3) {
+        Some(&[a, b]) => (a >> 4, (a as usize & 15) << 8 | b as usize),
+        _ => (0, 0),
     }
 }
 /// The longest program, and the most bytes from one function or block to the next.
@@ -171,6 +178,7 @@ impl<'a> Program<'a> {
                     next = if f < functions { base + get16(map, f * 4 + 2) as usize * 2 } else { size };
                 }
                 0x03 | 0x40..=0x4f | 0xc0..=0xc7 | 0xe0..=0xef if here + last * 2 >= next => return no(Stop::Block, at),
+                0xf1 if wide(file, at).1 >= functions => return no(Stop::Function, at),
                 0x60..=0x6f | 0xb0..=0xbf if file.get(at + 1).copied().unwrap_or(0) as usize >= functions => return no(Stop::Function, at),
                 _ => {}
             }

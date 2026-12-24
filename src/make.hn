@@ -1,11 +1,11 @@
-# b7abf019d77d5866a3f5ae0b197be7d5e706356e80633c26b94e08f3606bb414
+# 7d8f5e9777e1eea632103485328eb32781938861bca82b76126d1f3c938d6b0b
 # Turns text into a Humboldt program. A second input can hold more text, a library: the program gets of it what it uses.
 # The answer is the length of the program, and the output is the program and then its notes: for each line of
 # the text the offset it led to or 0, u16, its length, u16, and the line. If the text has a mistake, the answer
 # is minus the line, and the output says what is wrong.
 
 # Words with a meaning. Their place here is their number. Only the first 14 cannot be used as names.
-data WORDS = "if else while loop for break continue return fn and or not nil code in const data keep powers put paste set2 set4 set8 set2b set4b get2 get4 get8 get2b get4b len bytes list kind sar ror wadd wmul count find host time random log read write command main mov newb newl add sub mul div rem xor shl shr lt eq get set cut call jlt jle jeq jne addi andi shli shri muli jeqi ret ldi jz jnz dat ldw bl jmp ldh jnei retn geti call2 jlti jgei use say stop add64 mul64 high64 below64 decimal number\n"
+data WORDS = "if else while loop for break continue return fn and or not nil code in const data keep powers put paste set2 set4 set8 set2b set4b get2 get4 get8 get2b get4b len bytes list kind sar ror wadd wmul count find host time random log read write command main mov newb newl add sub mul div rem xor shl shr lt eq get set cut call jlt jle jeq jne addi andi shli shri muli jeqi ret ldi jz jnz dat ldw bl jmp ldh jnei retn geti call2 jlti jgei use say callw stop add64 mul64 high64 below64 decimal number\n"
 const IF = 0
 const ELSE = 1
 const WHILE = 2
@@ -36,11 +36,10 @@ const HOST = 41
 const TIME = 42
 const MAIN = 48
 const USE = 91
-const SAY = 92
-const STOP = 93
-const ADD64 = 94
-const DECIMAL = 98
-const KNOWN = 100
+const STOP = 94
+const ADD64 = 95
+const DECIMAL = 99
+const KNOWN = 101
 
 # Functions any text can use. They are added when it does.
 data LIBRARY = "
@@ -85,7 +84,7 @@ const FROM = 5      # for each of its offsets the place in the text, u32
 const OUT = 6       # finished code
 const OFROM = 7     # the same for it
 const ITEMS = 8     # data items with their lengths
-const FNS = 9       # 8 bytes for each function in the text: token u32, number u8, parameters u8
+const FNS = 9       # 8 bytes for each function in the text: token u32, parameters u8, number u16 or 0xffff
 const ORDER = 10    # 2 bytes for each number: its place in FNS
 const ENDS = 11     # for each register the token after which its variable is not used, u32
 const P = 12        # the token to read next
@@ -131,6 +130,8 @@ const TEXT = 3
 const OPER = 5
 # No register: the value is a constant.
 const FIXED = 16
+# So many functions a program can have, because no call can name more.
+const MOST = 4096
 
 # Operators of two characters: the characters and the number of the pair.
 data PAIRS = "==\x01!=\x02<=\x03>=\x04<<\x05>>\x06..\x07"
@@ -445,15 +446,16 @@ fn part(s, y, i) { return s[SYM][y * 24 + i] }
 # ---- The text as a whole
 
 fn program(s, n) {
-    # A function can fill the text, or a library beside it.
+    # Each function has six tokens at least.
+    s[FNS] = bytes(s[P] * 2 + 16)
+    s[ORDER] = bytes(s[P] + 16)
+    # One can fill the text, or a library beside it.
     k = len(s[SRC])
     s[RAW] = bytes(k * 6 + 64)
     s[FROM] = bytes(k * 24 + 256)
     s[OUT] = bytes(0x10000)
     s[OFROM] = bytes(0x40000)
     s[ITEMS] = bytes(0x10000)
-    s[FNS] = bytes(8192)
-    s[ORDER] = bytes(512)
     s[ENDS] = bytes(64)
     s[SAID] = bytes(2048)
     s[STAMP] = 0
@@ -599,7 +601,7 @@ fn header(s, p) {
     }
     y = fresh(s, 4)
     f = s[NFN]
-    if f > 1000 { fail(s, "too many functions"); return 0 }
+    if f > 60000 { fail(s, "too many functions"); return 0 }
     s[NFN] = f + 1
     set2(s[SYM], y + INDEX, f)
     n = 0
@@ -616,8 +618,8 @@ fn header(s, p) {
     }
     f = f * 8
     set4(s[FNS], f, p)
-    s[FNS][f + 4] = 255
-    s[FNS][f + 5] = n
+    s[FNS][f + 4] = n
+    set2(s[FNS], f + 6, 0xffff)
     if own { numbered(s, f / 8) }
     if peek(s) != '{' { need(s, '{') }
     over(s)
@@ -630,12 +632,12 @@ fn over(s) {
 }
 # The number of a function. It gets one when it is first needed.
 fn numbered(s, f) {
-    n = s[FNS][f * 8 + 4]
-    if n != 255 { return n }
+    n = get2(s[FNS], f * 8 + 6)
+    if n != 0xffff { return n }
     n = s[NUMBERED]
-    if n > 254 { fail(s, "more than 255 functions"); return 0 }
+    if n == MOST { fail(s, "more than 4096 functions"); return 0 }
     s[NUMBERED] = n + 1
-    s[FNS][f * 8 + 4] = n
+    set2(s[FNS], f * 8 + 6, n)
     set2(s[ORDER], n * 2, f)
     return n
 }
@@ -1028,14 +1030,15 @@ fn call(s, y, want) {
     u = s[USED]
     if part(s, y, WHAT) == 4 {
         f = get2(s[SYM], y * 24 + INDEX)
-        k = s[FNS][f * 8 + 5]
+        k = s[FNS][f * 8 + 4]
         if many(s, s[P] + 1) != k { fail(s, "this function takes another number of values") }
         a = pairs(values(s, k))
         n = numbered(s, f)
         s[USED] = u
         r = dest(s, want)
-        # two values, or four
-        if k < 3 { three(s, 0xb0 | r, n, a) } else { emit(s, 0x60 | r | n << 8 | a << 16, 4) }
+        # A function with a large number, or two values, or four
+        if n > 255 { emit(s, 0xf1 | (r << 4 | n >> 8) << 8 | (n & 255) << 16 | a << 24, 5) }
+        else if k < 3 { three(s, 0xb0 | r, n, a) } else { emit(s, 0x60 | r | n << 8 | a << 16, 4) }
         return r
     }
     if y >= HOST and y < MAIN {
@@ -1750,8 +1753,8 @@ fn listing(s) {
 # 0 nothing   1 r   2 r, number   3 number   4 r, 32 bits   5 x y   6 x y z   7 x y z w   8 the same, w a number
 # 9 x y number   10 x y block   11 r number block   12 x in a byte of its own   13 r block   14 r, 16 bits
 # 15 x, function, two values   16 x, function, four values   17 x, how many values, power, four values
-# 18 x, a number from 0 to 15, block   19 1 or 0 and r
-data INSTRUCTIONS = "\x09\x95\x06\x0a\x96\x06\x13\x85\x0c\x14\xa5\x06\x1f\x81\x05\x22\x84\x05\x23\x9a\x06\x24\x9b\x06\x25\x9c\x06\x26\x9d\x06\x27\xa2\x06\x28\xa3\x06\x29\xf0\x11\x2d\xa6\x08\x2e\xa7\x08\x31\x80\x05\x32\x82\x05\x33\x83\x05\x34\x90\x06\x35\x91\x06\x36\x92\x06\x37\x93\x06\x38\x94\x06\x39\x97\x06\x3a\x98\x06\x3b\x99\x06\x3c\x9e\x06\x3d\x9f\x06\x3e\xa0\x06\x3f\xa1\x06\x40\xa4\x07\x41\x60\x10\x42\xc0\x0a\x43\xc1\x0a\x44\xc2\x0a\x45\xc3\x0a\x46\xd0\x09\x47\xd1\x09\x48\xd2\x09\x49\xd3\x09\x4a\xd4\x09\x4b\xe0\x0b\x4c\x10\x01\x4d\x20\x02\x4e\xc4\x0d\x4f\xc5\x0d\x50\x50\x02\x51\x70\x04\x52\x02\x00\x53\x03\x03\x54\x30\x0e\x55\x40\x0b\x56\x86\x03\x57\xa8\x09\x58\xb0\x0f\x59\xc6\x12\x5a\xc7\x12\x5c\x87\x13\x5d\x88\x13\x5e\xa9\x06\x5f\xaa\x06\x60\xab\x06\x61\xac\x06"
+# 18 x, a number from 0 to 15, block   19 1 or 0 and r   20 x, function from 0 to 4095, four values
+data INSTRUCTIONS = "\x09\x95\x06\x0a\x96\x06\x13\x85\x0c\x14\xa5\x06\x1f\x81\x05\x22\x84\x05\x23\x9a\x06\x24\x9b\x06\x25\x9c\x06\x26\x9d\x06\x27\xa2\x06\x28\xa3\x06\x29\xf0\x11\x2d\xa6\x08\x2e\xa7\x08\x31\x80\x05\x32\x82\x05\x33\x83\x05\x34\x90\x06\x35\x91\x06\x36\x92\x06\x37\x93\x06\x38\x94\x06\x39\x97\x06\x3a\x98\x06\x3b\x99\x06\x3c\x9e\x06\x3d\x9f\x06\x3e\xa0\x06\x3f\xa1\x06\x40\xa4\x07\x41\x60\x10\x42\xc0\x0a\x43\xc1\x0a\x44\xc2\x0a\x45\xc3\x0a\x46\xd0\x09\x47\xd1\x09\x48\xd2\x09\x49\xd3\x09\x4a\xd4\x09\x4b\xe0\x0b\x4c\x10\x01\x4d\x20\x02\x4e\xc4\x0d\x4f\xc5\x0d\x50\x50\x02\x51\x70\x04\x52\x02\x00\x53\x03\x03\x54\x30\x0e\x55\x40\x0b\x56\x86\x03\x57\xa8\x09\x58\xb0\x0f\x59\xc6\x12\x5a\xc7\x12\x5c\x87\x13\x5d\xf1\x14\x5e\x88\x13\x5f\xa9\x06\x60\xaa\x06\x61\xab\x06\x62\xac\x06"
 fn form(k) {
     i = 0
     while i < len(INSTRUCTIONS) {
@@ -1804,6 +1807,16 @@ fn instruction(s, op, f) {
         b[1] = field(s, 1) << 4 | field(s, 0) & 15
         b[2] = field(s, 0)
         s[POWER] = s[POWER] | 1 << (b[2] & 7)
+        b[3] = both4(s)
+        b[4] = both4(s)
+        n = 5
+    }
+    if f == 20 {
+        b[1] = field(s, 1) << 4
+        k = constant(s)
+        if k < 0 or k >= MOST { fail(s, "a function is a number from 0 to 4095"); return 0 }
+        b[1] = b[1] | k >> 8
+        b[2] = k & 255
         b[3] = both4(s)
         b[4] = both4(s)
         n = 5
