@@ -83,10 +83,10 @@ handler:
     sub   eax, 0xc0000005               # from protected memory to a forbidden instruction
     cmp   eax, 0x91
     ja    handler_pass
-    # Only if it happened in a cell or in the gate itself
+    # Only if it happened in a cell, in a function behind the last cell, or in the gate itself
 2:  mov   r8, [rbx + 0xf8]
     mov   r10, [rip + CELL0]
-    movabs r11, CELL * CELLS
+    movabs r11, CELL * (CELLS + 1)
     mov   r9, r8
     sub   r9, r10
     cmp   r9, r11
@@ -100,6 +100,7 @@ handler:
     cmp   qword ptr [rdx + 0x20], 8     # it tried to run what is not code
     je    handler_end
     # Memory of a cell that it may use, but that nobody asked for yet?
+    movabs r11, CELL * CELLS
     mov   rcx, [rdx + 0x28]
     mov   rdx, rcx
     sub   rdx, r10

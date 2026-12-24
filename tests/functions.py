@@ -57,7 +57,8 @@ functions = []
 for i in range(120):
     v = [(k, R.randrange(8) if k == 1 else R.randrange(4), R.randrange(9) if k & 4 else 0) for k in (R.choice((1, 2, 3, 6, 7)) for _ in range(R.randrange(4)))]
     functions.append((f'f{i}' if i % 9 else 'long_name_' * 6 + str(i), v, R.choice((0, *(128 | s | b for s in (0, 64) for b in (0, 32, 48, 56)))), code(v)))
-functions += [('lost', [], 128, bytes.fromhex('4d31ff0f0b')),                 # r15 = 0, and an instruction that no processor has
+functions += [('all', [(3, 0, 0)], 128, code([(3, 0, 0)])),
+              ('lost', [], 128, bytes.fromhex('4d31ff0f0b')),                 # r15 = 0, and an instruction that no processor has
               ('leaves', [], 0, bytes.fromhex('b8ffffffff660f6ee8c3')),       # xmm5 = -1
               ('finds', [], 128, bytes.fromhex('66480f7ee8c3')),              # rax = xmm5
               ('stack', [], 128, bytes.fromhex('4889e083e00fc3')),            # the lowest digit of its address
@@ -76,6 +77,10 @@ assert [l.split('(')[0] for l in listed[:-1]] == [f[0] for f in functions]
 
 INPUT = bytes(R.randrange(1, 128) for _ in range(64))
 FRESH = bytes(i * 7 & 255 for i in range(64))
+def untouched(n):
+    """What the function all makes of n bytes that are 0"""
+    return (7 * 31 + n) * pow(31, n, MANY) % MANY
+def signed(v): return v - MANY if v >> 63 else v
 def value(like):
     """The text of a value for a program, what it is, where it lies: 0 fresh, 1 input, 2 its own"""
     k = R.choice((like, like, like, like, like, like, 0, 1, 2))
@@ -155,6 +160,8 @@ others = [
     (one('return host(5)'), 1, 'a power said no'),
     (one('return host(5, 1)'), 1, 'a power said no'),
     (one('host(5, "leaves") return host(5, "lost")'), 1, 'fault'),
+    # Memory that nobody has touched before the function does
+    (one('b = bytes(5000000) r = host(5, "all", b) put(decimal(r), " ", decimal(b[4999999]), " ", decimal(count(b, 1)))'), 0, '%d 1 5000000' % signed(untouched(5000000))),
 ]
 for i, ((status, out, err), s, w) in enumerate(others): assert status == s and w in out.decode() + err, (i, status, out, err)
 r = subprocess.run([*H[:-1], new, 'run', f'{folder}/p.txt', f'{folder}/input'], capture_output=True)
