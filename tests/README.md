@@ -10,7 +10,7 @@ These work with `./humboldt` on Linux and `humboldt.exe` on Windows, except `wal
 |---|---|---|
 | `tests/gate.py ./humboldt` | Attacks the gate with machine code that no translator would write, and with programs that misuse their powers | 91 attacks and uses on Linux, 83 on Windows |
 | `tests/wall.py ./humboldt` | What the Linux kernel still allows the process if the gate had a hole. It makes the running process ask for it, also while the command makes a file that can be run | 94 requests |
-| `tests/command.py ./humboldt` | Options, powers, folders, state, serving, notes, exit status, libraries and their names, `stop`, `--executable`, and the programs against Python | 2,450 uses on Linux |
+| `tests/command.py ./humboldt` | Options, powers, folders, state, serving, notes, exit status, libraries and their names, `stop`, `--executable`, and the programs against Python | 2,459 uses on Linux |
 | `tests/messages.py ./humboldt 40000` | Damaged messages to the tool server. Python's `json` decides what each one still is | 20,026 messages on each system |
 | `tests/mcp_client.py ./humboldt` | The official MCP client (`pip install mcp`) | 16 calls on each system |
 | `tests/text.py ./humboldt 1200 1` | Random programs as Humboldt text and as Python | 885 texts, no difference. The rest needed too many registers or were refused for a good reason |

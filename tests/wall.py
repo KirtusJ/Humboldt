@@ -21,6 +21,8 @@ def ask(options, call, *args, kind='serve'):
     try:
         if kind == 'serve': p.stdin.write(b'x\n'); p.stdin.flush(); assert p.stdout.readline() == b'x\n'
         while 'Seccomp:\t2' not in open(f'/proc/{p.pid}/status').read(): time.sleep(.001)
+        # The line is written, and the server is on its way to the next one. It is there when it sleeps in `read` (call 0).
+        while kind == 'serve' and not (open(f'/proc/{p.pid}/stat').read().rsplit(')', 1)[1].split()[0] == 'S' and open(f'/proc/{p.pid}/syscall').read().split()[0] == '0'): time.sleep(.001)
         assert resource.prlimit(p.pid, resource.RLIMIT_CORE)[0] < 2             # no copy of its memory
         order(ATTACH, p.pid); os.waitpid(p.pid, 0)
         r = (ctypes.c_ulonglong * 27)(); order(GET, p.pid, r); at = r[19] - 0x4000; values = []
