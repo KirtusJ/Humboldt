@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The assembler, src/as.hb, against GNU as.
 
-usage: tests/assembler.py COMMAND [ROUNDS] [SEED]     needs as and objcopy (GNU binutils)
+usage: tests/assembler.py COMMAND [ROUNDS] [SEED]     needs as, ld and objcopy (GNU binutils)
 where COMMAND is for example ./humboldt
 
 Every form in the table of as.hn, with each width and all pairs of registers, with memory in all shapes and with numbers
@@ -197,6 +197,28 @@ def macros(size):
 for i in range(ROUNDS):
     same(jumps(R.choice((20, 60, 200, 600))), 'jumps'); same(numeric(R.choice((10, 100))), 'numbered labels'); same(values(40), 'numbers'); same(macros(30), 'macros')
 print(f'{4 * ROUNDS} random texts: the same bytes')
+def linked():
+    """Two or three sections with addresses in each other, and a script that places them."""
+    n = R.randrange(3, 30); names = [f'{s}{i}' for s in 'TD' for i in range(n)] + ['OUTER', 'BEHIND', 'LONG']; o = lambda: R.choice(['', f' + {R.randrange(300)}', f' - {R.randrange(300)}'])
+    any_ = lambda: R.choice(names) + o()
+    code = ''.join(f'T{i}: ' + '\n'.join(R.choice([lambda: f'lea rax, [rip + {any_()}]', lambda: f'mov r9d, OFFSET {any_()}', lambda: f'mov rdx, OFFSET {any_()}', lambda: f'push OFFSET {any_()}', lambda: f'mov ecx, [rbx + {any_()}]', lambda: f'add dword ptr [rip + {any_()}], {R.choice((5, 500))}',
+        lambda: f'cmp byte ptr [rcx*8 + {any_()}], 7', lambda: f'jmp T{R.randrange(n)}', lambda: f'jz T{R.randrange(n)}', lambda: f'call T{R.randrange(n)}', lambda: '.balign 8'])() for _ in range(R.randrange(9))) + '\n' for i in range(n))
+    data = ''.join(f'D{i}: ' + '\n'.join(R.choice([lambda: f'.quad {any_()}, 5', lambda: f'.long {any_()}', lambda: f'.quad D{R.randrange(n)} - D{i}', lambda: f'.byte {R.randrange(256)}', lambda: '.balign 16', lambda: f'.asciz "{i}"'])() for _ in range(R.randrange(4))) + '\n' for i in range(n))
+    text = f'.text\n{code}.data\n{data}.text\nret\n' + ('.section .more, "a"\n.long 1, T1\n' if R.random() < .5 else '')
+    script = f"""/* places */ SECTIONS {{ . = {R.choice(("288", "0x1000", "0x7ff000"))}; .text : {{ *(.text) {R.choice(("", ". = ALIGN(256);", ". = . + 100;"))} }} OUTER = {R.choice(("0x10008", ". + 4", ". - 0x10"))};
+      . = {R.choice((". + 0x1000", "ALIGN(4096)", "0x900000"))}; .data : {{ *(.data) }} .more : {{ *(.more) }} BEHIND = ALIGN(64); LONG = 0x300 + SIZEOF(.data) * 2; }}"""
+    with open(d + '/t.ld', 'w') as f: f.write(script)
+    with open(d + '/g.s', 'w') as f: f.write('.intel_syntax noprefix\n' + text)
+    subprocess.run(['as', '--64', '-o', d + '/g.o', d + '/g.s'], check=True); o, m = ours(text, '=t.ld')
+    # An address below 0 has no 32 bits for ld.
+    if subprocess.run(['ld', '--no-warn-rwx-segments', '-z', 'noexecstack', '-e', '0', '-T', d + '/t.ld', d + '/g.o', '-o', d + '/g.elf'], capture_output=True).returncode: return 0
+    subprocess.run(['objcopy', '-O', 'binary', d + '/g.elf', d + '/g.b'], check=True); g = open(d + '/g.b', 'rb').read()
+    if o != g:
+        with open('/tmp/assembler-differs.s', 'w') as f: f.write('.intel_syntax noprefix\n' + text + '# ' + script)
+        sys.exit(f'linked: /tmp/assembler-differs.s: as and ld {len(g)} bytes, here {len(o or b"")} {m[:300]}, first difference at {next((i for i in range(min(len(o or b""), len(g))) if o[i] != g[i]), None)}')
+    return 1
+together = sum(linked() for i in range(ROUNDS)); assert together > ROUNDS * .8
+print(f'{together} linked texts: the same bytes')
 
 # ---- Wrong lines. What the message has to say, and lines it has to say it about. ^ before one: GNU as takes it.
 WRONG = r'''

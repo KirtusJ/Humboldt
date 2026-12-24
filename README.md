@@ -99,6 +99,15 @@ python3 tests/bootstrap.py "target/release/hh run"
 
 To change a part, edit its `.hn` file, run `humboldt make` on it, and build.
 
+The gate is lines of assembler, [`gate.s`](src/gate.s). [`as.hb`](src/as.hn), a Humboldt program too, makes its bytes, and the build checks them. After a change to those lines:
+
+```sh
+./humboldt run src/build.hb = =build.hn --read src --allow programs > new && mv new src/build.hn
+./humboldt make src/build.hn
+```
+
+For [`routines.s`](src/routines.s) it is `x64.hn` instead. `as.hb` takes other files as well: `humboldt run src/as.hb =FILE.s --read FOLDER --output CODE`.
+
 A text can begin with `use name`. Then it can use what `name.txt` beside it holds, and the program contains only what it uses of that.
 
 ## On a chip

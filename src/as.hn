@@ -1,4 +1,4 @@
-# fdfff8706241ed4ea434103c3221d449d6003f189f91304702f797051467e20f
+# 7048cb7b97b92758bfc200b277eab7d84535a4afdb9812ed1f9458a3ac77cb85
 # An assembler for x86-64. It takes lines as GNU as takes them after `.intel_syntax noprefix`, and gives the same bytes.
 #   humboldt run as.hb =gate.s =linux.ld --read . --output FILE
 #   humboldt run as.hb =gate.s =windows.ld =WINDOWS =.imports --read . --output FILE
@@ -364,7 +364,8 @@ const INSIDE = 51   # the section it has placed last between these brackets, or 
 const LINES = 52    # lines read in this round
 const CLOSE = 55
 const CLOSED = 54   # 1 if all files are here and no other is read
-const PARTS = 56
+const START = 56    # where the first of them began
+const PARTS = 57
 # Of a section, 8 bytes each
 const EACH = 64
 const BASE = 8      # behind its length: where it lies
@@ -386,7 +387,7 @@ const AHEAD = 9     # 1 if that comes later
 const THERE = 10    # the REGION of its label
 const FIELDS = 11
 
-const MANY = 16384  # names
+const MANY = 32768  # names
 const MOST = 0x4000000  # bytes of a section
 
 fn main(name, script, names, part) {
@@ -891,7 +892,7 @@ fn define(s, w, v, once) {
     if w[0] >= '0' and w[0] <= '9' and once == 0 { return fail(s, "a name does not begin with a digit: ", w) }
     if look(s[KNOWN], small(w)) >= 0 { return fail(s, "this is the name of a register: ", w) }
     i = add(s[NAMES], w)
-    if i < 0 { return fail(s, "too many names", "") }
+    if i < 0 { return fail(s, "a text can have 32768 names and numbered labels, not more", "") }
     b = s[STATES]
     r = get4(b, i * 8)
     if r == s[ROUND] and (once or s[MOVES] or b[i * 8 + 5]) { return fail(s, "this name is there twice: ", w) }
@@ -1900,7 +1901,7 @@ fn statements(s) {
         if len(w) == 0 { return fail(s, "expected a name, . or }", "") }
         if is(s, ':') {
             expect(s, '{')
-            from = s[DOT]
+            s[START] = s[DOT]
             if s[DEEP] > 8 { return fail(s, "too many brackets inside each other", "") }
             s[DEEP] = s[DEEP] + 1
             s[INSIDE] = -1
@@ -1909,7 +1910,7 @@ fn statements(s) {
             s[DEEP] = s[DEEP] - 1
             s[ADDRESS] = 0
             s[MOVES] = 1
-            define(s, join("SIZEOF ", w), s[DOT] - from, 1)
+            define(s, join("SIZEOF ", w), s[DOT] - s[START], 1)
             continue
         }
         if is(s, '=') == 0 { return fail(s, "expected = or : after ", w) }
@@ -1947,6 +1948,7 @@ fn place(s, w) {
     if get8(p, i * EACH + BASE) != v { s[CHANGED] = 1 }
     set8(p, i * EACH + BEFORE, get8(p, i * EACH + BASE))
     set8(p, i * EACH + BASE, v)
+    if s[INSIDE] < 0 { s[START] = v }
     s[DOT] = v + get8(p, i * EACH)
     s[INSIDE] = i
 }
