@@ -1096,7 +1096,8 @@ beyond:
 fixed:
     mov   eax, 41
     jmp   halt
-# The function at place eax, with the six registers that lie on the stack. They are taken from there.
+# The function at place eax, with the six registers that lie on the stack. They are taken from there. It gets the stack of the cell,
+# below what the program has there: up to 64 KiB, and 72 KiB more stay free for Windows, which keeps a cushion.
 outside:
     pop   r12
     pop   rdi
@@ -1107,12 +1108,16 @@ outside:
     pop   r9
     push  r12
     add   rax, [rip + FUNCTIONS]
-    movabs r11, STACK + 0x20000         # each may use 64 KiB
+    movabs r10, PAGE
+    mov   r10, [r15 + r10 + SAVED]
+    mov   r10, [r10 - 8]
+    movabs r11, STACK + 0x22000
     add   r11, r15
-    cmp   rsp, r11
+    cmp   r10, r11
     jb    deep
     mov   [rip + WITHIN], r15
     mov   r12, rsp
+    lea   rsp, [r10 - 128]
     and   rsp, -16
     call  rax
     mov   rsp, r12

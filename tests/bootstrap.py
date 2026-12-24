@@ -33,7 +33,7 @@ for e in sys.argv[1:]:
         parts = []
         for name, setup in (('eh02', b'\0\1\0'), ('humboldt', b'\xff\x82\0'), ('x64', b'\0\2\0'), ('make', b'\0\x82\0')):
             b = make(name); parts += [run(load('x64.hb'), b, setup), b]
-        parts += [load('page.txt'), load('help.txt')]
+        parts += [load('page.txt'), load('help.txt'), b'']
         # The gate and the fixed routines, from their lines of assembler. This is what build.hb does on the way when it can.
         files = b''.join(n.encode() + b'\0' + struct.pack('<I', len(load(n))) + load(n) for n in ('gate.s', 'linux.s', 'windows.s', 'linux.ld', 'windows.ld', 'routines.s')); a = make('as')
         for item, notes, *inputs in (('LINUX', 'build.hn', b'gate.s', b'linux.ld', b'', b'.text'), ('WINDOWS', 'build.hn', b'gate.s', b'windows.ld', b'WINDOWS', b'.text'), ('IMPORTS', 'build.hn', b'gate.s', b'windows.ld', b'WINDOWS', b'.imports'), ('HELP', 'x64.hn', b'routines.s')):
