@@ -32,6 +32,7 @@ jobs:
       - run: target/release/hh ways src/x64.hb src/eh02.hb 2000 1
       - run: target/release/hh edge src/x64.hb
       - run: python3 tests/assembly.py
+      - run: python3 tests/assembler.py ./humboldt 100
       - run: python3 -m pip install --quiet mcp capstone && python3 tests/mcp_client.py ./humboldt && python3 tests/forms.py target/release/hh
   windows:
     runs-on: windows-latest

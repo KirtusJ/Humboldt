@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Do gate.s, linux.s, windows.s and routines.s describe the bytes in build.hb and x64.hb?
+"""Do GNU as and ld make the bytes in build.hn and x64.hn of gate.s, linux.s, windows.s and routines.s, too?
 
-usage: tests/assembly.py [--write]     needs as, ld and objcopy (GNU binutils)
-With --write the bytes in build.hn and x64.hn are replaced by what the descriptions give. Then make them again."""
+usage: tests/assembly.py     needs as, ld and objcopy (GNU binutils)
+The bytes come from src/as.hb, and build.hb checks and renews them. This is a second opinion by programs that share nothing with it."""
 import os, re, subprocess, sys, tempfile
 if not __debug__: sys.exit('Run Python without -O.')
 S = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + '/src/'
@@ -15,6 +15,5 @@ with tempfile.TemporaryDirectory() as d:
     for name, script, section, options, notes, item in (('gate.s', 'linux.ld', '.text', [], 'build.hn', 'LINUX'), ('gate.s', 'windows.ld', '.text', ['--defsym', 'WINDOWS=1'], 'build.hn', 'WINDOWS'),
             ('gate.s', 'windows.ld', '.imports', ['--defsym', 'WINDOWS=1'], 'build.hn', 'IMPORTS'), ('routines.s', None, '.text', [], 'x64.hn', 'HELP')):
         want = assembled(name, script, section, options); t = open(S + notes).read(); m = re.search(rf'data {item} = ((?:[0-9a-f]{{2}}\s+)+)', t); got = bytes.fromhex(m[1])
-        if '--write' in sys.argv: t = t[:m.start(1)] + '\n'.join(want[i:i + 32].hex(' ') for i in range(0, len(want), 32)) + '\n\n' + t[m.end(1):]; open(S + notes, 'w').write(t); got = want
-        if got != want: sys.exit(f'{name} describes {len(want)} bytes, and {notes} holds {len(got)} others')
-        print(f'{name} describes the {len(got)} bytes of {item} in {notes}')
+        if got != want: sys.exit(f'GNU as makes {len(want)} bytes of {name}, and {notes} holds {len(got)} others')
+        print(f'GNU as makes the {len(got)} bytes of {item} in {notes} of {name}, too')

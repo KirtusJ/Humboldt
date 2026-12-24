@@ -1,9 +1,14 @@
-# 5f6f21e25d7af956762fd43348360acbc28cbd49f4398b27447f6c3663b63222
+# 3d0ebecd43cb7145d035033c6e1ee4c0def83ced929d3a4f1a48b36bbc037e0c
 # Builds the humboldt command from the programs beside this one, for Linux on x86-64 or for Windows on x86-64:
 #   humboldt run build.hb --read . --allow programs --output humboldt.new
 #   humboldt run build.hb = =windows --read . --allow programs --output humboldt.exe
 # Either system can build both. On the way it checks that every text still gives its program, and that the new
 # receiver takes all the code. If the first input is not empty it is the finished archive, and only the last step is left.
+#
+# It also checks that the bytes below, and those of the fixed routines in x64.hn, are what as.hb makes of the lines in
+# gate.s and routines.s. To change those lines, let it write the text with the new bytes, and make that into a program:
+#   humboldt run build.hb = =build.hn --read . --allow programs > new && mv new build.hn && humboldt make build.hn
+#   humboldt run build.hb = =x64.hn --read . --allow programs > new && mv new x64.hn && humboldt make x64.hn
 
 # The gates, the only machine code no receiver judges. gate.s describes them.
 data LINUX = fc 48 89 25 e0 fe 00 00 48 be 00 10 00 00 0a 00 00 00 e8 5b 0c 00 00 4c 8d b8 00 10 00 00 4c 89
@@ -384,9 +389,14 @@ fe 33 02 00 00 00 00 00 11 34 02 00 00 00 00 00 20 34 02 00 00 00 00 00 2e 34 02
 6f 4d 75 6c 74 69 42 79 74 65 00 00 00 57 72 69 74 65 46 69 6c 65 00 00 00 4e 74 43 72 65 61 74
 65 46 69 6c 65 00 4b 45 52 4e 45 4c 33 32 2e 64 6c 6c 00 6e 74 64 6c 6c 2e 64 6c 6c 00 00 00 00
 
-data PROGRAMS = "eh02\0humboldt\0x64\0make\0"
+data PROGRAMS = "eh02\0humboldt\0x64\0make\0as\0"
 # For each of them: powers, number of inputs with 128 more if some may be missing, kept state.
-data SETUP = 00 01 00 ff 82 00 00 02 00 00 82 00
+data SETUP = 00 01 00 ff 82 00 00 02 00 00 82 00 08 84 00
+# The assembler, as.hb, gets these files. It makes four items of data: the text it stands in, its name there, and what
+# as.hb is given: the first file, the script of the linker, names to define, and which section.
+data FILES = "gate.s\0linux.s\0windows.s\0linux.ld\0windows.ld\0routines.s\0"
+data ITEMS = "build.hn\0LINUX\0gate.s\0linux.ld\0\0.text\0" "build.hn\0WINDOWS\0gate.s\0windows.ld\0WINDOWS\0.text\0"
+  "build.hn\0IMPORTS\0gate.s\0windows.ld\0WINDOWS\0.imports\0" "x64.hn\0HELP\0routines.s\0\0\0.text\0"
 
 # What to do with the next cell.
 const FILE = 5
@@ -417,15 +427,104 @@ fn main(archive, system) {
         n = part(a, part(a, n, c), p)
     }
     # c and p are the compiler now.
-    for i in 0 .. 4 {
+    q = nil
+    for i in 0 .. 5 {
         o = give(c, p, read(join(nth(PROGRAMS, i), ".hn")), "")
         q = load(i)
         if o[0 : least(len(o), len(q))] != q { put(nth(PROGRAMS, i), " does not come from its text\n") return 1 }
     }
+    # q is the assembler.
+    c = give(t, x, q, SETUP[12 : 15])
+    if kind(system) == 2 { if len(system) > 3 { if system[len(system) - 3 : len(system)] == ".hn" { return renew(c, q, system) } } }
+    if same(c, q) == 0 { return 1 }
     n = part(a, n, read("page.txt"))
     n = part(a, n, read("help.txt"))
     return executable(a[0 : n], system)
 }
+
+# ---- The bytes that come from lines of assembler
+
+# Are they what as.hb makes of them? Says so if not
+fn same(c, p) {
+    f = files()
+    for i in 0 .. 4 {
+        b = assembled(c, p, f, i)
+        if kind(b) == 0 { return 0 }
+        t = read(nth(ITEMS, i * 6))
+        if t[from(t, i) : ends(t, from(t, i))] != hex(b) { put(nth(ITEMS, i * 6 + 2), " does not give the bytes of ", nth(ITEMS, i * 6 + 1), " in ", nth(ITEMS, i * 6), "\n") return 0 }
+        # the bytes this program itself writes into the command
+        if i == 0 and b != LINUX or i == 1 and b != WINDOWS or i == 2 and b != IMPORTS { put("build.hb does not come from its text\n") return 0 }
+    }
+    return 1
+}
+# The text with the bytes as they are now
+fn renew(c, p, name) {
+    t = read(name)
+    if kind(t) == 0 { put("there is no ", name, "\n") return 1 }
+    f = files()
+    for i in 0 .. 4 {
+        if nth(ITEMS, i * 6) != name { continue }
+        b = assembled(c, p, f, i)
+        if kind(b) == 0 { return 1 }
+        n = from(t, i)
+        t = join(join(t[0 : n], hex(b)), t[ends(t, n) : len(t)])
+    }
+    put(t)
+    return 0
+}
+fn files() {
+    f = ""
+    for i in 0 .. count(FILES, 0) {
+        d = read(nth(FILES, i))
+        n = bytes(5)
+        set4(n, 1, len(d))
+        f = join(f, join(join(nth(FILES, i), n), d))
+    }
+    return f
+}
+# Item i, or nil after a mistake
+fn assembled(c, p, f, i) {
+    cell(8)
+    host(6, FILE, p)
+    host(6, 0, join(join(nth(ITEMS, i * 6 + 2), "\0"), f))
+    for k in 1 .. 4 { w = nth(ITEMS, i * 6 + 2 + k) if len(w) > 0 { host(6, k, w) } }
+    if host(6, START, c) != 0 { put("as.hb stopped\n") return nil }
+    if host(6, ANSWER) != 0 { put(host(6, OUTPUT)) return nil }
+    return host(6, OUTPUT)
+}
+# Where the bytes of item i begin in the text t, and where those that begin at `at` end
+fn from(t, i) {
+    w = join(join("\ndata ", nth(ITEMS, i * 6 + 1)), " = ")
+    at = 0
+    loop {
+        at = find(t, '\n', at)
+        if at + len(w) > len(t) { return len(t) }
+        if t[at : at + len(w)] == w { return at + len(w) }
+        at += 1
+    }
+}
+fn ends(t, at) {
+    e = at
+    while at + 2 < len(t) {
+        if digit(t[at]) == 0 or digit(t[at + 1]) == 0 or t[at + 2] > ' ' { break }
+        e = at + 2
+        at += 3
+    }
+    return e
+}
+fn digit(c) { return c >= '0' and c <= '9' or c >= 'a' and c <= 'f' }
+fn hex(b) {
+    o = bytes(len(b) * 3)
+    for i in 0 .. len(b) {
+        o[i * 3] = "0123456789abcdef"[b[i] >> 4]
+        o[i * 3 + 1] = "0123456789abcdef"[b[i] & 15]
+        o[i * 3 + 2] = ' '
+        if i & 31 == 31 { o[i * 3 + 2] = '\n' }
+    }
+    if len(b) == 0 { return o }
+    return o[0 : len(o) - 1]
+}
+
 fn load(i) { return read(join(nth(PROGRAMS, i), ".hb")) }
 fn nth(t, i) {
     at = 0
@@ -442,17 +541,21 @@ fn least(a, b) { if a < b { return a } return b }
 
 # Runs machine code with its program, or a part of the archive, on two inputs. Returns the output.
 fn give(code, program, a, b) {
-    l = bytes(40)
-    set8(l, 0, 0x40000000)
-    set8(l, 8, 4000)
-    set8(l, 16, 0x10000000)
-    set8(l, 24, 1 << 40)
-    host(6, FRESH, l)
+    cell(0)
     if kind(program) == 2 { host(6, FILE, program) }
     host(6, 0, a)
     if len(b) > 0 { host(6, 1, b) }
     if host(6, START, code) != 0 { return "" }
     return host(6, OUTPUT)
+}
+fn cell(powers) {
+    l = bytes(40)
+    set8(l, 0, 0x40000000)
+    set8(l, 8, 4000)
+    set8(l, 16, 0x10000000)
+    set8(l, 24, 1 << 40)
+    set8(l, 32, powers)
+    host(6, FRESH, l)
 }
 # Adds a part to the archive. Returns its new length.
 fn part(a, n, d) {

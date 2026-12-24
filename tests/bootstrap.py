@@ -4,7 +4,7 @@
 usage: tests/bootstrap.py EXECUTOR...
 where EXECUTOR runs one program on inputs, for example "target/release/hh run" or "python3 tests/second.py run"
 
-Every step of the build is a Humboldt program: the compiler, the translator, and the one that writes the file.
+Every step of the build is a Humboldt program: the compiler, the translator, the assembler, and the one that writes the file.
 Any machine that runs Humboldt can do them. If a machine written separately gives the same bytes, then the command
 is what its texts say, unless both machines are wrong in the same way."""
 import os, re, struct, subprocess, sys, tempfile
@@ -34,6 +34,13 @@ for e in sys.argv[1:]:
         for name, setup in (('eh02', b'\0\1\0'), ('humboldt', b'\xff\x82\0'), ('x64', b'\0\2\0'), ('make', b'\0\x82\0')):
             b = make(name); parts += [run(load('x64.hb'), b, setup), b]
         parts += [load('page.txt'), load('help.txt')]
+        # The gate and the fixed routines, from their lines of assembler. This is what build.hb does on the way when it can.
+        files = b''.join(n.encode() + b'\0' + struct.pack('<I', len(load(n))) + load(n) for n in ('gate.s', 'linux.s', 'windows.s', 'linux.ld', 'windows.ld', 'routines.s')); a = make('as')
+        for item, notes, *inputs in (('LINUX', 'build.hn', b'gate.s', b'linux.ld', b'', b'.text'), ('WINDOWS', 'build.hn', b'gate.s', b'windows.ld', b'WINDOWS', b'.text'), ('IMPORTS', 'build.hn', b'gate.s', b'windows.ld', b'WINDOWS', b'.imports'), ('HELP', 'x64.hn', b'routines.s')):
+            got = re.sub(rb'0\r?\n\Z', b'', run(a, inputs[0] + b'\0' + files, *inputs[1:]))     # its answer comes last
+            want = bytes.fromhex(re.search(rf'data {item} = ((?:[0-9a-f]{{2}}\s+)+)', load(notes).decode())[1])
+            if got != want: sys.exit(f'{e}: as.hb gives {len(got)} bytes for {item}, and {notes} holds {len(want)} others: {got[:200]}')
+        print(f'{e}: the same bytes for the gates and the routines')
         archive = struct.pack('<I', len(parts)) + b''.join(struct.pack('<I', len(b)) + b for b in parts); build = make('build')
         for system, name in ((b'linux', 'humboldt'), (b'windows', 'humboldt.exe')):
             got, want = run(build, archive, system), open(S + '../' + name, 'rb').read()
