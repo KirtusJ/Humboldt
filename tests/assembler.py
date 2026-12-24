@@ -363,7 +363,7 @@ expected an instruction, a directive or a label
 , | [rax] | (mov eax, 5) | "text" | + | : | %rax | @ | é nop
 too many brackets
 ''' + '^ .long ' + '(' * 400 + '1' + ')' * 400 + ' | ^ mov eax, ' + '-' * 300 + '5\n'
-seen = 0; want = None
+seen = 0; want = None; taken = []
 for l in WRONG.strip('\n').split('\n'):
     if want is None: want = l; continue
     for x in re.split(r'(?<!\\) \| ', l):
@@ -372,12 +372,16 @@ for l in WRONG.strip('\n').split('\n'):
         if o is not None: sys.exit(f'taken, though wrong: {x}')
         if want.lower() not in m.lower(): sys.exit(f'{x}: expected "{want}", got: {m}')
         assert re.match(r"t\.s, line \d+(, in [.\w]+, line \d+)*: \S", m), m
-        if not loose and gnu(text)[0] is not None: sys.exit(f'GNU as takes this: {x}')
+        # Newer versions take a few of them, for example `setne eax` in 2.46
+        if not loose and gnu(text)[0] is not None:
+            if not OTHER: sys.exit(f'GNU as takes this: {x}')
+            taken.append(x)
         seen += 1
     want = None
 with open(d + '/r.s', 'w') as f: f.write('.include "r.s"\n')
 assert '60 deep' in ours('.include "r.s"\n')[1]
 print(f'{seen} wrong lines: each refused with a reason')
+if taken: print(f'{version} takes {len(taken)} of them:', *taken, sep=' | '); assert len(taken) < 10
 
 # ---- Damaged lines of the gates. What both take must be the same
 base = [l.split('#')[0].strip() for f in ('gate.s', 'linux.s', 'windows.s', 'routines.s') for l in open(S + f) if not re.match(r"\s*(\.(if|else|endif|macro|endm|rept|irp|endr|include|section|intel|set|globl)|api|op |\\|imports|entry |again |called )", l)]
