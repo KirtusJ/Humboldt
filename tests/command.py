@@ -143,6 +143,24 @@ with tempfile.TemporaryDirectory() as d:
     text('fn check(a) {\n if len(a) < 2 {\n  stop("it is short: ", a) } }', 'three.txt'); assert 'it is short: x\nin library three, line 3: stop("it is short: ", a) } }\n' in go('run', text('use three\nfn main(a) { check(a) put("fine") }', 'v.txt'), '=x', status=1) and go('run', d + '/v.txt', '=xy') == b'fine'
     said = go('mcp', text('fn main(a) { stop(a) }', 'stops.txt'), stdin=b''.join(json.dumps({'jsonrpc': '2.0', 'id': i, 'method': 'tools/call', 'params': {'name': 'stops', 'arguments': a}}).encode() + b'\n' for i, a in enumerate(({'input': 'the "reason"'}, {'input_hex': 'ff00' * 600}))))
     said = [json.loads(l)['result'] for l in said.splitlines()]; assert said[0] == {'resultType': 'complete', 'content': [{'type': 'text', 'text': 'stopped at offset 8: the "reason"\nline 1: fn main(a) { stop(a) }\n'}], 'isError': True} and said[1]['content'][0]['text'].startswith('stopped at offset 8: in hexadecimal: ff00ff00') and said[1]['isError'], said
+    # Output that can be run. On Windows every file can.
+    p = text('fn main(a) { if len(a) < 5 { stop("that is no command") } put(a) }'); f = d + '/tool'; script = b'#!/bin/sh\necho "it runs"\n'; mode = lambda: os.stat(f).st_mode & 0o7777
+    assert 'no command' in go('run', p, '=', '--output', f, '--executable', status=1) and not os.path.exists(f)
+    assert go('run', p, '-', '--output', f, '--executable', stdin=script) == b'' and content(f) == script
+    if not WINDOWS:
+        assert mode() == 0o777 & ~MASK and subprocess.run([f], capture_output=True).stdout == b'it runs\n'; n += 1
+        for old, new in ((0o644, 0o755), (0o600, 0o700), (0o640, 0o750), (0o755, 0o755), (0o711, 0o711), (0o4644, 0o755), (0o2660, 0o770)):
+            os.chmod(f, old); assert go('run', p, '-', '--output', f, stdin=script * 2) == b'' and mode() & 0o777 == old & 0o777
+            os.chmod(f, old); assert go('run', p, '-', '--output', f, '--executable', *(['--allow', 'commands'] if old % 3 else []), stdin=script) == b'' and mode() == new and content(f) == script, (oct(old), oct(mode()))
+        # One that runs already is written again without a word. A pipe stays what it is, and gets the output.
+        os.remove(f); os.mkfifo(f, 0o600); r = subprocess.Popen(['cat', f], stdout=subprocess.PIPE); assert go('run', p, '-', '--output', f, '--executable', stdin=script) == b'' and r.communicate(timeout=20)[0] == script and mode() == 0o600; os.remove(f)
+        if os.geteuid() == 0:
+            # Somebody else's file: he may write to it, but not say who runs it.
+            open(f, 'w').write('old'); os.chmod(f, 0o666); os.chmod(d, 0o755)
+            for a, want in (([], 0), (['--executable'], 1)): r = subprocess.run([*H, 'run', p, '=other', '--output', f, *a], capture_output=True, user=65534, group=65534, extra_groups=[]); n += 1; assert r.returncode == want and mode() == 0o666 and content(f) == b'other' and (b'cannot be made executable: ' in r.stderr) == want, r
+            os.chmod(f, 0o777); r = subprocess.run([*H, 'run', p, '=again', '--output', f, '--executable'], capture_output=True, user=65534, group=65534, extra_groups=[]); n += 1; assert r.returncode == 0 and content(f) == b'again', r
+    for a in (['run', p, '=abcde', '--executable'], ['serve', p, '--executable', '--output', f], ['make', p, '--executable'], ['code', p, '--output', f, '--executable']): assert '--executable goes with' in go(*a, status=2), a
+    assert ('cannot be written' if WINDOWS else 'cannot be') in go('run', p, '=abcde', '--output', d + '/none/x', '--executable', status=2)
     # A constant product may reach exactly the lowest number, and no number further.
     for i in range(1, 63):
         for a in (1, -1):

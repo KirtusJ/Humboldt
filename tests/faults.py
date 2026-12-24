@@ -86,6 +86,10 @@ faults = [
     ('private names are known everywhere', 'make.hn', "    if t[a] == '_' { own = since(s, a) }\n", '', COMMAND),
     ('a comment looks like the start of a library', 'humboldt.hn', 'data NAMED = "#\\0library "', 'data NAMED = "# library "', COMMAND),
     ('a library covers a built-in function', 'make.hn', 'if builtin(y) and (own or get4(t, p * 16) >= s[OWN]) {', 'if builtin(y) and own {', COMMAND),
+    ('any program writes files that can be run', 'gate.s', '    jne   3f\n    call  own\n    mov   edx, 3\n', '    jne   3f\n    mov   edx, 3\n', GATE),
+    ('any program says which files can be run', 'gate.s', 'childmark:\n    call  own\n', 'childmark:\n', GATE),
+    ('a pipe becomes a command', 'linux.s', '    cmp   eax, 0x8000                   # an ordinary file\n    jne   1f\n', '', COMMAND),
+    ('a command keeps the rights of its owner', 'linux.s', '    and   eax, 0x1ff                    # it runs as whoever starts it\n', '', COMMAND),
 ]
 HH = 'target/release/hh'
 def tests_of(f):

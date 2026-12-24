@@ -1,4 +1,4 @@
-# 528a12af0aac8b80504543e874eee00eab8050dc278c8f92eed15d3ef2099784
+# da8a8214854e202f9a716f7872b3549a3fadf48fe22d4529dd8e73cfb1b37e59
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -17,6 +17,7 @@ const STATE = 11
 const FOLDER = 12
 const PART = 13
 const LOCK = 14
+const MARK = 15
 # How a program ended.
 const STOPPED = 1
 const FAULT = 2
@@ -35,6 +36,7 @@ const PLAIN = 8         # show instructions
 const INTO = 9          # the file for the output, or nil
 const LOCKED = 10       # 1 once this process opens no more files
 const MOST = 11         # the powers it was started with
+const EXECUTABLE = 12   # 1 if that file shall be executable
 # What is known about a program.
 const PROGRAM = 0
 const TEXT = 1          # its text, or nil
@@ -50,19 +52,21 @@ const RELEASE = 4       # this is version 0.4
 # The command runs itself in the next cell to write a listing: then f is the program and l where its lines are.
 fn main(f, l) {
     if kind(f) == 2 { return listing(f, l) }
-    o = list(12)
+    o = list(13)
     o[STEPS] = 1000000000
     o[MEMORY] = 0x10000000
     o[POWERS] = 0
     o[COUNT] = 0
     o[PLAIN] = 0
     o[LOCKED] = 0
+    o[EXECUTABLE] = 0
     o[WORDS] = list(64)
     w = words()
     what = "help"
     if len(w) > 1 { what = w[1] }
     if settings(o, w) == 0 { return 2 }
     o[MOST] = o[POWERS]
+    if o[EXECUTABLE] and (what != "run" or kind(o[INTO]) == 0) { return wrong("--executable goes with humboldt run and --output FILE", "") }
     if what == "help" or what == "--help" or what == "-h" { put(host(6, PART, HELP)); return 0 }
     if what == "table" { put(host(6, PART, PAGE)); return 0 }
     if what == "version" or what == "--version" { put(version(), "\n"); return 0 }
@@ -165,6 +169,7 @@ fn settings(o, w) {
             continue
         }
         if a == "--plain" { o[PLAIN] = 1; continue }
+        if a == "--executable" { o[EXECUTABLE] = 1; continue }
         if i == len(w) { wrong("something has to follow ", a); return 0 }
         b = w[i]
         i += 1
@@ -427,6 +432,8 @@ fn launch(o, p, x, y) {
     cell(o[MEMORY], o[STEPS], o[POWERS])
     if kind(o[READING]) != 0 { if kind(host(6, FOLDER, o[READING], 0)) == 0 { wrong("this is not a folder: ", o[READING]); return REFUSED } }
     if kind(o[WRITING]) != 0 { if kind(host(6, FOLDER, o[WRITING], 1)) == 0 { wrong("this is not a folder: ", o[WRITING]); return REFUSED } }
+    # A file that is there already becomes executable now, because behind the second wall nobody can do that any more.
+    if o[EXECUTABLE] { if host(6, MARK, o[INTO]) == 0 { wrong("this file cannot be made executable: ", o[INTO]); return REFUSED } }
     lock(o)
     host(6, FILE, p[PROGRAM])
     for i in 0 .. len(x) { host(6, i, x[i]) }
@@ -576,16 +583,17 @@ fn writes(f) {
     return 0
 }
 # Writes a file. 1 only if all of it is there.
-fn wrote(name, d) {
-    r = write(name, d)
+fn wrote(name, d) { return done(write(name, d)) }
+fn done(r) {
     if kind(r) == 0 { return 0 }
     return r
 }
 # Output goes to a file if one is named. 0 if that fails.
 fn tell(o, d) {
     if kind(o[INTO]) == 0 { if wrote(1, d) == 0 { wrong("the output cannot be written", ""); return 0 } return 1 }
-    if wrote(o[INTO], d) == 0 { wrong("this file cannot be written: ", o[INTO]); return 0 }
-    return 1
+    if o[EXECUTABLE] { r = done(host(4, o[INTO], d, 1)) } else { r = wrote(o[INTO], d) }
+    if r == 0 { wrong("this file cannot be written: ", o[INTO]) }
+    return r
 }
 # The state a program keeps, from a file if there is one.
 fn kept(o, p) {

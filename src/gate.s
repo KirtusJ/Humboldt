@@ -636,9 +636,15 @@ write:
     ja    refuse
     mov   ebx, eax
     jmp   2f
-1:  xor   edi, edi
-    mov   edx, 1
+1:  mov   edx, 1
     mov   ebx, edx
+    cmp   [rbp + 130], dl               # with a third value a new file can be run. Only the command asks for that
+    jne   3f
+    call  own
+.ifndef WINDOWS
+    mov   edx, 3
+.endif
+3:  xor   edi, edi
     call  openfile
     js    nothing
     mov   r12d, eax
@@ -666,7 +672,7 @@ child:
     movabs rbx, PAGE
     add   rbx, r12
     mov   rdx, [rbp]
-    cmp   rdx, 14
+    cmp   rdx, 15
     ja    refuse
     cmp   edx, 6
     je    1f
@@ -831,8 +837,29 @@ childlock:
     call  own
     call  os_lock
     jmp   nothing
+# 15: a file by its name, if there is one, becomes executable: whoever may read it may run it. 0 if that fails. Only for
+# the command, and before the second wall, which allows nothing of this. Windows has no such mark.
+childmark:
+    call  own
+    mov   eax, 1
+.ifndef WINDOWS
+    mov   edi, eax
+    xor   ebx, ebx
+    mov   edx, 4
+    call  openfile
+    mov   r12d, eax
+    jns   1f
+    cmp   eax, -2                       # there is none. The new one will be a command from the beginning
+    mov   eax, 0
+    sete  al
+    jmp   number
+1:  call  os_mark
+    call  shut
+.endif
+    jmp   number
 
-# Argument edi is a name. Open its file for reading, writing or as a folder: edx 0, 1 or 2.
+# Argument edi is a name. Open its file for reading, writing or as a folder: edx 0, 1 or 2. Or for the command: 3 to write
+# one that can be run if it is new, and 4 to look at one.
 # ebx says which of the two directories limits it. The sign says whether that worked.
 openfile:
     push  rdx
@@ -906,7 +933,7 @@ CHILD:
     .word childinput - _start
     .endr
     .word childfile - _start, childfresh - _start, childstart - _start, childanswer - _start, childsteps - _start
-    .word childoutput - _start, childstate - _start, childfolder - _start, childpart - _start, childlock - _start
+    .word childoutput - _start, childstate - _start, childfolder - _start, childpart - _start, childlock - _start, childmark - _start
 .balign 8
 LIMITS: # of the command and the receiver
     .quad 0x40000000, 4000, 0x1ffffff0, 0x7fffffffffffffff, 0xff

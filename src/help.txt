@@ -21,6 +21,7 @@ PROGRAM is a program, or text that is turned into one first. INPUT is a file,
   --allow NAME     let it use time, random, log, programs (run programs in cells
                    of their own) or commands (start any command, as you can)
   --output FILE    write the output to FILE
+  --executable     and let FILE be run (Linux)
   --plain          show instructions even if the text is known
 
 A program can do only what these options allow. Its output appears when it

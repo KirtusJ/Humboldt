@@ -46,7 +46,8 @@ attacks = {
     'a program of its own with more powers': (args(limits(1, 1, 1, 1, 0xff), (1, 6), obj(0x60000100, 40)).power(6).ret(), 'ended 1 answer 39'),
     'a program in a cell it did not prepare': (args(Code(), (1, 7), (0, 0)).power(6).ret(), 'ended 1 answer 39'),
     'the lock of the command': (args(Code(), (1, 14), (1, 0)).power(6).ret(), 'ended 1 answer 39'),
-    'an order that does not exist': (args(Code(), (1, 15), (1, 0)).power(6).ret(), 'ended 1 answer 39'),
+    'a file of the command becomes a command': (args(Code(), (1, 15), obj(0x60000100, 1)).power(6).ret(), 'ended 1 answer 39'),
+    'an order that does not exist': (args(Code(), (1, 16), (1, 0)).power(6).ret(), 'ended 1 answer 39'),
     'an order for a program that is no number': (args(Code(), obj(0x60000100, 1)).power(6).ret(), 'ended 1 answer 39'),
     'more output than there is': (Code().li(0, 0xffffffff).store(0, 16).ret(), 'refused'),
     'output that starts before the output': (Code().li(0, 0x1000).store(0, 16).ret(), 'refused'),
@@ -163,6 +164,9 @@ with tempfile.TemporaryDirectory() as d:
     os.mkdir(d + '/in'); open(d + '/in/a', 'w').write('precious')
     assert 'a power said no' in go('fn main() { write("a", 5) }', '--write', d + '/in', status=1) and open(d + '/in/a').read() == 'precious'
     assert 'a power said no' in go('fn main() { write("a\\0b", "new") }', '--write', d + '/in', status=1) and open(d + '/in/a').read() == 'precious'
+    # Only the command writes files that can be run, or makes them of others.
+    for s in ('host(4, "new", "#!", 1)', 'host(4, "a", "#!", 1)', 'host(6, 15, "a")'): assert 'a power said no' in go('fn main() { ' + s + ' }', '--write', d + '/in', status=1) and os.listdir(d + '/in') == ['a'] and open(d + '/in/a').read() == 'precious', s
+    assert os.stat(d + '/in/a').st_mode & 0o111 == 0 or WINDOWS
     for w in ('""', '5', 'nil', 'list(1)'): assert 'humboldt: ' in go(f'fn main() {{ return len(command({w}, "")) }}', powers=('commands',), status=1)
     assert 'a power said no' in go('fn main() { return len(command("true", 5)) }', powers=('commands',), status=1)
     assert 'a power said no' in go('fn main() { write("a\\0", "new") }', '--write', d + '/in', status=1) and open(d + '/in/a').read() == 'precious'
@@ -190,4 +194,4 @@ with tempfile.TemporaryDirectory() as d:
         assert go('fn main() { o = command("ls\\0/proc/self/fd", "input") put(o[0 : len(o) - 1]) }', '--read', d, '--write', d, powers=('commands',)) == b'0\n1\n2\n3\n'
         assert 'no memory left' in go('fn main() { return len(command("head\\0-c\\05000000\\0/dev/zero", "")) }', '--memory', '1000000', powers=('commands',), status=1)
         assert 'Seccomp' in open('/proc/self/status').read()
-done(n, 79 if WINDOWS else 87, 'attacks and uses of powers as expected')
+done(n, 83 if WINDOWS else 91, 'attacks and uses of powers as expected')

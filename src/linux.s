@@ -116,12 +116,8 @@ os_random:
 
 os_openfile:
     lea   rax, [rip + FLAGS]
+    mov   r10d, [rax + rdx*4 + 20]      # the rights of a new file, less what the user's mask takes
     mov   edx, [rax + rdx*4]
-    mov   r10d, 0x1b6                   # a new file: read and write for all, less what the user's mask takes
-    test  edx, 0x40
-    jnz   2f
-    xor   r10d, r10d
-2:
     test  esi, esi
     lea   rsi, [rip + NAME]
     jnz   1f
@@ -141,6 +137,42 @@ os_openfile:
 .balign 4
 FLAGS:                                  # closed when another program starts, and:
     .long 0x80000, 0x80241, 0x290000    # read. Write, create, truncate. A path that is a directory
+    .long 0x80241, 0x80900              # the second again. Read, and wait for nobody
+    .long 0, 0x1b6, 0, 0x1ff, 0         # read and write for all, or run too
+
+# The open file r12d becomes executable. eax is 0 if that fails. Devices and pipes stay as they are.
+os_mark:
+    sub   rsp, 144
+    mov   edi, r12d
+    mov   rsi, rsp
+    mov   eax, 5                        # fstat
+    syscall
+    mov   esi, [rsp + 24]               # its kind and its rights
+    add   rsp, 144
+    test  eax, eax
+    jnz   2f
+    mov   eax, esi
+    and   eax, 0xf000
+    cmp   eax, 0x8000                   # an ordinary file
+    jne   1f
+    mov   eax, esi
+    and   eax, 0x124                    # those who may read it, and its owner
+    shr   eax, 2
+    or    eax, 0x40
+    or    eax, esi
+    cmp   eax, esi                      # nothing to change
+    je    1f
+    and   eax, 0x1ff                    # it runs as whoever starts it
+    mov   esi, eax
+    mov   edi, r12d
+    mov   eax, 91                       # fchmod
+    syscall
+    test  eax, eax
+    jnz   2f
+1:  mov   eax, 1
+    ret
+2:  xor   eax, eax
+    ret
 
 # 5: argument n of the command, or nil
 argument:

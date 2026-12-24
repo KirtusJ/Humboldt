@@ -14,7 +14,7 @@ echo 'fn main(text) { put(decimal(count(text, 10)), " lines\n") }' > lines.txt
 ./humboldt run lines.txt README.md
 ```
 
-The command is one file: [`humboldt`](humboldt) for Linux and [`humboldt.exe`](humboldt.exe) for Windows, both for x86-64 and about 430 KB. It needs nothing else: no Rust, C, Python or C library. It is itself written in Humboldt, apart from a gate of 4.6 KB, or 6.0 KB on Windows, and it builds itself.
+The command is one file: [`humboldt`](humboldt) for Linux and [`humboldt.exe`](humboldt.exe) for Windows, both for x86-64 and about 430 KB. It needs nothing else: no Rust, C, Python or C library. It is itself written in Humboldt, apart from a gate of 4.8 KB, or 6.0 KB on Windows, and it builds itself.
 
 This is an alpha, version 0.4. It is tested on Linux and Windows after every change. Reviews found serious mistakes in versions [0.2](acr/04_Reviews.md) and [0.3](acr/05_Review_of_0.3.md). They are repaired and written down there. Do not rely on it where a mistake would hurt.
 
@@ -118,6 +118,7 @@ A text can begin with `use name`. Then it can use what `name.txt` beside it hold
 - An integer has 64 bits. Longer ones can be made of `add64`, `mul64`, `high64` and `below64`, one step at a time.
 - A library is text beside the program. There is no collection of libraries yet.
 - A function cannot have the name of a built-in one. Texts for version 0.4 that define one, for example `stop`, need another name for it. Programs that were made from them still run.
+- `--executable` marks a file that is there already before the program starts, because behind the wall nobody can. It stays marked if the program stops then, and its content stays as it was.
 - With `put`, a program's answer is its exit status: 0 to 255, and any other answer becomes 255. In version 0.3 an answer of 256 looked like a success. Give 0 for success, and write counts to the output.
 
 It is named after the Humboldt penguin and after Alexander and Wilhelm von Humboldt. Kirtus Justus created and named it. [AI acknowledgements](ACKNOWLEDGEMENTS.md)

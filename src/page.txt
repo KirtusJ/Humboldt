@@ -35,7 +35,8 @@ only use its inputs and its own memory, unless whoever runs it allows more.
 RUN     humboldt run FILE [INPUT...]     an INPUT is a file, - for standard input, or =TEXT
         It may take 1000000000 steps (--steps N) and 268435456 bytes of memory (--memory N).
         humboldt make FILE checks a program and writes it as .hb. The text goes to .hn beside it,
-        with a first line that names the program it belongs to. --output FILE writes the output to a file.
+        with a first line that names the program it belongs to. --output FILE writes the output to a file,
+        and with --executable that file can be run (Linux).
 
 VALUES  Integers have 64 bits, signed. Bytes are a sequence of numbers from 0 to 255; text is bytes.
         Lists hold any values. nil is no value. Every sign stops the program if one side is
