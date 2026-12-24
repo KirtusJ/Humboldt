@@ -1,9 +1,11 @@
-# c475848df988dd6f473c8f888a5d9f219a4777c719fcacba0ec9c18979e53d8b
+# 4b44ce60bc5cfb45269bfcb69bb8012bc0fdd90b0ac468d9061f861a70824ce6
 # An assembler for x86-64. It takes lines as GNU as takes them after `.intel_syntax noprefix`, and gives the same bytes.
 #   humboldt run as.hb =gate.s =linux.ld --read . --output FILE
 #   humboldt run as.hb =gate.s =windows.ld =WINDOWS =.imports --read . --output FILE
 # The first input names a file, the second says where things lie, the third gives names to define, and the fourth asks
 # for one section only. Without a fourth the output is all from the first section to the end of the last.
+# Instead of its name the first input can bring all files with it: the name of the first one and a zero byte, and then
+# for each its name, a zero byte, its length in 4 bytes and what is in it. Then no other file is read.
 #
 # It reads the text again and again until no label moves and no jump grows any more. The bytes of that round are right.
 
@@ -363,7 +365,8 @@ const DOT = 49      # the place in the script. -1 outside of it
 const PLACED = 50   # one bit for each section the script has placed
 const INSIDE = 51   # the section it has placed last between these brackets, or -1
 const LINES = 52    # lines read in this round
-const PARTS = 54
+const CLOSED = 54   # 1 if all files are here and no other is read
+const PARTS = 55
 # Of a section, 8 bytes each
 const EACH = 64
 const BASE = 8      # behind its length: where it lies
@@ -391,7 +394,8 @@ const MOST = 0x4000000  # bytes of a section
 fn main(name, script, names, part) {
     if kind(name) != 2 { put("as.hb =FILE [=LAYOUT [=NAMES [=SECTION]]] --read FOLDER\n") return 2 }
     s = assembler()
-    rounds(s, name, script, names)
+    if count(name, 0) > 0 { files(s, name) name = name[0 : find(name, 0, 0)] }
+    if kind(s[ERROR]) == 0 { rounds(s, name, script, names) }
     if kind(s[ERROR]) == 0 { image(s, part) }
     if kind(s[ERROR]) == 2 { put(s[ERROR], "\n") return 1 }
     return 0
@@ -399,7 +403,7 @@ fn main(name, script, names, part) {
 fn assembler() {
     s = list(PARTS)
     s[ROUND] = 0
-    s[NFORMS] = 1 s[NROWS] = 0
+    s[NFORMS] = 1 s[NROWS] = 0 s[CLOSED] = 0
     s[NAMES] = names_(MANY) s[VALUES] = bytes(MANY * 8) s[STATES] = bytes(MANY * 8)
     s[MACROS] = names_(256) s[BODIES] = list(256)
     s[FILES] = names_(64) s[TEXTS] = list(64)
@@ -421,6 +425,18 @@ fn assembler() {
         n += 1
     }
     return s
+}
+fn files(s, t) {
+    s[CLOSED] = 1
+    at = find(t, 0, 0) + 1
+    while at < len(t) {
+        e = find(t, 0, at)
+        if e + 5 > len(t) or s[FILES][2] == 64 { s[ERROR] = "these files are not packed as they should be" return 0 }
+        n = get4(t, e + 1)
+        if e + 5 + n > len(t) { s[ERROR] = "these files are not packed as they should be" return 0 }
+        s[TEXTS][add(s[FILES], t[at : e])] = t[e + 5 : e + 5 + n]
+        at = e + 5 + n
+    }
 }
 fn rounds(s, name, script, names) {
     loop {
@@ -469,12 +485,12 @@ fn switches(s, t) {
 fn image(s, part) {
     p = s[PLACES]
     d = s[SECTIONS]
-    if kind(part) == 2 {
+    if kind(part) == 2 { if len(part) > 0 {
         i = look(d, part)
         if i < 0 { s[ERROR] = join("there is no section ", part) return 0 }
         put(s[BYTES][i][0 : get8(p, i * EACH)])
         return 0
-    }
+    } }
     at = -1
     done = 0
     loop {
@@ -730,15 +746,19 @@ fn last(s, data_) { set8(s[PLACES], s[SECTION] * EACH + PLAIN, data_) return 0 }
 # ---- Texts
 
 fn file(s, name) {
-    i = look(s[FILES], name)
-    if i < 0 {
-        t = read(name)
-        if kind(t) == 0 { return fail(s, "this file cannot be read: ", name) }
-        i = add(s[FILES], name)
-        if i < 0 { return fail(s, "too many files: ", name) }
-        s[TEXTS][i] = t
-    }
+    i = load(s, name)
+    if i < 0 { return fail(s, "this file cannot be read: ", name) }
     enter(s, s[TEXTS][i], name, 0)
+}
+# The number of the text of a file, or -1. Each is read once
+fn load(s, name) {
+    i = look(s[FILES], name)
+    if i >= 0 or s[CLOSED] or len(name) == 0 { return i }
+    t = read(name)
+    if kind(t) == 0 { return -1 }
+    i = add(s[FILES], name)
+    if i >= 0 { s[TEXTS][i] = t }
+    return i
 }
 # Reads the lines of a text, and goes on in the present one
 fn enter(s, t, where, line_) {
@@ -1839,13 +1859,8 @@ fn behind(s, o, k, n) {
 # and NAME : { *(SECTION) }. In a number . is the place, ALIGN(N) the next multiple of N, SIZEOF(NAME) a length.
 
 fn layout(s, name) {
-    i = look(s[FILES], name)
-    if i < 0 {
-        t = read(name)
-        if kind(t) == 0 { s[ERROR] = join("this file cannot be read: ", name) return 0 }
-        i = add(s[FILES], name)
-        s[TEXTS][i] = t
-    }
+    i = load(s, name)
+    if i < 0 { s[ERROR] = join("this file cannot be read: ", name) return 0 }
     s[TEXT] = s[TEXTS][i]
     s[AT] = 0
     s[END] = len(s[TEXT])
