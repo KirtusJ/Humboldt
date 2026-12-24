@@ -61,3 +61,9 @@ A fourth review looked at commit `ae1dff2` on Windows and Linux. Its reviewers i
 | The tool server takes text and hexadecimal at once and ignores one of them. An input that is missing is empty | Two are refused. A missing one is nil, as with the command |
 | The new exit status needs a note for whoever relied on the old one | It is in the README |
 | The README still says version 0.3, no libraries, and below 400 KB | Brought up to date |
+
+## Found in use after version 0.4
+
+| Finding | Change |
+|---|---|
+| `humboldt serve d.hb` gives zeros and a stray byte for the line after one that divided by zero. With `d.txt` it is right. The notes of the Scarlett family have it from Linux, and Kirtus Justus passed it on, also seen on Windows | True on both. To name the line of a stop, the command compiles the text beside the program, in the cell where the program's code was waiting. The next line of input then went to the compiler. No limit was crossed, because the compiler ran in the same cell with the same powers, but the answer was wrong and the status was 0. After a stop the program's code is now put back. A test serves both forms with several stops, and a deliberate fault shows that the test notices |

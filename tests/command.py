@@ -73,6 +73,10 @@ with tempfile.TemporaryDirectory() as d:
     assert go('serve', P + 'words.hb', stdin=b'a b\n') == b'' and go('serve', text('fn main(a) { put(decimal(len(a)), "\\n") }'), stdin=b'a b\n\nc') == b'3\n0\n1\n'
     # The line is found in the notes beside a program, although the program itself may open no files.
     go('make', text('# a program\nfn main(a) {\n    return a[9]\n}\n', 'noted.txt')); assert 'line 4: return a[9]' in go('run', d + '/noted.hb', '=', status=1)
+    # Finding that line takes the compiler. The line of input after it still goes to the program, with its kept state.
+    q = text('keep s 1\nfn main(a) { s[0] += 1 put(decimal(100 / number(a)), "\\n") }\n', 'share.txt'); go('make', q)
+    for f in (q, d + '/share.hb'):
+        k = d + '/shared'; open(k, 'wb').write(b'\0'); m = go('serve', f, '--keep', k, stdin=b'5\n0\n4\n0\n0\n2\n'); assert m == b'20\n25\n50\n' and content(k) == b'\3', (m, content(k))
     os.remove(d + '/noted.hn'); m = go('run', d + '/noted.hb', '=', status=1); assert 'at offset 8: ' in m and 'line' not in m, m
     # Every line of a large input is seen once, at a steady speed. A line that does not fit is a mistake.
     p = text('keep s 16\nfn main(a) { set8(s, 0, get8(s, 0) + 1) set8(s, 8, get8(s, 8) + number(a)) }'); lines, size = (4000, 5000) if WINDOWS else (200000, 100); many = b''.join(str(i).encode().rjust(size, b'0') + b'\n' for i in range(lines)); assert len(many) > 19 * 10**6

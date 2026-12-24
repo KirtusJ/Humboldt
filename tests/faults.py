@@ -64,6 +64,7 @@ faults = [
     ('constants are compared the wrong way', 'make.hn', "if k == '>' { return a > b }", "if k == '>' { return a >= b }", TEXT),
     ('nil shares its register', 'make.hn', '    s[USED] = s[VARS] | s[USED] & 0x8000\n', '    s[USED] = s[VARS]\n', COMMAND),
     ('a missing brace is not noticed', 'make.hn', '    if brackets(s) != 0 { return 0 }\n', '', COMMAND),
+    ('after a stop, serve runs the compiler instead of the program', 'humboldt.hn', '        if e != 0 { p[CODE] = c }\n', '', COMMAND),
     ('a client raises the limit of steps', 'humboldt.hn', 'if number(t) < n { o[STEPS] = number(t) }', 'o[STEPS] = number(t)', MESSAGES),
     ('numbers with leading zeros', 'humboldt.hn', "if e == at or e > at + 1 and j[at] == '0' { return -1 }", 'if e == at { return -1 }', MESSAGES),
     ('line ends inside a text', 'humboldt.hn', "            if c < ' ' { return -1 }\n", '', MESSAGES),
