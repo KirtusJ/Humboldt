@@ -166,6 +166,8 @@ with tempfile.TemporaryDirectory() as d:
     assert 'a power said no' in go('fn main() { write("a\\0b", "new") }', '--write', d + '/in', status=1) and open(d + '/in/a').read() == 'precious'
     # Only the command writes files that can be run, or makes them of others.
     for s in ('host(4, "new", "#!", 1)', 'host(4, "a", "#!", 1)', 'host(6, 15, "a")'): assert 'a power said no' in go('fn main() { ' + s + ' }', '--write', d + '/in', status=1) and os.listdir(d + '/in') == ['a'] and open(d + '/in/a').read() == 'precious', s
+    # Also with a folder to read, and with the power that leaves no second wall behind the gate.
+    assert 'a power said no' in go('fn main() { host(6, 15, "a") }', '--read', d + '/in', powers=('programs', 'commands'), status=1)
     assert os.stat(d + '/in/a').st_mode & 0o111 == 0 or WINDOWS
     for w in ('""', '5', 'nil', 'list(1)'): assert 'humboldt: ' in go(f'fn main() {{ return len(command({w}, "")) }}', powers=('commands',), status=1)
     assert 'a power said no' in go('fn main() { return len(command("true", 5)) }', powers=('commands',), status=1)
@@ -194,4 +196,4 @@ with tempfile.TemporaryDirectory() as d:
         assert go('fn main() { o = command("ls\\0/proc/self/fd", "input") put(o[0 : len(o) - 1]) }', '--read', d, '--write', d, powers=('commands',)) == b'0\n1\n2\n3\n'
         assert 'no memory left' in go('fn main() { return len(command("head\\0-c\\05000000\\0/dev/zero", "")) }', '--memory', '1000000', powers=('commands',), status=1)
         assert 'Seccomp' in open('/proc/self/status').read()
-done(n, 83 if WINDOWS else 91, 'attacks and uses of powers as expected')
+done(n, 84 if WINDOWS else 92, 'attacks and uses of powers as expected')

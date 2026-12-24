@@ -199,6 +199,9 @@ with tempfile.TemporaryDirectory() as d:
         for a in (1, -1):
             assert go('run', text(f'const V = {a << i} * {-a << 63 - i}\nfn main() {{ return V }}')) == b'-9223372036854775808\n'
             go('run', text(f'const V = {a << i} * {a << 63 - i}\nfn main() {{ return V }}'), status=2); go('run', text(f'const V = {a << i} * {-(a << 63 - i) - a}\nfn main() {{ return V }}'), status=2)
+    # Two constants are compared by the compiler itself.
+    pairs = [(a, b) for a in (-1, 0, 7, 8) for b in (-1, 0, 7, 8)]; signs = {'==': int.__eq__, '!=': int.__ne__, '<': int.__lt__, '<=': int.__le__, '>': int.__gt__, '>=': int.__ge__}
+    for o, f in signs.items(): assert go('run', text('fn main() { put(' + ', '.join(f"'0' + ({a} {o} {b})" for a, b in pairs) + ') }')) == b''.join(b'%d' % f(a, b) for a, b in pairs), o
     # Mistakes of the text that an earlier compiler overlooked.
     for t in ('if 1 garbage { return 12 } return 0', 'if 1 { return 123abc } return 0', 'for i in 0 .. 3 { for i in 0 .. 3 { } }', 'put("\\x4")', "return '\\xg0'", 'put("' + 'x' * 60001 + '")'): go('run', text('fn main() { ' + t + ' }'), status=2)
     assert go('run', text('fn main() { i = 5 s = 0 for i in i - 5 .. i { s += 1 } return s }')) == b'5\n'
