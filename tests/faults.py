@@ -12,7 +12,7 @@ import os, random, re, shutil, signal, subprocess, sys, tempfile, time
 if not __debug__: sys.exit('Run Python without -O.')
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); RANDOM = sys.argv[1:2] == ['--random']; only = '' if RANDOM else sys.argv[1] if len(sys.argv) > 1 else ''
 GATE = ['tests/gate.py', './humboldt']; FUZZ = ['target/release/hh', 'fuzz', 'src/x64.hb', '30000', '5']; RECEIVERS = ['target/release/hh', 'receivers', 'src/x64.hb', 'src/eh02.hb', '60000', '5']
-WALL = ['tests/wall.py', './humboldt']; WAYS = ['target/release/hh', 'ways', 'src/x64.hb', 'src/eh02.hb', '1500']; TEXT = ['tests/text.py', './humboldt', '400', '3']; COMMAND = ['tests/command.py', './humboldt']; MESSAGES = ['tests/messages.py', './humboldt', '6000']
+WALL = ['tests/wall.py', './humboldt']; WAYS = ['target/release/hh', 'ways', 'src/x64.hb', 'src/eh02.hb', '1500']; TEXT = ['tests/text.py', './humboldt', '400', '3']; UNSIGNED = ['tests/unsigned.py', './humboldt', 'target/release/hh', '2000']; FORMS = ['tests/forms.py', 'target/release/hh']; COMMAND = ['tests/command.py', './humboldt']; MESSAGES = ['tests/messages.py', './humboldt', '6000']
 CORE = ['cargo', 'test', '--release', '-q', '-p', 'humboldt-core']; SECOND = ['tests/second.py', 'compare', 'target/release/hh', '6000', '5']
 faults = [
     # what, file, text, instead, the tests that should notice
@@ -74,6 +74,18 @@ faults = [
     ('a host says it wrote more than there is', '../core/src/machine.rs', 'if n > free || round', 'if round', CORE),
     ('what a function between keeps is not in order', '../core/src/machine.rs', '                    from = f.base;\n', '', SECOND),
     ('a place just behind the end', '../core/src/machine.rs', 'i as u64 + w as u64 <= n as u64', 'i as u64 + w as u64 <= n as u64 + 1', SECOND),
+    ('a product without a sign has one', 'x64.hn', 'rr(g, 0x1f7, e, 4)', 'rr(g, 0x1f7, e, 5)', UNSIGNED),
+    ('less without a sign is less with one', 'x64.hn', 'flag(g, 2, d)', 'flag(g, 12, d)', UNSIGNED),
+    ('a sum in place of its second number', 'x64.hn', '        if d == e { e = y; y = d }\n        if d != y { rr(g, 0x189, d, y) }\n        if b == 0xa9', '        if d != y { rr(g, 0x189, d, y) }\n        if b == 0xa9', UNSIGNED),
+    ('a carry is lost', '../core/src/machine.rs', ' + (one >> 32) + (two >> 32)', ' + (one >> 32)', CORE),
+    ('the receiver takes a product with a sign', 'eh02.hn', 'if g < 2 or g == 5 { return 0 }', 'if g < 2 { return 0 }', FORMS),
+    ('the receiver takes a product with the steps left', 'eh02.hn', 'if g > 3 { d = FREE }', 'if g > 3 { d = 0x7fff }', FORMS),
+    ('output stays in front of a message', 'x64.hn', '    if a > 15 { li(g, 0, 0x60000000); mem(g, 0x189, 0, OUTPUT) }\n', '', COMMAND),
+    ('a message ends nothing', 'x64.hn', '    if b == 0x88 { li(g, 0, at << 8 | 42); emit(g, 0xe9, 5); exit(g) }\n', '', FUZZ),
+    ('a message is as long as it likes', 'humboldt.hn', 'd = clip(host(6, OUTPUT), SHOWN)', 'd = host(6, OUTPUT)', COMMAND),
+    ('private names are known everywhere', 'make.hn', "    if t[a] == '_' { own = since(s, a) }\n", '', COMMAND),
+    ('a comment looks like the start of a library', 'humboldt.hn', 'data NAMED = "#\\0library "', 'data NAMED = "# library "', COMMAND),
+    ('a library covers a built-in function', 'make.hn', 'if builtin(y) and (own or get4(t, p * 16) >= s[OWN]) {', 'if builtin(y) and own {', COMMAND),
 ]
 HH = 'target/release/hh'
 def tests_of(f):

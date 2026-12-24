@@ -46,6 +46,7 @@ attacks = {
     'a program of its own with more powers': (args(limits(1, 1, 1, 1, 0xff), (1, 6), obj(0x60000100, 40)).power(6).ret(), 'ended 1 answer 39'),
     'a program in a cell it did not prepare': (args(Code(), (1, 7), (0, 0)).power(6).ret(), 'ended 1 answer 39'),
     'the lock of the command': (args(Code(), (1, 14), (1, 0)).power(6).ret(), 'ended 1 answer 39'),
+    'an order that does not exist': (args(Code(), (1, 15), (1, 0)).power(6).ret(), 'ended 1 answer 39'),
     'an order for a program that is no number': (args(Code(), obj(0x60000100, 1)).power(6).ret(), 'ended 1 answer 39'),
     'more output than there is': (Code().li(0, 0xffffffff).store(0, 16).ret(), 'refused'),
     'output that starts before the output': (Code().li(0, 0x1000).store(0, 16).ret(), 'refused'),
@@ -150,6 +151,10 @@ with tempfile.TemporaryDirectory() as d:
     for i in range(16): fill.add(bytes([0xf3, 0x41 | i >> 3 << 2, 0x0f, 0x6f, 0x84 | (i & 7) << 3, 0x27]) + i32(0x60000000)); show.add(bytes([0xf3, 0x41 | i >> 3 << 2, 0x0f, 0x7f, 0x84 | (i & 7) << 3, 0x27]) + i32(0x60000000 + 16 * i))
     open(d + '/fill', 'wb').write(fill.ret().b); open(d + '/show', 'wb').write(show.ret().b)
     assert go('fn main(a, b) { ' + MOST + ' host(6, 6, l) if host(6, 7, a) != 0 { return -1 } host(6, 6, l) if host(6, 7, b) != 0 { return -2 } o = host(6, 10) return len(o) * 1000 + count(o, 0) }', d + '/fill', d + '/show') == b'256256\n'
+    # A program that stops itself, seen by the one that started it: why, where, and its message, which is never output.
+    program('fn main(a) { put("some output") if len(a) == 0 { stop("nothing", " here", 33) } if a[0] == 97 { stop(a) } return a[1] }')
+    ask = 'fn main(x, a) { ' + STARTS + ' host(6, 0, a) e = host(6, 7, c) put(decimal(e), " ", decimal(host(6, 8) & 255), " ", host(6, 10)) return host(6, 8) >> 8 != 0 }'
+    for a, want in ((b'', b'1 42 nothing here!'), (b'abc', b'1 42 abc'), (b'b', b'1 33 some output')): assert go(ask, d + '/x', '=' + a.decode(), status=1).encode() == want, a
     # A program gives no more than the other may use, and no more state than a program can keep.
     assert 'no memory left' in go('fn main() { ' + MOST + ' set8(l, 0, 1000) host(6, 6, l) host(6, 0, bytes(1001)) }', status=1)
     assert 'a power said no' in go('fn main() { ' + MOST + ' host(6, 6, l) host(6, 4, bytes(256)) }', status=1)
@@ -185,4 +190,4 @@ with tempfile.TemporaryDirectory() as d:
         assert go('fn main() { o = command("ls\\0/proc/self/fd", "input") put(o[0 : len(o) - 1]) }', '--read', d, '--write', d, powers=('commands',)) == b'0\n1\n2\n3\n'
         assert 'no memory left' in go('fn main() { return len(command("head\\0-c\\05000000\\0/dev/zero", "")) }', '--memory', '1000000', powers=('commands',), status=1)
         assert 'Seccomp' in open('/proc/self/status').read()
-done(n, 75 if WINDOWS else 83, 'attacks and uses of powers as expected')
+done(n, 79 if WINDOWS else 87, 'attacks and uses of powers as expected')

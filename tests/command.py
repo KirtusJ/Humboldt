@@ -107,6 +107,42 @@ with tempfile.TemporaryDirectory() as d:
     # A name of the text counts and not that of a library. Two libraries with one name are a mistake.
     text('const K = 1\nfn f() { return K }\n', 'three.txt'); text('use three\nconst M = 7\n', 'two.txt'); assert go('run', text('use two, three\nfn f() { return M }\nfn main() { return f() }', 'v.txt')) == b'7\n'
     for t in ('fn f() { return 2 }', 'const K = 2', 'data K = "a"'): text(t + '\n', 'two.txt'); assert 'two libraries have this name, in library two, line 1' in go('run', text('use three, two\nfn main() { return 1 }', 'v.txt'), status=2)
+    # A name that begins with _ belongs to its file. Each of these files has its own, for a function, a constant, data and variables.
+    lib = '# library of what every file needs\n%s\nconst _K = %d\ndata _D = "%s"\nfn _help(_n) { _m = _n * _K return _m }\n# library three\nfn %s(n) { return _help(n) + len(_D) }'
+    text(lib % ('use two', 10, 'four', 'ten'), 'one.txt'); text(lib % ('', 100, 'seven..', 'hundred'), 'two.txt')
+    assert go('run', text('use one\nconst _K = 1000\ndata _D = "-"\nfn _help(a, b) { return a * b * _K }\nfn main() { _n = 3 put(decimal(ten(_n)), " ", decimal(hundred(_n)), " ", decimal(_help(_n, 2)), _D) }', 'v.txt')) == b'34 307 6000-'
+    own = 'a name that begins with _ can be used only in its own file'
+    for t in ('return _help(1)', 'return _K', 'return _D', '_K += 1', '_D[0] = 1'): m = go('run', text('use one\nfn main() {\n x = ten(1)\n ' + t + ' }', 'v.txt'), status=2); assert f':4: {own}, at _' in m, m
+    text('use one\nfn wrong(n) {\n return _more(n) }\nfn right(n) { return ten(n) }', 'three.txt'); m = go('run', text('use three\nfn _more(n) { return n }\nfn main() { return wrong(1) }', 'v.txt'), status=2); assert own + ', in library three, line 3: ' in m, m
+    assert go('run', text('use three\nfn _more(n) { return n }\nfn main() { return right(1) }', 'v.txt')) == b'14\n' and 'no value yet, at _x' in go('run', text('fn main() { return _x }'), status=2) and 'no function with this name, at _f' in go('run', text('fn main() { return _f() }'), status=2)
+    # The name of a built-in function has one meaning only, in a text and in a library. A variable or a constant covers nothing.
+    names = 'put stop paste set2 set4 set8 set2b set4b get2 get4 get8 get2b get4b len bytes list kind sar ror wadd wmul add64 mul64 high64 below64 count find host time random log read write command decimal number'.split()
+    for i, name in enumerate(names):
+        taken = 'this is the name of a built-in function. Choose another, '; t = f'\nfn {name}(a) {{ return 5 }}\n'
+        assert f':3: {taken}at {name}\n' in go('run', text('fn main() { return 1 }\n' + t), status=2), name
+        text(t, 'three.txt'); assert f'{taken}in library three, line 2: fn {name}(a)' in go('run', text('use three\nfn main() { return 1 }', 'v.txt'), status=2), name
+        assert go('run', text(f'const {name} = 5\nfn main() {{ return {name} }}' if i % 2 else f'fn main() {{ {name} = 5 return {name} }}')) == b'5\n', name
+    assert not [w for w in names if w != 'host' and not re.search(rf'\b{w}\b', page)], 'the page lacks a name'
+    # A program stops itself. Its message goes to standard error and nothing to the output, and state and files stay.
+    p = text('keep s 1\nfn main(a) {\n s[0] += 1 put("output")\n if len(a) == 0 { stop("nothing to read") }\n if a[0] == 97 { inside(a) } return 3 }\nfn inside(a) { put("more")\n stop("no ", a, 33, "\\n") }')
+    open(o, 'wb').write(b'old'); open(k, 'wb').write(b'\7')
+    go('make', p); code = content(d + '/p.hb')
+    for a, want in (('', ': nothing to read\nline 4: if len(a) == 0 { stop("nothing to read") }\n'), ('ab', ': no ab!\nline 7: stop("no ", a, 33, "\\n") }\n')):
+        r = subprocess.run([*H, 'run', p, '=' + a, '--keep', k, '--output', o], capture_output=True); n += 1; said, at = r.stderr.decode(), int(re.match('.* at offset (\\d+)', r.stderr.decode())[1])
+        assert r.returncode == 1 and r.stdout == b'' and said == f'humboldt: {p} stopped at offset {at}{want}' and code[at] == 0x88 and content(o) == b'old' and content(k) == b'\7', r
+        assert go('run', p, '=' + a, status=1) == said
+    assert go('run', p, '=x', '--keep', k, status=3) == 'output' and content(k) == b'\x08'
+    # A put in a message is no put: the answer of this program is shown.
+    p = text('fn main(a) { if len(a) > 3 { stop("too ", "long") } return len(a) }'); assert go('run', p, '=abc') == b'3\n' and 'too long\n' in go('run', p, '=abcd', status=1)
+    r = subprocess.run([*H, 'serve', p], input=b'a\nabcd\nab\n', capture_output=True); n += 1; assert r.stderr.count(b'too long') == 1 and r.returncode == 0, r
+    p = text('fn main(a) { stop(a) }')
+    for a, want in ((b'x' * 1000, b'x' * 1000), (b'x' * 1001, b'x' * 1000), (b'x' * 5000000, b'x' * 1000), ('é'.encode() * 600, 'é'.encode() * 500), (b'x' + 'é'.encode() * 600, b'x' + 'é'.encode() * 499), (b'', b'it stopped itself'), (b'\n', b'it stopped itself'), (b'a\n\n', b'a\n'), (bytes(range(256)), bytes(range(256)))):
+        r = subprocess.run([*H, 'run', p, '-'], input=a, capture_output=True); n += 1; assert r.returncode == 1 and r.stderr == f'humboldt: {p} stopped at offset 8: '.encode() + want + b'\nline 1: fn main(a) { stop(a) }\n', (a[:9], r)
+    for t, want in (('stop(nil)', 'wrong kind'), ('stop(300)', 'outside its limits'), ('stop(list(1))', 'wrong kind'), ('stop("a", 7 / len(""))', 'division by zero')): assert want in go('run', text('fn main() { ' + t + ' }'), status=1), t
+    for t, want in (('stop("a") return 1', 'nothing reaches this statement'), ('return stop("a")', 'this gives no value'), ('stop()', 'expected a value'), ('x = put(1)', 'this gives no value')): assert want in go('run', text('fn main() { ' + t + ' }'), status=2), t
+    text('fn check(a) {\n if len(a) < 2 {\n  stop("it is short: ", a) } }', 'three.txt'); assert 'it is short: x\nin library three, line 3: stop("it is short: ", a) } }\n' in go('run', text('use three\nfn main(a) { check(a) put("fine") }', 'v.txt'), '=x', status=1) and go('run', d + '/v.txt', '=xy') == b'fine'
+    said = go('mcp', text('fn main(a) { stop(a) }', 'stops.txt'), stdin=b''.join(json.dumps({'jsonrpc': '2.0', 'id': i, 'method': 'tools/call', 'params': {'name': 'stops', 'arguments': a}}).encode() + b'\n' for i, a in enumerate(({'input': 'the "reason"'}, {'input_hex': 'ff00' * 600}))))
+    said = [json.loads(l)['result'] for l in said.splitlines()]; assert said[0] == {'resultType': 'complete', 'content': [{'type': 'text', 'text': 'stopped at offset 8: the "reason"\nline 1: fn main(a) { stop(a) }\n'}], 'isError': True} and said[1]['content'][0]['text'].startswith('stopped at offset 8: in hexadecimal: ff00ff00') and said[1]['isError'], said
     # A constant product may reach exactly the lowest number, and no number further.
     for i in range(1, 63):
         for a in (1, -1):

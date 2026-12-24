@@ -24,6 +24,7 @@ jobs:
       - run: python3 tests/command.py ./humboldt
       - run: python3 tests/messages.py ./humboldt 20000
       - run: python3 tests/text.py ./humboldt 600 1
+      - run: python3 tests/unsigned.py ./humboldt target/release/hh
       - run: python3 tests/second.py compare target/release/hh 20000 1
       - run: target/release/hh fuzz src/x64.hb 200000 1
       - run: target/release/hh receivers src/x64.hb src/eh02.hb 200000 1
@@ -40,6 +41,7 @@ jobs:
       - run: python tests/gate.py ./humboldt.exe
       - run: python tests/command.py ./humboldt.exe
       - run: python tests/messages.py ./humboldt.exe 20000
+      - run: python tests/unsigned.py ./humboldt.exe
       - run: python -m pip install --quiet mcp && python tests/mcp_client.py ./humboldt.exe
       - name: The Windows command builds both
         shell: bash

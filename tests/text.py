@@ -21,7 +21,10 @@ def div(a, b):
     q = abs(a) // abs(b); return fit(q if (a < 0) == (b < 0) else -q)
 def rem(a, b): return a - b * div(a, b)
 def ror(a, b): a &= 2**32 - 1; b &= 31; return (a >> b | a << 32 - b) & 2**32 - 1
-ENV = dict(fit=fit, shl=shl, shr=shr, div=div, rem=rem, ror=ror, Stop=Stop)
+def signed(v): v %= 2 * M; return v - 2 * M if v >= M else v
+def high64(a, b): return signed((a % (2 * M)) * (b % (2 * M)) // (2 * M))
+WHOLE = dict(add64=lambda a, b: signed(a + b), mul64=lambda a, b: signed(a * b), high64=high64, below64=lambda a, b: int(a % (2 * M) < b % (2 * M)))
+ENV = dict(fit=fit, shl=shl, shr=shr, div=div, rem=rem, ror=ror, Stop=Stop, **WHOLE)
 LEVEL = {'|': 1, '^': 2, '&': 3, '<<': 4, '>>': 4, '+': 5, '-': 5, '*': 6, '/': 6, '%': 6}
 PY = {'|': '(%s | %s)', '^': '(%s ^ %s)', '&': '(%s & %s)', '<<': 'shl(%s, %s)', '>>': 'shr(%s, %s)', '+': 'fit(%s + %s)', '-': 'fit(%s - %s)', '*': 'fit(%s * %s)', '/': 'div(%s, %s)', '%': 'rem(%s, %s)'}
 class Function:
@@ -39,12 +42,12 @@ class Function:
             if y <= l or R.random() < .1: b = f'({b})'
             return f'{a} {o} {b}', l, PY[o] % (p, q)
         if k < .88: a, x, p = s.value(d - 1); return f'-({a})', 8, f'fit(0 - {p})'
-        if k < .91: a, x, p = s.value(d - 1); return f'~({a})', 8, f'(~{p})'
-        if k < .95: c, p = s.condition(d - 1); return f'({c})', 9, f'int({p})'
-        if s.others and k < .99:
+        if k < .90: a, x, p = s.value(d - 1); return f'~({a})', 8, f'(~{p})'
+        if k < .93: c, p = s.condition(d - 1); return f'({c})', 9, f'int({p})'
+        if s.others and k < .97:
             f, n = R.choice(s.others); a = [s.value(d - 1) for _ in range(n)]
             return f'{f}({", ".join(x[0] for x in a)})', 9, f'{f}({", ".join(x[2] for x in a)})'
-        a, b = s.value(d - 1), s.value(d - 1); return f'ror({a[0]}, {b[0]})', 9, f'ror({a[2]}, {b[2]})'
+        a, b = s.value(d - 1), s.value(d - 1); f = R.choice(['ror', *WHOLE]); return f'{f}({a[0]}, {b[0]})', 9, f'{f}({a[2]}, {b[2]})'
     def condition(s, d):
         k = R.random()
         if d > 0 and k < .4:
