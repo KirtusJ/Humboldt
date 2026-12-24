@@ -1,0 +1,1891 @@
+# 62790ed107705da1e88a159fe8cf6bb619598a02c27464f71da9caeb7a65cd3f
+# An assembler for x86-64. It takes lines as GNU as takes them after `.intel_syntax noprefix`, and gives the same bytes.
+#   humboldt run as.hb =gate.s =linux.ld --read . --output FILE
+#   humboldt run as.hb =gate.s =windows.ld =WINDOWS =.imports --read . --output FILE
+# The first input names a file, the second says where things lie, the third gives names to define, and the fourth asks
+# for one section only. Without a fourth the output is all from the first section to the end of the last.
+#
+# It reads the text again and again until no label moves and no jump grows any more. The bytes of that round are right.
+
+# ---- Instructions. A new one is a new line here:
+#   names | map:prefix:opcode conditions | operands | width
+# names    several if the middle bits of the opcode (kkk), the middle field (/k) or the opcode itself (60-6d) count them;
+#          `.` for one that does not exist. None: the names of the line before. A form further up is preferred.
+# map      0 one byte, 1 0f, 2 0f38, 3 0f3a
+# prefix   - none, 66 f3 f2; o: 66 if the width is 16 bits
+# opcode   xx, or xx-yy with yy for more than 8 bits, +r with the register, +c with the condition the name ends in,
+#          /0 to /7 the middle field
+# conditions: m memory only, r registers only, W1 always 64 bits, lock can be locked, rep can be repeated, prefix is
+#          one, rmN a fixed register
+# operands reg low middle field or opcode, rm register or memory, acc rax, both twice the same register, cl, dx, one 1,
+#          i8 a signed byte, u8 any byte, iw 16 bits, iz as wide as the operands but at most 32 bits, iv as wide as they,
+#          j8 j4 a label that near, seg cr dr special registers, xreg xrm vectors
+# width    of ordinary operands: b 8, w 16, d 32, q 64, g all, z not 8, y 32 or 64, h 16 or 32, i not 64,
+#          p 16 or 64, n not 8 and nothing is said about it. Then 1, 2 or 4: bytes of the second one.
+#          Then B W D Q X: memory of vectors, 1 to 16 bytes
+data TABLE = "add or adc sbb and sub xor | 0:o:00kkk00w lock | rm,reg | g
+ | 0:o:00kkk01w | reg,rm | g
+ | 0:o:83/k lock | rm,i8 | z
+ | 0:o:00kkk10w | acc,iz | g
+ | 0:o:80-81/k lock | rm,iz | g
+cmp | 0:o:38-39 | rm,reg | g
+ | 0:o:3a-3b | reg,rm | g
+ | 0:o:83/7 | rm,i8 | z
+ | 0:o:3c-3d | acc,iz | g
+ | 0:o:80-81/7 | rm,iz | g
+test | 0:o:84-85 | rm,reg | g
+ | 0:o:84-85 | reg,rm | g
+ | 0:o:a8-a9 | acc,iz | g
+ | 0:o:f6-f7/0 | rm,iz | g
+mov | 0:o:88-89 | rm,reg | g
+ | 0:o:8a-8b | reg,rm | g
+ | 0:-:b0+r | low,iz | b
+ | 0:o:b8+r | low,iz | h
+ | 0:o:c6-c7/0 | rm,iz | g
+ | 0:-:b8+r W1 | low,iv | q
+ | 0:-:8c m | rm,seg | w
+ | 0:o:8c r | rm,seg | n
+ | 0:-:8e m | seg,rm | w
+ | 0:-:8e r | seg,rm | n
+ | 1:-:20 r | rm,cr | q
+ | 1:-:21 r | rm,dr | q
+ | 1:-:22 r | cr,rm | q
+ | 1:-:23 r | dr,rm | q
+movabs | 0:-:b8+r W1 | low,iv | q
+xchg | 0:o:90+r | low,acc | z
+ | 0:o:90+r | acc,low | z
+ | 0:o:86-87 lock | rm,reg | g
+ | 0:o:86-87 lock | reg,rm | g
+lea | 0:o:8d m | reg,rm | z
+push | 0:o:50+r | low | p
+ | 0:-:6a | i8 | q
+ | 0:-:68 | iz | q
+ | 0:o:ff/6 | rm | p
+pop | 0:o:58+r | low | p
+ | 0:o:8f/0 | rm | p
+inc dec | 0:o:fe-ff/k lock | rm | g
+. . not neg | 0:o:f6-f7/k lock | rm | g
+. . . . mul imul div idiv | 0:o:f6-f7/k | rm | g
+imul | 1:o:af | reg,rm | z
+ | 0:o:6b | reg,rm,i8 | z
+ | 0:o:69 | reg,rm,iz | z
+ | 0:o:6b | both,i8 | z
+ | 0:o:69 | both,iz | z
+rol ror rcl rcr shl shr . sar | 0:o:d0-d1/k | rm,one | g
+ | 0:o:c0-c1/k | rm,u8 | g
+ | 0:o:d2-d3/k | rm,cl | g
+shld | 1:o:a4 | rm,reg,u8 | z
+ | 1:o:a5 | rm,reg,cl | z
+shrd | 1:o:ac | rm,reg,u8 | z
+ | 1:o:ad | rm,reg,cl | z
+movzx | 1:o:b6 | reg,rm | z1
+ | 1:o:b7 | reg,rm | z2
+movsx | 1:o:be | reg,rm | z1
+ | 1:o:bf | reg,rm | z2
+ | 0:-:63 r | reg,rm | y4
+movsxd | 0:-:63 | reg,rm | y4
+bswap | 1:-:c8+r | low | y
+bsf bsr | 1:o:bc-bd | reg,rm | z
+popcnt | 1:of3:b8 | reg,rm | z
+tzcnt lzcnt | 1:of3:bc-bd | reg,rm | z
+crc32 | 2:f2:f0 | reg,rm | y1
+ | 2:f2:f1 | reg,rm | y
+bt | 1:o:a3 | rm,reg | z
+bts | 1:o:ab lock | rm,reg | z
+btr | 1:o:b3 lock | rm,reg | z
+btc | 1:o:bb lock | rm,reg | z
+bt | 1:o:ba/4 | rm,u8 | z
+. . . . . bts btr btc | 1:o:ba/k lock | rm,u8 | z
+cmpxchg | 1:o:b0-b1 lock | rm,reg | g
+xadd | 1:o:c0-c1 lock | rm,reg | g
+cmpxchg8b | 1:-:c7/1 m lock | rm | q
+cmpxchg16b | 1:-:c7/1 m W1 lock | rm | -
+rdrand | 1:o:c7/6 r | rm | z
+rdseed | 1:o:c7/7 r | rm | z
+j | 0:-:70+c | j8 | q
+ | 1:-:80+c | j4 | q
+jmp | 0:-:eb | j8 | q
+ | 0:-:e9 | j4 | q
+ | 0:-:ff/4 | rm | q
+call | 0:-:e8 | j4 | q
+ | 0:-:ff/2 | rm | q
+cmov | 1:o:40+c | reg,rm | z
+set | 1:-:90+c | rm | b
+ret | 0:-:c3 rep | |
+ | 0:-:c2 | iw | 
+leave | 0:-:c9 | |
+retfq | 0:-:cb W1 | |
+iretq | 0:-:cf W1 | |
+int | 0:-:cd | u8 | 
+int3 | 0:-:cc | |
+syscall | 1:-:05 | |
+sysretq | 1:-:07 W1 | |
+ud2 | 1:-:0b | |
+nop | 0:-:90 | |
+ | 1:o:1f/0 | rm | z
+pause | 0:f3:90 | |
+endbr64 | 1:f3:1e/7 rm2 | |
+hlt cmc | 0:-:f4-f5 | |
+clc stc cli sti cld std | 0:-:f8-fd | |
+sahf lahf | 0:-:9e-9f | |
+pushfq popfq | 0:-:9c-9d | |
+cwde cdq | 0:-:98-99 | |
+cdqe cqo | 0:-:98-99 W1 | |
+cbw cwd | 0:66:98-99 | |
+movsb movsd cmpsb cmpsd | 0:-:a4-a7 rep | |
+stosb stosd lodsb lodsd scasb scasd | 0:-:aa-af rep | |
+. movsq . cmpsq | 0:-:a4-a7 rep W1 | |
+. stosq . lodsq . scasq | 0:-:aa-af rep W1 | |
+. movsw . cmpsw | 0:66:a4-a7 rep | |
+. stosw . lodsw . scasw | 0:66:aa-af rep | |
+lock | 0:-:f0 prefix | |
+repne rep | 0:-:f2-f3 prefix | |
+repnz repe | 0:-:f2-f3 prefix | |
+. repz | 0:-:f2-f3 prefix | |
+in | 0:o:ec-ed | acc,dx | i
+ | 0:o:e4-e5 | acc,u8 | i
+out | 0:o:ee-ef | dx,acc | i
+ | 0:o:e6-e7 | u8,acc | i
+cpuid | 1:-:a2 | |
+wrmsr rdtsc rdmsr rdpmc | 1:-:30-33 | |
+rdtscp | 1:-:01/7 rm1 | |
+swapgs | 1:-:01/7 rm0 | |
+xgetbv | 1:-:01/2 rm0 | |
+xsetbv | 1:-:01/2 rm1 | |
+clac | 1:-:01/1 rm2 | |
+stac | 1:-:01/1 rm3 | |
+clts | 1:-:06 | |
+invd wbinvd | 1:-:08-09 | |
+lfence | 1:-:ae/5 rm0 | |
+mfence | 1:-:ae/6 rm0 | |
+sfence | 1:-:ae/7 rm0 | |
+fninit | 0:-:db/4 rm3 | |
+sgdt sidt lgdt lidt . . . invlpg | 1:-:01/k m | rm | -
+. . lldt ltr | 1:-:00/k | rm | w
+fxsave fxrstor ldmxcsr stmxcsr xsave xrstor . clflush | 1:-:ae/k m | rm | -
+fxsave64 fxrstor64 . . xsave64 xrstor64 | 1:-:ae/k m W1 | rm | -
+prefetchnta prefetcht0 prefetcht1 prefetcht2 | 1:-:18/k m | rm | -
+movnti | 1:-:c3 m | rm,reg | y
+movd | 1:66:6e | xreg,rm | d
+ | 1:66:7e | rm,xreg | d
+movq | 1:f3:7e | xreg,xrm | Q
+ | 1:66:d6 m | xrm,xreg | Q
+ | 1:66:6e W1 | xreg,rm | q
+ | 1:66:7e W1 | rm,xreg | q
+movdqu | 1:f3:6f | xreg,xrm | X
+ | 1:f3:7f m | xrm,xreg | X
+movdqa | 1:66:6f | xreg,xrm | X
+ | 1:66:7f m | xrm,xreg | X
+movups | 1:-:10 | xreg,xrm | X
+ | 1:-:11 m | xrm,xreg | X
+movaps | 1:-:28 | xreg,xrm | X
+ | 1:-:29 m | xrm,xreg | X
+movupd | 1:66:10 | xreg,xrm | X
+ | 1:66:11 m | xrm,xreg | X
+movapd | 1:66:28 | xreg,xrm | X
+ | 1:66:29 m | xrm,xreg | X
+movss | 1:f3:10 | xreg,xrm | D
+ | 1:f3:11 m | xrm,xreg | D
+movsd | 1:f2:10 | xreg,xrm | Q
+ | 1:f2:11 m | xrm,xreg | Q
+movntdq | 1:66:e7 m | xrm,xreg | X
+movmskps | 1:-:50 r | reg,xrm | d
+movmskpd | 1:66:50 r | reg,xrm | d
+pmovmskb | 1:66:d7 r | reg,xrm | d
+punpcklbw punpcklwd punpckldq packsswb pcmpgtb pcmpgtw pcmpgtd packuswb | 1:66:60-67 | xreg,xrm | X
+punpckhbw punpckhwd punpckhdq packssdw punpcklqdq punpckhqdq | 1:66:68-6d | xreg,xrm | X
+pcmpeqb pcmpeqw pcmpeqd | 1:66:74-76 | xreg,xrm | X
+. psrlw psrld psrlq paddq pmullw | 1:66:d0-d5 | xreg,xrm | X
+psubusb psubusw pminub pand paddusb paddusw pmaxub pandn | 1:66:d8-df | xreg,xrm | X
+pavgb psraw psrad pavgw pmulhuw pmulhw | 1:66:e0-e5 | xreg,xrm | X
+psubsb psubsw pminsw por paddsb paddsw pmaxsw pxor | 1:66:e8-ef | xreg,xrm | X
+. psllw pslld psllq pmuludq pmaddwd psadbw | 1:66:f0-f6 | xreg,xrm | X
+psubb psubw psubd psubq paddb paddw paddd | 1:66:f8-fe | xreg,xrm | X
+. . psrlw . psraw . psllw | 1:66:71/k r | xrm,u8 | X
+. . psrld . psrad . pslld | 1:66:72/k r | xrm,u8 | X
+. . psrlq psrldq . . psllq pslldq | 1:66:73/k r | xrm,u8 | X
+pshufd | 1:66:70 | xreg,xrm,u8 | X
+pshufhw | 1:f3:70 | xreg,xrm,u8 | X
+pshuflw | 1:f2:70 | xreg,xrm,u8 | X
+pshufb phaddw phaddd phaddsw pmaddubsw phsubw phsubd phsubsw | 2:66:00-07 | xreg,xrm | X
+psignb psignw psignd pmulhrsw | 2:66:08-0b | xreg,xrm | X
+pabsb pabsw pabsd | 2:66:1c-1e | xreg,xrm | X
+pmuldq pcmpeqq | 2:66:28-29 | xreg,xrm | X
+pminsb pminsd pminuw pminud pmaxsb pmaxsd pmaxuw pmaxud pmulld | 2:66:38-40 | xreg,xrm | X
+ptest | 2:66:17 | xreg,xrm | X
+palignr | 3:66:0f | xreg,xrm,u8 | X
+pinsrb | 3:66:20 r | xreg,rm,u8 | d
+ | 3:66:20 m | xreg,rm,u8 | b
+pinsrd | 3:66:22 | xreg,rm,u8 | d
+pinsrq | 3:66:22 W1 | xreg,rm,u8 | q
+pextrd | 3:66:16 | rm,xreg,u8 | d
+pextrq | 3:66:16 W1 | rm,xreg,u8 | q
+aesimc aesenc aesenclast aesdec aesdeclast | 2:66:db-df | xreg,xrm | X
+pclmulqdq | 3:66:44 | xreg,xrm,u8 | X
+sha1nexte sha1msg1 sha1msg2 sha256rnds2 sha256msg1 sha256msg2 | 2:-:c8-cd | xreg,xrm | X
+sha1rnds4 | 3:-:cc | xreg,xrm,u8 | X
+sqrtps rsqrtps rcpps andps andnps orps xorps addps mulps | 1:-:51-59 | xreg,xrm | X
+sqrtpd . . andpd andnpd orpd xorpd addpd mulpd | 1:66:51-59 | xreg,xrm | X
+subps minps divps maxps | 1:-:5c-5f | xreg,xrm | X
+subpd minpd divpd maxpd | 1:66:5c-5f | xreg,xrm | X
+sqrtss . . . . . . addss mulss cvtss2sd . subss minss divss maxss | 1:f3:51-5f | xreg,xrm | D
+sqrtsd . . . . . . addsd mulsd cvtsd2ss . subsd minsd divsd maxsd | 1:f2:51-5f | xreg,xrm | Q
+unpcklps unpckhps | 1:-:14-15 | xreg,xrm | X
+unpcklpd unpckhpd | 1:66:14-15 | xreg,xrm | X
+shufps | 1:-:c6 | xreg,xrm,u8 | X
+shufpd | 1:66:c6 | xreg,xrm,u8 | X
+cvtdq2ps | 1:-:5b | xreg,xrm | X
+cvtps2dq | 1:66:5b | xreg,xrm | X
+cvttps2dq | 1:f3:5b | xreg,xrm | X
+ucomiss comiss | 1:-:2e-2f | xreg,xrm | D
+ucomisd comisd | 1:66:2e-2f | xreg,xrm | Q
+cvtsi2ss | 1:f3:2a | xreg,rm | y
+cvtsi2sd | 1:f2:2a | xreg,rm | y
+cvttss2si cvtss2si | 1:f3:2c-2d | reg,xrm | yD
+cvttsd2si cvtsd2si | 1:f2:2c-2d | reg,xrm | yQ
+"
+data CONDITIONS = "o\0no\0b\0ae\0e\0ne\0be\0a\0s\0ns\0p\0np\0l\0ge\0le\0g\0c\0nc\0z\0nz\0nae\0nb\0na\0nbe\0pe\0po\0nge\0nl\0ng\0nle\0"
+data SAME = 02 03 04 05 02 03 06 07 0a 0b 0c 0d 0e 0f     # those from c on are other names for these
+# Letters of the width: a bit for each allowed size of 8, 16, 32 and 64 bits, with 128 more if 64 needs a prefix of its
+# own. Then the bytes to take if nothing says how wide, or 0.
+data LETTERS = "-bwdqgzyhipn"
+data WIDTHS = 0f 01 01 01 02 02 04 04 08 08 8f 00 8e 00 8c 00 06 00 07 00 0a 08 0e 00
+
+# A row of the table in 16 bytes: opcode, map, prefix, middle field (8 counted, 255 none), flags u16, letter, bytes of
+# memory of vectors, bytes of the second operand, number of operands, the operands, fixed register
+const FLAGS = 4
+const LETTER = 6
+const VECTOR = 7
+const SECOND = 8
+const COUNT = 9
+const KINDS = 10
+const FIXED = 13
+const F16 = 1
+const FWIDE = 2
+const FMEMORY = 4
+const FREGISTER = 8
+const FLOCK = 16
+const FREP = 32
+const FSIZE = 64
+const FCONDITION = 128
+const FRANGE = 256
+const FLOW = 512
+const FPREFIX = 1024
+const FMIDDLE = 2048
+data OPERANDS = "reg\0rm\0low\0acc\0both\0xreg\0xrm\0seg\0cr\0dr\0cl\0dx\0one\0i8\0u8\0iw\0iz\0iv\0j8\0j4\0"
+const REG = 0
+const RM = 1
+const LOW = 2
+const ACC = 3
+const BOTH = 4
+const XREG = 5
+const XRM = 6
+const SEG = 7
+const CL = 10
+const DX = 11
+const ONE = 12
+const I8 = 13
+const U8 = 14
+const IW = 15
+const IZ = 16
+const IV = 17
+const J8 = 18
+const J4 = 19
+data WORDS = "a register\0a register or memory\0a register\0al, ax, eax or rax\0a register\0an xmm register\0an xmm register or memory\0ds, es, fs, gs or ss\0a control register\0a debug register\0cl\0dx\01\0a number from -128 to 127\0a number of 8 bits\0a number of 16 bits\0a number\0a number\0a label\0a label\0"
+
+# Registers, 16 for each size or kind
+data REGISTERS = "rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15 eax ecx edx ebx esp ebp esi edi r8d r9d r10d r11d r12d r13d r14d r15d ax cx dx bx sp bp si di r8w r9w r10w r11w r12w r13w r14w r15w al cl dl bl spl bpl sil dil r8b r9b r10b r11b r12b r13b r14b r15b xmm0 xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15 . . . . ah ch dh bh . . . . . . . . es cs ss ds fs gs . . . . . . . . . . cr0 . cr2 cr3 cr4 . . . cr8 . . . . . . . dr0 dr1 dr2 dr3 . . dr6 dr7 . . . . . . . . rip riz "
+data SIZES = 64 32 16 08 00 08 00 00 00 00        # in decimal digits
+const VECTORS = 4
+const HIGH = 5
+const SEGMENTS = 6
+const CONTROL = 7
+const DEBUG = 8
+const NAMED = 9     # rip and riz
+# Instructions that do nothing, 1 to 11 bytes long. They fill gaps between instructions.
+data NOPS = 90 66 90 0f 1f 00 0f 1f 40 00 0f 1f 44 00 00 66 0f 1f 44 00 00 0f 1f 80 00 00 00 00 0f 1f 84 00 00 00 00 00
+  66 0f 1f 84 00 00 00 00 00 66 2e 0f 1f 84 00 00 00 00 00 66 66 2e 0f 1f 84 00 00 00 00 00
+
+# ---- Parts of s
+const TEXT = 0      # what is read now
+const AT = 1        # the place in it
+const END = 2       # the end of this line
+const NEXT = 3      # the start of the next
+const LINE = 4
+const WHERE = 5     # the name of the text
+const OPEN = 6      # conditions begun in it and not ended
+const DEEP = 7      # texts and brackets around this one
+const ERROR = 8     # the message, or nil
+const LATE = 9      # one that counts only if this is the last round
+const ROUND = 10
+const CHANGED = 11
+const NAMES = 12    # names, with VALUES and STATES
+const VALUES = 13
+const STATES = 14   # 8 bytes: the round that defined it u32, whether it is an address, whether it depends on one
+const MACROS = 15   # names, with BODIES
+const BODIES = 16
+const FILES = 17    # names, with TEXTS
+const TEXTS = 18
+const CODES = 19    # names of instructions, with FIRST
+const FIRST = 20    # u16: the first form
+const FORMS = 21    # 8 bytes: row u16, which of its names u16, next form u16 or 0
+const NFORMS = 22
+const ROWS = 23
+const NROWS = 24
+const KNOWN = 25    # names of registers
+const OUT = 26      # the section that is written, its length, its number
+const N = 27
+const SECTION = 28
+const SECTIONS = 29 # names, with BYTES, and PLACES: length, base, alignment, whether data came last. 8 bytes each
+const BYTES = 30
+const PLACES = 31
+const JUMPS = 32    # u32: the place in the last round, and bit 31 if it has to be long
+const NJUMPS = 33
+const LOCALS = 34   # for each digit how often it was a label, u32
+# Beside a value
+const ADDRESS = 35  # 1 if it is an address, 0 if a number
+const MOVES = 36    # 1 if it depends on a label
+const LATER = 37    # 1 if it uses a name that is defined further down
+const UNKNOWN = 38  # 1 if this line uses a name nobody knows yet
+const OFFSET = 39   # 1 if the word OFFSET was there
+# This instruction
+const A = 40        # its operands, A to A + 2
+const GIVEN = 43    # how many
+const LOCK = 44     # lock or rep
+const DISTANCE = 45 # {disp8} 1, {disp32} 4
+const REX = 46      # {rex}
+const SIZE = 47     # bits
+const WHY = 48      # why a form that nearly fitted did not
+const DOT = 49      # the place in the script. -1 outside of it
+const PLACED = 50   # one bit for each section the script has placed
+const LINES = 51    # lines read in this round
+const PARTS = 52
+# An operand
+const KIND = 0      # 1 register, 2 memory, 3 number
+const NUMBER = 1    # of the register, or of the base: -1 none, -2 rip
+const GROUP = 2     # sixteen of REGISTERS
+const BITS = 3      # 0 if nobody says
+const INDEX = 4     # or -1
+const SCALE = 5
+const VALUE = 6     # number or distance
+const PLACE = 7     # 1 if that is an address. 2 with the word OFFSET
+const LOOSE = 8     # 1 if it depends on a label
+const AHEAD = 9     # 1 if that comes later
+const FIELDS = 10
+
+const MANY = 16384  # names
+const MOST = 0x4000000  # bytes of a section
+
+fn main(name, script, names, part) {
+    if kind(name) != 2 { put("as.hb =FILE [=LAYOUT [=NAMES [=SECTION]]] --read FOLDER\n") return 2 }
+    s = assembler()
+    rounds(s, name, script, names)
+    if kind(s[ERROR]) == 0 { image(s, part) }
+    if kind(s[ERROR]) == 2 { put(s[ERROR], "\n") return 1 }
+    return 0
+}
+fn assembler() {
+    s = list(PARTS)
+    s[ROUND] = 0
+    s[NFORMS] = 1 s[NROWS] = 0
+    s[NAMES] = names_(MANY) s[VALUES] = bytes(MANY * 8) s[STATES] = bytes(MANY * 8)
+    s[MACROS] = names_(256) s[BODIES] = list(256)
+    s[FILES] = names_(64) s[TEXTS] = list(64)
+    s[CODES] = names_(1024) s[FIRST] = bytes(2048)
+    s[FORMS] = bytes(8192) s[ROWS] = bytes(16 * 512)
+    s[KNOWN] = names_(256)
+    s[SECTIONS] = names_(16) s[BYTES] = list(16) s[PLACES] = bytes(16 * 32)
+    s[JUMPS] = bytes(4096)
+    s[LOCALS] = bytes(40)
+    for i in 0 .. 3 { s[A + i] = list(FIELDS) }
+    table(s)
+    at = 0
+    n = 0
+    while at < len(REGISTERS) {
+        e = find(REGISTERS, ' ', at)
+        # the number of a name is its place, so an empty place gets a name nobody can write
+        add(s[KNOWN], pick(REGISTERS[at] == '.', join("*", decimal(n)), REGISTERS[at : e]))
+        at = e + 1
+        n += 1
+    }
+    return s
+}
+fn rounds(s, name, script, names) {
+    loop {
+        s[ROUND] = s[ROUND] + 1
+        begin(s)
+        if kind(names) == 2 { switches(s, names) }
+        file(s, name)
+        leave(s)
+        if kind(s[ERROR]) == 0 and kind(script) == 2 { if len(script) > 0 { layout(s, script) } }
+        if kind(s[ERROR]) != 0 { return 0 }
+        if s[CHANGED] == 0 { s[ERROR] = s[LATE] return 0 }
+        if s[ROUND] > 1000 { s[ERROR] = "the labels and jumps of this text never come to rest" return 0 }
+    }
+}
+fn begin(s) {
+    s[LATE] = nil
+    s[CHANGED] = 0
+    s[NJUMPS] = 0
+    s[LINES] = 0
+    s[DEEP] = 0
+    s[LOCALS] = bytes(40)
+    s[DOT] = -1
+    s[TEXT] = "" s[AT] = 0 s[END] = 0 s[NEXT] = 0 s[LINE] = 0 s[OPEN] = 0
+    s[WHERE] = "the names to define"
+    p = s[PLACES]
+    for i in 0 .. 16 { set8(p, i * 32, 0) set8(p, i * 32 + 16, 1) set8(p, i * 32 + 24, 0) }
+    s[OUT] = nil
+    section(s, ".text")
+}
+# NAME or NAME=VALUE, with spaces between them
+fn switches(s, t) {
+    s[TEXT] = t
+    s[END] = len(t)
+    while peek(s) != 0 {
+        w = word(s)
+        if len(w) == 0 { return fail(s, "expected a name", "") }
+        v = 1
+        s[ADDRESS] = 0 s[MOVES] = 0
+        if is(s, '=') { v = expression(s) }
+        define(s, w, v, 0)
+        if kind(s[ERROR]) != 0 { return 0 }
+    }
+}
+# Writes the sections, one behind the other as they lie, or one of them
+fn image(s, part) {
+    p = s[PLACES]
+    d = s[SECTIONS]
+    if kind(part) == 2 {
+        i = look(d, part)
+        if i < 0 { s[ERROR] = join("there is no section ", part) return 0 }
+        put(s[BYTES][i][0 : get8(p, i * 32)])
+        return 0
+    }
+    at = -1
+    done = 0
+    loop {
+        # the lowest one not written yet
+        k = -1
+        for i in 0 .. d[2] {
+            if get8(p, i * 32) == 0 or done >> i & 1 != 0 { continue }
+            if k < 0 { k = i } else if get8(p, i * 32 + 8) < get8(p, k * 32 + 8) { k = i }
+        }
+        if k < 0 { return 0 }
+        b = get8(p, k * 32 + 8)
+        if at < 0 { at = b }
+        if b < at { s[ERROR] = join("another section lies where this one shall lie: ", d[1][k]) return 0 }
+        if b - at > MOST { s[ERROR] = join("too far from the one before it: ", d[1][k]) return 0 }
+        put(bytes(b - at), s[BYTES][k][0 : get8(p, k * 32)])
+        at = b + get8(p, k * 32)
+        done = done | 1 << k
+    }
+}
+
+# ---- Small things
+
+fn join(a, b) { o = bytes(len(a) + len(b)) paste(o, 0, a) paste(o, len(a), b) return o }
+fn pick(c, a, b) { if c { return a } return b }
+fn fail(s, a, b) {
+    if kind(s[ERROR]) == 0 { s[ERROR] = message(s, a, b) }
+    return 0
+}
+# A mistake in what a line means. It does not count while the line uses a name nobody knows yet.
+fn wrong(s, a, b) { if s[UNKNOWN] == 0 { fail(s, a, b) } return 0 }
+# One that may go away when the labels are where they belong
+fn doubt(s, a, b) { if kind(s[LATE]) == 0 { s[LATE] = message(s, a, b) } return 0 }
+fn message(s, a, b) {
+    n = s[LINE]
+    if s[DOT] >= 0 { n = count(s[TEXT][0 : s[AT]], '\n') + 1 }
+    return join(join(join(s[WHERE], ", line "), join(decimal(n), ": ")), join(a, b))
+}
+# Names with numbers: a table of hashes, u16 and 1 more, the names, and how many there are
+fn names_(n) {
+    d = list(3)
+    d[0] = bytes(n * 4)
+    d[1] = list(n)
+    d[2] = 0
+    return d
+}
+fn hash(w) {
+    h = 0
+    for i in 0 .. len(w) { h = wadd(wmul(h, 31), w[i]) }
+    return h
+}
+fn slot(d, w) {
+    b = d[0]
+    m = (len(b) >> 1) - 1
+    h = hash(w) & m
+    loop {
+        k = get2(b, h * 2)
+        if k == 0 { return h }
+        if d[1][k - 1] == w { return h }
+        h = h + 1 & m
+    }
+}
+fn look(d, w) { return get2(d[0], slot(d, w) * 2) - 1 }
+# Its number. It is new if that is one less than there are now. -1 if there are too many
+fn add(d, w) {
+    h = slot(d, w)
+    k = get2(d[0], h * 2)
+    if k > 0 { return k - 1 }
+    n = d[2]
+    if n >= len(d[1]) { return -1 }
+    d[1][n] = w
+    d[2] = n + 1
+    set2(d[0], h * 2, n + 1)
+    return n
+}
+# Which of the texts in d is it, or -1
+fn nth(d, w) {
+    i = 0
+    n = 0
+    while i < len(d) { e = find(d, 0, i) if d[i : e] == w { return n } i = e + 1 n += 1 }
+    return -1
+}
+fn text(d, n) {
+    i = 0
+    while n > 0 { i = find(d, 0, i) + 1 n -= 1 }
+    return d[i : find(d, 0, i)]
+}
+fn small(w) {
+    o = bytes(len(w))
+    for i in 0 .. len(w) { c = w[i] o[i] = c + (c >= 'A' and c <= 'Z') * 32 }
+    return o
+}
+# Sums and products of which only the lowest 64 bits count
+fn plus(a, b) {
+    l = (a & 0xffffffff) + (b & 0xffffffff)
+    return sar(a, 32) + sar(b, 32) + (l >> 32) << 32 | l & 0xffffffff
+}
+fn minus(a) { return plus(a ^ -1, 1) }
+fn times(a, b) {
+    r = 0
+    while b != 0 { if b & 1 { r = plus(r, a) } a = a << 1 b = b >> 1 }
+    return r
+}
+fn fits(v, n) { return n > 63 or v >= -(1 << n - 1) and v < 1 << n - 1 }
+# The same without a sign, too
+fn holds(v, n) { return n > 63 or v >= -(1 << n - 1) and v < 1 << n }
+fn upward(v, n) { return plus(v, n - 1) & -n }
+
+# ---- The table
+
+fn table(s) {
+    at = 0
+    names = ""
+    while at < len(TABLE) {
+        e = find(TABLE, '\n', at)
+        a = find(TABLE, '|', at)
+        if a - at > 1 { names = TABLE[at : a] }
+        row(s, names, TABLE[a + 1 : e])
+        at = e + 1
+    }
+}
+fn row(s, names, t) {
+    q = s[NROWS] * 16
+    r = s[ROWS]
+    a = find(t, '|', 0)
+    b = find(t, '|', a + 1)
+    width(r, q, t[b + 1 : len(t)])
+    kinds_(r, q, t[a + 2 : b])
+    r[q + 3] = 255
+    set2(r, q + FLAGS, conditions(r, q, t[1 : a]))
+    # one form for each name
+    at = 0
+    k = 0
+    while at < len(names) {
+        e = find(names, ' ', at)
+        if names[at] != '.' { form(s, names[at : e], k) }
+        k += 1
+        at = e + 1
+    }
+    s[NROWS] = s[NROWS] + 1
+}
+fn form(s, name, k) {
+    f = s[FORMS]
+    n = s[NFORMS]
+    s[NFORMS] = n + 1
+    set2(f, n * 8, s[NROWS])
+    set2(f, n * 8 + 2, k)
+    i = add(s[CODES], name) * 2
+    j = get2(s[FIRST], i)
+    if j == 0 { set2(s[FIRST], i, n) return 0 }
+    while get2(f, j * 8 + 4) != 0 { j = get2(f, j * 8 + 4) }
+    set2(f, j * 8 + 4, n)
+}
+fn width(r, q, t) {
+    for i in 0 .. len(t) {
+        c = t[i]
+        if c == ' ' { continue }
+        k = find(LETTERS, c, 0)
+        if k < len(LETTERS) { r[q + LETTER] = k }
+        else if c <= '9' { r[q + SECOND] = c - '0' }
+        else { r[q + VECTOR] = 1 << find("BWDQX", c, 0) }
+    }
+}
+fn kinds_(r, q, t) {
+    at = 0
+    n = 0
+    t = t[0 : find(t, ' ', 0)]
+    while at < len(t) {
+        e = find(t, ',', at)
+        r[q + KINDS + n] = nth(OPERANDS, t[at : e])
+        n += 1
+        at = e + 1
+    }
+    r[q + COUNT] = n
+}
+fn conditions(r, q, t) {
+    e = find(t, ' ', 0)
+    f = opcode(r, q, t[0 : e])
+    loop {
+        at = e + 1
+        if at >= len(t) { return f }
+        e = find(t, ' ', at)
+        w = t[at : e]
+        k = nth("o\0W1\0m\0r\0lock\0rep\0", w)
+        if k >= 0 { f = f | 1 << k }
+        if w == "prefix" { f = f | FPREFIX }
+        if len(w) == 3 { if w[0 : 2] == "rm" { r[q + FIXED] = w[2] - '0' } }
+    }
+}
+# map:prefix:opcode
+fn opcode(r, q, t) {
+    f = 0
+    r[q + 1] = t[0] - '0'
+    e = find(t, ':', 2)
+    if t[2] == 'o' { f = F16 }
+    if e >= 4 { r[q + 2] = hex2(t, e - 2) }
+    t = t[e + 1 : len(t)]
+    if len(t) == 8 { if t[2] == 'k' { r[q] = (t[5] - '0') * 4 + (t[6] - '0') * 2 return f | FMIDDLE | FSIZE } }
+    r[q] = hex2(t, 0)
+    i = 2
+    if len(t) > 4 { if t[2] == '-' { i = 5 f = f | pick(WIDTHS[r[q + LETTER] * 2] & 1 and r[q + LETTER] > 0, FSIZE, FRANGE) } }
+    if len(t) > i {
+        if t[i] == '+' { return f | pick(t[i + 1] == 'c', FCONDITION, FLOW) }
+        r[q + 3] = pick(t[i + 1] == 'k', 8, t[i + 1] - '0')
+    }
+    return f
+}
+fn hex2(t, i) { return digit(t[i]) << 4 | digit(t[i + 1]) }
+fn digit(c) { if c >= '0' and c <= '9' { return c - '0' } c = c | 32 if c >= 'a' and c <= 'f' { return c - 87 } return -1 }
+
+# ---- Sections
+
+fn leave(s) {
+    if kind(s[OUT]) == 0 { return 0 }
+    s[BYTES][s[SECTION]] = s[OUT]
+    set8(s[PLACES], s[SECTION] * 32, s[N])
+}
+fn section(s, name) {
+    leave(s)
+    i = add(s[SECTIONS], name)
+    if i < 0 { return fail(s, "too many sections: ", name) }
+    if kind(s[BYTES][i]) == 0 { s[BYTES][i] = bytes(0x10000) }
+    s[OUT] = s[BYTES][i]
+    s[N] = get8(s[PLACES], i * 32)
+    s[SECTION] = i
+}
+fn here(s) {
+    if s[DOT] >= 0 { return s[DOT] }
+    return get8(s[PLACES], s[SECTION] * 32 + 8) + s[N]
+}
+# Room for n more bytes. 0 if that is too much
+fn room(s, n) {
+    o = s[OUT]
+    at = s[N]
+    if n > MOST or at + n > MOST { return fail(s, "a section cannot be longer than 64 MiB", "") }
+    if at + n > len(o) {
+        b = bytes((at + n) * 2)
+        paste(b, 0, o[0 : at])
+        s[OUT] = b
+    }
+    return 1
+}
+fn byte(s, b) { n = s[N] s[OUT][n] = b s[N] = n + 1 return 0 }
+# The lowest n bytes of v
+fn little(s, v, n) {
+    o = s[OUT]
+    at = s[N]
+    if n == 8 { set8(o, at, v) } else if n == 4 { set4(o, at, v & 0xffffffff) } else if n == 2 { set2(o, at, v & 0xffff) } else if n == 1 { o[at] = v & 255 }
+    s[N] = at + n
+    return 0
+}
+fn last(s, data_) { set8(s[PLACES], s[SECTION] * 32 + 24, data_) return 0 }
+
+# ---- Texts
+
+fn file(s, name) {
+    i = look(s[FILES], name)
+    if i < 0 {
+        t = read(name)
+        if kind(t) == 0 { return fail(s, "this file cannot be read: ", name) }
+        i = add(s[FILES], name)
+        if i < 0 { return fail(s, "too many files: ", name) }
+        s[TEXTS][i] = t
+    }
+    enter(s, s[TEXTS][i], name, 0)
+}
+# Reads the lines of a text, and goes on in the present one
+fn enter(s, t, where, line_) {
+    if s[DEEP] > 60 { return fail(s, "files and macros use each other more than 60 deep", "") }
+    keep_ = list(OPEN + 1)
+    for i in 0 .. OPEN + 1 { keep_[i] = s[i] }
+    s[DEEP] = s[DEEP] + 1
+    s[TEXT] = t s[WHERE] = where s[LINE] = line_
+    s[NEXT] = 0 s[OPEN] = 0
+    while nextline(s) { line(s) if kind(s[ERROR]) != 0 { return 0 } }
+    if s[OPEN] != 0 { return fail(s, "expected .endif", "") }
+    s[DEEP] = s[DEEP] - 1
+    for i in 0 .. OPEN + 1 { s[i] = keep_[i] }
+}
+fn nextline(s) {
+    t = s[TEXT]
+    at = s[NEXT]
+    s[AT] = at
+    if at >= len(t) { return 0 }
+    s[END] = find(t, '\n', at)
+    s[NEXT] = s[END] + 1
+    s[LINE] = s[LINE] + 1
+    s[LINES] = s[LINES] + 1
+    if s[LINES] > 4000000 { return fail(s, "macros and repetitions make more than 4000000 lines of this", "") }
+    s[UNKNOWN] = 0
+    return 1
+}
+# The next character that is not a space or a comment, or 0
+fn peek(s) {
+    t = s[TEXT]
+    at = s[AT]
+    e = s[END]
+    while at < e {
+        c = t[at]
+        if c > ' ' {
+            if c == '#' { break }
+            if c != '/' { s[AT] = at return c }
+            if t[at : least(at + 2, e)] != "/*" { s[AT] = at return c }
+            at = ending(s, at + 2)
+        }
+        at += 1
+    }
+    s[AT] = e
+    return 0
+}
+fn least(a, b) { if a < b { return a } return b }
+fn ending(s, at) {
+    loop {
+        at = find(s[TEXT], '*', at)
+        if at + 1 >= s[END] { fail(s, "this comment does not end in its line", "") return s[END] }
+        if s[TEXT][at + 1] == '/' { return at + 1 }
+        at += 1
+    }
+}
+fn is(s, c) {
+    if peek(s) != c { return 0 }
+    s[AT] = s[AT] + 1
+    return 1
+}
+fn expect(s, c) {
+    if is(s, c) == 0 { o = bytes(1) o[0] = c wrong(s, "expected ", o) }
+    return 0
+}
+fn letter(c) { return c >= '0' and c <= '9' or c == '_' or c == '.' or c == '$' or (c | 32) >= 'a' and (c | 32) <= 'z' }
+fn word(s) {
+    peek(s)
+    at = s[AT]
+    e = at
+    t = s[TEXT]
+    while e < s[END] { if letter(t[e]) == 0 { break } e += 1 }
+    s[AT] = e
+    return t[at : e]
+}
+# What one line says
+fn line(s) {
+    s[DISTANCE] = 0 s[REX] = 0 s[LOCK] = 0
+    loop {
+        c = peek(s)
+        if c == 0 { return 0 }
+        w = word(s)
+        if len(w) == 0 {
+            if c == '{' { special(s) if kind(s[ERROR]) == 0 { continue } return 0 }
+            return fail(s, "expected an instruction, a directive or a label", "")
+        }
+        if is(s, ':') == 0 { break }
+        label(s, w)
+        if kind(s[ERROR]) != 0 { return 0 }
+    }
+    if peek(s) == '=' {
+        s[AT] = s[AT] + 1
+        return assign(s, w)
+    }
+    if w[0] == '.' { return directive(s, small(w)) }
+    i = look(s[MACROS], w)
+    if i >= 0 { return macro(s, s[BODIES][i], w) }
+    return instruction(s, small(w))
+}
+fn done(s) { if peek(s) != 0 { wrong(s, "this is too much: ", s[TEXT][s[AT] : s[END]]) } return 0 }
+fn special(s) {
+    is(s, '{')
+    w = small(word(s))
+    k = nth("disp8\0disp32\0rex\0", w)
+    if k < 0 { return fail(s, "expected disp8, disp32 or rex between { and }, not ", w) }
+    if k == 2 { s[REX] = 1 } else { s[DISTANCE] = k * 3 + 1 }
+    expect(s, '}')
+}
+
+# ---- Names and values
+
+fn label(s, w) {
+    if w[0] <= '9' and w[0] >= '0' {
+        if len(w) > 1 { return fail(s, "a label is a name or one digit, not ", w) }
+        d = (w[0] - '0') * 4
+        k = get4(s[LOCALS], d) + 1
+        set4(s[LOCALS], d, k)
+        w = join(w, join(" ", decimal(k)))
+    }
+    s[ADDRESS] = 1 s[MOVES] = 1
+    define(s, w, here(s), 1)
+}
+fn assign(s, w) {
+    s[LATER] = 0
+    v = expression(s)
+    if s[LATER] { s[MOVES] = 1 }
+    define(s, w, v, 0)
+    done(s)
+}
+# once: it is a label. What depends on a label cannot be set twice either
+fn define(s, w, v, once) {
+    if w[0] >= '0' and w[0] <= '9' and once == 0 { return fail(s, "a name does not begin with a digit: ", w) }
+    if look(s[KNOWN], small(w)) >= 0 { return fail(s, "this is the name of a register: ", w) }
+    i = add(s[NAMES], w)
+    if i < 0 { return fail(s, "too many names", "") }
+    b = s[STATES]
+    r = get4(b, i * 8)
+    if r == s[ROUND] and (once or s[MOVES] or b[i * 8 + 5]) { return fail(s, "this name is there twice: ", w) }
+    if s[MOVES] and (r == 0 or get8(s[VALUES], i * 8) != v) { s[CHANGED] = 1 }
+    set8(s[VALUES], i * 8, v)
+    set4(b, i * 8, s[ROUND])
+    b[i * 8 + 4] = s[ADDRESS]
+    b[i * 8 + 5] = s[MOVES]
+    return 0
+}
+fn expression(s) {
+    s[ADDRESS] = 0
+    s[MOVES] = 0
+    v = level(s, 1)
+    if s[ADDRESS] != 0 and s[ADDRESS] != 1 { wrong(s, "an address plus an address, or minus one, means nothing", "") s[ADDRESS] = 0 }
+    return v
+}
+# An operator of one or two characters as a number, or 0. It is not taken yet
+fn operator(s) {
+    c = peek(s)
+    if c == 0 { return 0 }
+    at = s[AT] + 1
+    if at < s[END] {
+        d = s[TEXT][at]
+        if d == c and count("<>=&|", c) or d == '=' and count("<>!", c) { return c << 8 | d }
+    }
+    return c * (count("*/%|^&+-<>", c) > 0)
+}
+# How tightly it binds, as GNU as has it: | ^ and & before + and -
+fn rank(o) {
+    if o > 255 {
+        if o == 0x7c7c { return 1 }
+        if o == 0x2626 { return 2 }
+        if o == 0x3c3c or o == 0x3e3e { return 6 }
+        return 3
+    }
+    if o == '+' or o == '-' { return 4 }
+    if o == '<' or o == '>' { return 3 }
+    if o == '|' or o == '^' or o == '&' { return 5 }
+    return 6
+}
+fn level(s, l) {
+    a = single(s)
+    loop {
+        o = operator(s)
+        if o == 0 { return a }
+        r = rank(o)
+        if r < l or kind(s[ERROR]) != 0 { return a }
+        s[AT] = s[AT] + 1 + (o > 255)
+        p = s[ADDRESS]
+        s[ADDRESS] = 0
+        b = level(s, r + 1)
+        if o == '+' { p += s[ADDRESS] } else if o == '-' { p -= s[ADDRESS] }
+        else {
+            if p != s[ADDRESS] or p != 0 and r != 3 { wrong(s, "an address can only be added to, or subtracted from another", "") }
+            p = 0
+        }
+        s[ADDRESS] = p
+        a = calculate(s, o, a, b)
+    }
+}
+fn calculate(s, o, a, b) {
+    if o == '+' { return plus(a, b) }
+    if o == '-' { return plus(a, minus(b)) }
+    if o == '*' { return times(a, b) }
+    if o == '|' { return a | b }
+    if o == '^' { return a ^ b }
+    if o == '&' { return a & b }
+    if o == '/' or o == '%' {
+        if b == 0 { if s[MOVES] == 0 { wrong(s, "this divides by zero", "") } return 0 }
+        if b == -1 { if o == '%' { return 0 } return minus(a) }
+        if o == '%' { return a % b }
+        return a / b
+    }
+    if o == 0x3c3c or o == 0x3e3e {
+        if b < 0 or b > 63 { wrong(s, "a number is shifted by 0 to 63 places", "") return 0 }
+        if o == 0x3c3c { return a << b }
+        return a >> b
+    }
+    if o == 0x2626 { return a != 0 and b != 0 }
+    if o == 0x7c7c { return a != 0 or b != 0 }
+    # what is true is -1 for GNU as
+    if o == '<' { return -(a < b) }
+    if o == '>' { return -(a > b) }
+    if o == 0x3c3d { return -(a <= b) }
+    if o == 0x3e3d { return -(a >= b) }
+    if o == 0x213d { return -(a != b) }
+    return -(a == b)
+}
+fn single(s) {
+    c = peek(s)
+    if c == '-' or c == '~' or c == '!' or c == '+' or c == '(' {
+        if s[DEEP] > 200 { return fail(s, "too many brackets and signs inside each other", "") }
+        s[DEEP] = s[DEEP] + 1
+        s[AT] = s[AT] + 1
+        if c == '(' { v = level(s, 1) expect(s, ')') } else { v = sign(s, c, single(s)) }
+        s[DEEP] = s[DEEP] - 1
+        return v
+    }
+    if c == '\'' { return character(s) }
+    w = word(s)
+    if len(w) == 0 { return wrong(s, "expected a number or a name", "") }
+    if c >= '0' and c <= '9' { return numeral(s, w) }
+    if small(w) == "offset" { s[OFFSET] = 1 return single(s) }
+    if s[DOT] >= 0 { if is(s, '(') { return function(s, w) } }
+    return named(s, w)
+}
+fn sign(s, c, v) {
+    if c == '-' { s[ADDRESS] = -s[ADDRESS] return minus(v) }
+    if c == '+' { return v }
+    if s[ADDRESS] != 0 { wrong(s, "an address can only be added to, or subtracted from another", "") }
+    if c == '~' { return v ^ -1 }
+    return v == 0
+}
+fn named(s, w) {
+    if w == "." { s[ADDRESS] = 1 s[MOVES] = 1 return here(s) }
+    i = look(s[NAMES], w)
+    b = s[STATES]
+    if i < 0 {
+        if look(s[KNOWN], small(w)) >= 0 { return wrong(s, "a register cannot be part of a number. In an address write for example [rax + rcx*8 + 5], not ", w) }
+        if s[ROUND] > 1 { return fail(s, "nothing has this name: ", w) }
+        s[UNKNOWN] = 1 s[CHANGED] = 1
+        s[ADDRESS] = 1 s[MOVES] = 1 s[LATER] = 1
+        return 0
+    }
+    if get4(b, i * 8) != s[ROUND] { s[LATER] = 1 s[MOVES] = 1 }
+    s[ADDRESS] = b[i * 8 + 4]
+    if b[i * 8 + 5] { s[MOVES] = 1 }
+    return get8(s[VALUES], i * 8)
+}
+fn numeral(s, w) {
+    n = len(w)
+    if n == 2 { c = w[1] | 32 if c == 'b' or c == 'f' {
+        k = get4(s[LOCALS], (w[0] - '0') * 4) + (c == 'f')
+        i = look(s[NAMES], join(w[0 : 1], join(" ", decimal(k))))
+        if i < 0 and (c == 'b' or s[ROUND] > 1) { return fail(s, pick(c == 'b', "no such label before this line: ", "no such label after this line: "), w[0 : 1]) }
+        return named(s, join(w[0 : 1], join(" ", decimal(k))))
+    } }
+    v = 0
+    if n > 2 { if (w[1] | 32) == 'x' and w[0] == '0' {
+        for i in 2 .. n {
+            d = digit(w[i])
+            if d < 0 or v >> 60 != 0 { return fail(s, "this is no number of up to 64 bits: ", w) }
+            v = v << 4 | d
+        }
+        return v
+    } }
+    if n > 1 and w[0] == '0' { return fail(s, "a number that begins with 0 would be octal. Write it without the 0, or with 0x: ", w) }
+    for i in 0 .. n {
+        d = w[i] - '0'
+        if d < 0 or d > 9 or v > 922337203685477579 { return fail(s, "this is no number, or too large. Large ones can be written with 0x: ", w) }
+        v = v * 10 + d
+    }
+    return v
+}
+fn character(s) {
+    t = s[TEXT]
+    at = s[AT] + 1
+    c = 0
+    if at < s[END] { c = t[at] }
+    s[AT] = at + 1
+    if c == '\\' { s[AT] = at c = escape(s) }
+    if s[AT] >= s[END] { return fail(s, "write a character as 'a'", "") }
+    if t[s[AT]] != '\'' { return fail(s, "write a character as 'a'", "") }
+    s[AT] = s[AT] + 1
+    return c
+}
+# At a backslash: what it and what follows stand for
+fn escape(s) {
+    t = s[TEXT]
+    at = s[AT] + 1
+    if at >= s[END] { return fail(s, "nothing follows this backslash", "") }
+    c = t[at]
+    s[AT] = at + 1
+    k = find("nrtbf\\\"'", c, 0)
+    if k < 8 { return "\n\r\t\x08\x0c\\\"'"[k] }
+    if c == 'x' {
+        v = 0
+        n = 0
+        while s[AT] < s[END] { d = digit(t[s[AT]]) if d < 0 { break } v = v << 4 & 0xfff | d n += 1 s[AT] = s[AT] + 1 }
+        if n == 0 or v > 255 { return fail(s, "\\x takes all hexadecimal digits that follow, here not one or two", "") }
+        return v
+    }
+    v = 0
+    n = 0
+    while at < s[END] and n < 3 { d = t[at] - '0' if d < 0 or d > 7 { break } v = v * 8 + d n += 1 at += 1 }
+    if n == 0 or v > 255 { return fail(s, "after a backslash there is n r t b f x, a quote, a backslash or up to three octal digits", "") }
+    s[AT] = at
+    return v
+}
+# A text in quotes
+fn quoted(s) {
+    if is(s, '"') == 0 { wrong(s, "expected a text in quotes", "") return "" }
+    t = s[TEXT]
+    o = bytes(s[END] - s[AT])
+    n = 0
+    while s[AT] < s[END] {
+        c = t[s[AT]]
+        if c == '"' { s[AT] = s[AT] + 1 return o[0 : n] }
+        if c == '\\' { c = escape(s) if kind(s[ERROR]) != 0 { return "" } } else { s[AT] = s[AT] + 1 }
+        o[n] = c
+        n += 1
+    }
+    fail(s, "this text in quotes does not end in its line", "")
+    return ""
+}
+
+# ---- Directives
+
+data DIRECTIVES = ".byte\0.word\0.short\0.long\0.int\0.quad\0.ascii\0.asciz\0.string\0.set\0.equ\0.balign\0.align\0.zero\0.skip\0.fill\0.if\0.ifdef\0.ifndef\0.else\0.endif\0.macro\0.rept\0.irp\0.include\0.text\0.data\0.section\0.globl\0.global\0.intel_syntax\0"
+data ITEMS = 01 02 02 04 04 08
+fn directive(s, w) {
+    k = nth(DIRECTIVES, w)
+    if k < 0 { return fail(s, join("there is no such directive: ", w), ". These exist: .byte .word .long .quad .ascii .asciz .zero .fill .balign .set .if .ifdef .ifndef .else .endif .macro .rept .irp .include .text .data .section .globl") }
+    if k < 6 { return items(s, ITEMS[k]) }
+    if k < 9 { return texts(s, k > 6) }
+    if k < 11 {
+        w = word(s)
+        if len(w) == 0 { return fail(s, "expected a name", "") }
+        expect(s, ',')
+        return assign(s, w)
+    }
+    if k < 13 { return align(s) }
+    if k < 16 { return fill(s, k == 15) }
+    if k < 19 { return condition(s, k - 16) }
+    if k < 21 { return other(s, k == 20) }
+    if k == 21 { return describe(s) }
+    if k < 24 { return repeat(s, k == 23) }
+    if k == 24 { return include(s) }
+    if k == 25 { section(s, ".text") return done(s) }
+    if k == 26 { section(s, ".data") return done(s) }
+    if k == 27 { w = word(s) if len(w) == 0 { return fail(s, "expected the name of a section", "") } return section(s, w) }
+    word(s)
+    return done(s)
+}
+fn include(s) {
+    w = quoted(s)
+    done(s)
+    if kind(s[ERROR]) == 0 { file(s, w) }
+}
+fn items(s, n) {
+    last(s, 1)
+    loop {
+        if room(s, 8) == 0 { return 0 }
+        v = expression(s)
+        if holds(v, n * 8) == 0 {
+            if s[MOVES] { doubt(s, "this address does not fit here", "") } else { wrong(s, "this number has more bits than its place: ", decimal(n * 8)) }
+        }
+        little(s, v, n)
+        if is(s, ',') == 0 { return done(s) }
+        if kind(s[ERROR]) != 0 { return 0 }
+    }
+}
+fn texts(s, zero) {
+    last(s, 1)
+    loop {
+        t = quoted(s)
+        if kind(s[ERROR]) != 0 { return 0 }
+        if room(s, len(t) + 1) == 0 { return 0 }
+        paste(s[OUT], s[N], t)
+        s[N] = s[N] + len(t)
+        if zero { byte(s, 0) }
+        if is(s, ',') == 0 { return done(s) }
+    }
+}
+fn known(s) {
+    v = expression(s)
+    if s[MOVES] { wrong(s, "this number must not depend on labels", "") return 0 }
+    return v
+}
+fn align(s) {
+    n = known(s)
+    if n < 1 or n > 65536 or n & n - 1 != 0 { return wrong(s, "a power of two from 1 to 65536 is expected here", "") }
+    p = s[PLACES]
+    q = s[SECTION] * 32
+    if get8(p, q + 16) < n { set8(p, q + 16, n) }
+    k = -s[N] & n - 1
+    if room(s, k) == 0 { return 0 }
+    if is(s, ',') { value(s, k, known(s)) return done(s) }
+    done(s)
+    if s[SECTIONS][1][s[SECTION]] != ".text" { value(s, k, 0) return 0 }
+    # Behind data, which could look like the beginning of an instruction, GNU as puts one of a single byte first.
+    if get8(p, q + 24) != 0 and k > 0 { byte(s, 0x90) k -= 1 }
+    while k > 0 {
+        i = least(k, 11)
+        paste(s[OUT], s[N], NOPS[i * (i - 1) / 2 : i * (i + 1) / 2])
+        s[N] = s[N] + i
+        k -= i
+    }
+}
+# n bytes v
+fn value(s, n, v) {
+    if holds(v, 8) == 0 { return wrong(s, "this number has more than 8 bits", "") }
+    if room(s, n) == 0 { return 0 }
+    o = s[OUT]
+    at = s[N]
+    for i in at .. at + n { o[i] = v & 255 }
+    s[N] = at + n
+}
+fn fill(s, many) {
+    last(s, 1)
+    n = known(s)
+    size = 1
+    v = 0
+    if many and is(s, ',') { size = known(s) }
+    if is(s, ',') { v = known(s) }
+    if n < 0 or n > MOST { return wrong(s, "expected a number of bytes up to 64 MiB", "") }
+    if size == 1 { value(s, n, v) return done(s) }
+    if size != 2 and size != 4 and size != 8 { return wrong(s, "one of them has 1, 2, 4 or 8 bytes", "") }
+    if holds(v, size * 8) == 0 { return wrong(s, "this number has more bits than its place", "") }
+    if room(s, n * size) == 0 { return 0 }
+    for i in 0 .. n { little(s, v, size) }
+    return done(s)
+}
+fn condition(s, k) {
+    if k == 0 { c = known(s) != 0 }
+    else {
+        w = word(s)
+        if len(w) == 0 { return fail(s, "expected a name", "") }
+        i = look(s[NAMES], w)
+        c = 0
+        if i >= 0 { c = get4(s[STATES], i * 8) == s[ROUND] }
+        if k == 2 { c = c == 0 }
+    }
+    done(s)
+    s[OPEN] = s[OPEN] + 1
+    if c == 0 { skip(s, 1) }
+}
+fn other(s, end) {
+    done(s)
+    if s[OPEN] == 0 { return fail(s, "nothing began that this could belong to. Expected .if, .ifdef or .ifndef before it", "") }
+    if end { s[OPEN] = s[OPEN] - 1 return 0 }
+    skip(s, 0)
+}
+# Passes over lines up to .endif, or to .else if that counts
+fn skip(s, both) {
+    deep = 0
+    start = s[LINE]
+    while nextline(s) {
+        w = first(s)
+        if len(w) < 3 { continue }
+        if w[0 : 3] == ".if" { deep += 1 }
+        if w == ".endif" { if deep == 0 { s[OPEN] = s[OPEN] - 1 return done(s) } deep -= 1 }
+        if w == ".else" and deep == 0 { if both { return done(s) } return fail(s, "a second .else", "") }
+    }
+    s[LINE] = start
+    return fail(s, "nothing ends what begins here. Expected .endif", "")
+}
+# The directive in this line
+fn first(s) {
+    if peek(s) != '.' { return "" }
+    return small(word(s))
+}
+
+# ---- Macros
+
+# The lines up to the end word, with others like it inside
+fn body(s, a, b, end) {
+    from = s[NEXT]
+    start = s[LINE]
+    deep = 0
+    loop {
+        to = s[NEXT]
+        if nextline(s) == 0 { break }
+        w = first(s)
+        if w == a or w == b { deep += 1 }
+        if w == end { if deep == 0 { return s[TEXT][from : to] } deep -= 1 }
+    }
+    s[LINE] = start
+    fail(s, "nothing ends what begins here. Expected ", end)
+    return ""
+}
+# A macro: the names of its values, how many, its lines, 1 if the last value takes the rest of the line, the round
+fn describe(s) {
+    w = word(s)
+    if len(w) == 0 { return fail(s, "expected the name of the macro", "") }
+    m = list(5)
+    p = list(16)
+    n = 0
+    m[3] = 0
+    loop {
+        is(s, ',')
+        if peek(s) == 0 { break }
+        if n == 16 { return fail(s, "a macro takes at most 16 values", "") }
+        p[n] = word(s)
+        if len(p[n]) == 0 { return fail(s, "expected a name for each value of the macro", "") }
+        if is(s, ':') { if word(s) != "vararg" { return fail(s, "expected vararg behind :", "") } m[3] = 1 }
+        n += 1
+    }
+    m[0] = p
+    m[1] = n
+    m[2] = body(s, ".macro", ".macro", ".endm")
+    m[4] = s[ROUND]
+    i = add(s[MACROS], w)
+    if i < 0 { return fail(s, "too many macros", "") }
+    if kind(s[BODIES][i]) == 3 { if s[BODIES][i][4] == s[ROUND] { return fail(s, "there is already a macro ", w) } }
+    s[BODIES][i] = m
+}
+fn macro(s, m, w) {
+    v = list(16)
+    n = 0
+    while peek(s) != 0 {
+        if n >= m[1] { return fail(s, join("too many values. This macro takes ", join(decimal(m[1]), ": ")), w) }
+        if n == m[1] - 1 and m[3] { v[n] = s[TEXT][s[AT] : s[END]] s[AT] = s[END] break }
+        v[n] = argument(s)
+        n += 1
+        is(s, ',')
+    }
+    enter(s, expand(m[2], m[0], v, m[1]), inside(s, w), 0)
+}
+fn inside(s, w) { return join(join(s[WHERE], ", line "), join(join(decimal(s[LINE]), ", in "), w)) }
+# One value of a macro. It ends at a comma, or at a space between two words
+fn argument(s) {
+    t = s[TEXT]
+    at = s[AT]
+    from = at
+    to = at
+    deep = 0
+    word_ = 0
+    while at < s[END] {
+        c = t[at]
+        if c <= ' ' { at += 1 continue }
+        if c == '#' or c == ',' and deep == 0 { break }
+        if at > to and word_ and deep == 0 and (letter(c) or c == '"' or c == '\'') { break }
+        at += 1
+        if c == '"' or c == '\'' { at = closing(s, at, c) }
+        deep = deep + (c == '(' or c == '[') - (c == ')' or c == ']')
+        word_ = letter(c) or c == '"' or c == '\''
+        to = at
+    }
+    s[AT] = at
+    return t[from : to]
+}
+# Behind the quote that ends what begins at `at`
+fn closing(s, at, c) {
+    t = s[TEXT]
+    e = s[END]
+    while at < e {
+        if t[at] == c { return at + 1 }
+        at += 1 + (t[at] == '\\')
+    }
+    return e
+}
+# The lines t with each \name replaced by the value of that name
+fn expand(t, names, values, n) {
+    long = 0
+    for i in 0 .. n {
+        if kind(values[i]) == 0 { values[i] = "" }
+        if len(values[i]) > long { long = len(values[i]) }
+    }
+    o = bytes(len(t) + count(t, '\\') * long)
+    at = 0
+    k = 0
+    loop {
+        e = find(t, '\\', at)
+        paste(o, k, t[at : e])
+        k += e - at
+        if e == len(t) { return o[0 : k] }
+        at = e + 1
+        while at < len(t) { if letter(t[at]) == 0 or t[at] == '.' { break } at += 1 }
+        i = named_(names, n, t[e + 1 : at])
+        if i >= 0 { paste(o, k, values[i]) k += len(values[i]) continue }
+        if at == e + 1 and at < len(t) {
+            # \() is nothing: it ends a name
+            if t[at : least(at + 2, len(t))] == "()" { at += 2 continue }
+            at += 1
+        }
+        paste(o, k, t[e : at])
+        k += at - e
+    }
+}
+fn named_(names, n, w) { for i in 0 .. n { if names[i] == w { return i } } return -1 }
+# .rept N, or .irp NAME, VALUE, VALUE ...
+fn repeat(s, each) {
+    v = list(256)
+    names = list(1)
+    n = 0
+    if each {
+        names[0] = word(s)
+        if len(names[0]) == 0 { return fail(s, "expected a name", "") }
+        is(s, ',')
+        while peek(s) != 0 {
+            if n == 256 { return fail(s, "at most 256 values", "") }
+            v[n] = argument(s)
+            n += 1
+            is(s, ',')
+        }
+    }
+    else {
+        n = known(s)
+        done(s)
+        if n < 0 or n > 65536 { return wrong(s, "lines are repeated 0 to 65536 times", "") }
+    }
+    w = inside(s, pick(each, ".irp", ".rept"))
+    b = body(s, ".rept", ".irp", ".endr")
+    for i in 0 .. n {
+        if kind(s[ERROR]) != 0 { return 0 }
+        if each { one = list(1) one[0] = v[i] enter(s, expand(b, names, one, 1), w, 0) } else { enter(s, b, w, 0) }
+    }
+}
+
+# ---- Instructions
+
+fn instruction(s, w) {
+    c = -1
+    i = look(s[CODES], w)
+    k = 1
+    while i < 0 and k < 5 and k < len(w) {
+        # j, set and cmov with a condition behind them
+        c = nth(CONDITIONS, w[len(w) - k : len(w)])
+        if c >= 0 { i = look(s[CODES], w[0 : len(w) - k]) if i >= 0 { if flags(s, i) & FCONDITION == 0 { i = -1 } } }
+        k += 1
+    }
+    if i >= 0 { if c < 0 and flags(s, i) & FCONDITION { i = -1 } }
+    if i < 0 { return fail(s, join("there is no such instruction: ", w), alike(s, w)) }
+    f = get2(s[FIRST], i * 2)
+    if flags(s, i) & FPREFIX { return prefix(s, w, f) }
+    operands(s)
+    if kind(s[ERROR]) != 0 { return 0 }
+    if room(s, 32) == 0 { return 0 }
+    last(s, 0)
+    if c > 15 { c = SAME[c - 16] }
+    choose(s, w, f, c)
+}
+# Conditions of the first form of name i
+fn flags(s, i) { return get2(s[ROWS], get2(s[FORMS], get2(s[FIRST], i * 2) * 8) * 16 + FLAGS) }
+fn prefix(s, w, f) {
+    if s[LOCK] != 0 { return fail(s, "only one of lock, rep and repne goes before an instruction", "") }
+    p = s[ROWS][get2(s[FORMS], f * 8) * 16] + get2(s[FORMS], f * 8 + 2)
+    if peek(s) == 0 { if room(s, 1) { byte(s, p) last(s, 0) } return 0 }
+    s[LOCK] = p
+    return instruction(s, small(word(s)))
+}
+# Names that begin like w
+fn alike(s, w) {
+    d = s[CODES]
+    o = ". Did you mean one of these?"
+    n = 0
+    k = least(len(w), 2)
+    for i in 0 .. d[2] {
+        x = d[1][i]
+        if len(x) < k or n > 11 { continue }
+        if x[0 : k] == w[0 : k] { o = join(join(o, " "), x) n += 1 }
+    }
+    if n == 0 { return "" }
+    return o
+}
+fn operands(s) {
+    n = 0
+    for i in 0 .. 3 { s[A + i][KIND] = 0 }
+    if peek(s) != 0 {
+        loop {
+            if n == 3 { return fail(s, "an instruction has at most three operands", "") }
+            operand(s, s[A + n])
+            n += 1
+            if kind(s[ERROR]) != 0 { return 0 }
+            if is(s, ',') == 0 { break }
+        }
+    }
+    s[GIVEN] = n
+    done(s)
+}
+fn operand(s, o) {
+    s[OFFSET] = 0 s[LATER] = 0
+    o[BITS] = 0
+    c = peek(s)
+    if c == '[' { return memory(s, o) }
+    at = s[AT]
+    if c > '9' {
+        w = small(word(s))
+        k = look(s[KNOWN], w)
+        if k >= 0 { return register(o, k) }
+        k = nth("byte\0word\0dword\0qword\0xmmword\0", w)
+        if k >= 0 {
+            if small(word(s)) != "ptr" or peek(s) != '[' { return fail(s, "expected ptr [ and an address after ", w) }
+            memory(s, o)
+            o[BITS] = 8 << k
+            return 0
+        }
+        s[AT] = at
+    }
+    o[VALUE] = expression(s)
+    o[KIND] = 3
+    o[PLACE] = s[ADDRESS] * (1 + s[OFFSET])
+    o[LOOSE] = s[MOVES]
+    o[AHEAD] = s[LATER]
+    return 0
+}
+fn register(o, k) {
+    g = k >> 4
+    o[KIND] = 1
+    o[NUMBER] = k & 15
+    o[GROUP] = g
+    o[BITS] = 0
+    if g < 4 { o[BITS] = 64 >> g } else if g == HIGH { o[BITS] = 8 }
+    return 0
+}
+fn memory(s, o) {
+    is(s, '[')
+    o[KIND] = 2 o[NUMBER] = -1 o[INDEX] = -1 o[SCALE] = 0 o[VALUE] = 0
+    p = 0
+    m = 0
+    less = 0
+    loop {
+        if less or term(s, o) == 0 {
+            if kind(s[ERROR]) != 0 { return 0 }
+            s[ADDRESS] = 0 s[MOVES] = 0
+            v = level(s, 5)
+            if less { v = minus(v) s[ADDRESS] = -s[ADDRESS] }
+            o[VALUE] = plus(o[VALUE], v)
+            p += s[ADDRESS]
+            m = m | s[MOVES]
+        }
+        if is(s, ']') { break }
+        less = is(s, '-')
+        if less == 0 { if is(s, '+') == 0 { fail(s, "expected + or - or ] in this address", "") } }
+        if kind(s[ERROR]) != 0 { return 0 }
+    }
+    o[PLACE] = p
+    o[LOOSE] = m
+    if p != 0 and p != 1 { wrong(s, "an address plus an address, or minus one, means nothing", "") o[PLACE] = 0 }
+    if o[NUMBER] == -2 and o[INDEX] != -1 { wrong(s, "rip goes with a number or a label only", "") }
+    return 0
+}
+# A register in an address, perhaps times 1, 2, 4 or 8. 0 if there is none
+fn term(s, o) {
+    c = peek(s)
+    at = s[AT]
+    if c <= '9' { return 0 }
+    w = small(word(s))
+    k = look(s[KNOWN], w)
+    if k < 0 { s[AT] = at return 0 }
+    n = k & 15
+    none = 0
+    if k >> 4 == NAMED {
+        if n == 0 {
+            if o[NUMBER] != -1 { return wrong(s, "rip goes with a number or a label only", "") }
+            o[NUMBER] = -2
+            return 1
+        }
+        # riz takes the place of an index and is always 0
+        n = 4
+        none = 1
+    }
+    else { if k > 15 { return fail(s, "an address is made of 64-bit registers, not of ", w) } }
+    x = 0
+    if is(s, '*') {
+        x = single(s)
+        if x != 1 and x != 2 and x != 4 and x != 8 { return fail(s, "a register in an address can be multiplied by 1, 2, 4 or 8", "") }
+    }
+    if x == 0 and none == 0 {
+        if o[NUMBER] == -1 { o[NUMBER] = n return 1 }
+        # rsp cannot be an index, but the other can
+        if n == 4 and o[INDEX] == -1 and o[NUMBER] >= 0 { n = o[NUMBER] o[NUMBER] = 4 }
+    }
+    if o[INDEX] != -1 or n == 4 and none == 0 { return fail(s, "an address has one register and one more, which can be multiplied and is not rsp", "") }
+    o[INDEX] = n
+    o[SCALE] = (x > 1) + (x > 2) + (x > 4)
+    return 1
+}
+
+# ---- Which form of the instruction
+
+fn choose(s, w, f, c) {
+    s[WHY] = nil
+    n = f
+    while n > 0 {
+        q = get2(s[FORMS], n * 8) * 16
+        if suits(s, q) { return encode(s, q, get2(s[FORMS], n * 8 + 2), c) }
+        if s[SIZE] < 0 { return wrong(s, "how wide is it? Write byte ptr, word ptr, dword ptr or qword ptr before [", "") }
+        n = get2(s[FORMS], n * 8 + 4)
+    }
+    if s[UNKNOWN] == 0 and kind(s[ERROR]) == 0 {
+        if kind(s[WHY]) == 0 { s[WHY] = "these operands do not go together" }
+        fail(s, join(s[WHY], join(". What there is:", accepted(s, f))), "")
+    }
+    return 0
+}
+fn accepted(s, f) {
+    r = s[ROWS]
+    o = ""
+    while f > 0 {
+        q = get2(s[FORMS], f * 8) * 16
+        o = join(o, "\n   ")
+        for i in 0 .. r[q + COUNT] {
+            k = r[q + KINDS + i]
+            x = text(WORDS, k)
+            if k == RM or k == XRM {
+                if get2(r, q + FLAGS) & FMEMORY { x = "memory" }
+                if get2(r, q + FLAGS) & FREGISTER { x = pick(k == RM, "a register", "an xmm register") }
+            }
+            o = join(o, join(pick(i > 0, ", ", " "), x))
+            if i == 1 and r[q + SECOND] > 0 { o = join(join(o, " of "), join(decimal(r[q + SECOND] * 8), " bits")) }
+        }
+        if r[q + COUNT] == 0 { o = join(o, " nothing behind it") }
+        if r[q + LETTER] > 0 {
+            o = join(o, ", with")
+            for i in 0 .. 4 { if WIDTHS[r[q + LETTER] * 2] >> i & 1 { o = join(join(o, " "), decimal(8 << i)) } }
+            o = join(o, " bits")
+        }
+        f = get2(s[FORMS], f * 8 + 4)
+    }
+    return o
+}
+# Do the operands suit the form at q? SIZE is how wide they are then. It is below 0 if nobody said it but has to
+fn suits(s, q) {
+    r = s[ROWS]
+    n = r[q + COUNT]
+    s[SIZE] = 0
+    if n != s[GIVEN] { return 0 }
+    for i in 0 .. n { if goes(s, q, r[q + KINDS + i], i) == 0 { return 0 } }
+    if sized(s, q) == 0 { return 0 }
+    for i in 0 .. n { if means(s, r[q + KINDS + i], s[A + i]) == 0 { return 0 } }
+    return 1
+}
+fn goes(s, q, k, i) {
+    o = s[A + i]
+    r = s[ROWS]
+    g = o[GROUP]
+    f = get2(r, q + FLAGS)
+    if o[KIND] == 3 { return k >= ONE }
+    if k >= ONE { return 0 }
+    b = o[BITS]
+    if o[KIND] == 2 {
+        if f & FREGISTER { return 0 }
+        if k == XRM {
+            if b == 0 or b == r[q + VECTOR] * 8 { return 1 }
+            s[WHY] = join("the memory has ", join(decimal(r[q + VECTOR] * 8), " bits here"))
+            return 0
+        }
+        if k != RM { return 0 }
+    }
+    else {
+        if k == XREG { return g == VECTORS }
+        if k == XRM { return g == VECTORS and f & FMEMORY == 0 }
+        if k == CL { return g == 3 and o[NUMBER] == 1 }
+        if k == DX { return g == 2 and o[NUMBER] == 2 }
+        if k >= SEG { return g == k - SEG + SEGMENTS }
+        if g > 3 and g != HIGH { return 0 }
+        if k == RM and f & FMEMORY or k == ACC and o[NUMBER] != 0 { return 0 }
+    }
+    return agrees(s, q, i, b)
+}
+# Has operand i, with b bits, the width of the others?
+fn agrees(s, q, i, b) {
+    n = s[ROWS][q + SECOND] * 8
+    if i == 1 and n > 0 {
+        if b == 0 and n < 32 { s[SIZE] = -1 }
+        return b == n or b == 0 and n == 32
+    }
+    if b == 0 or s[ROWS][q + LETTER] == 0 { return 1 }
+    if s[SIZE] == 0 { s[SIZE] = b }
+    if s[SIZE] == b { return 1 }
+    s[WHY] = "the operands differ in width"
+    return 0
+}
+fn sized(s, q) {
+    r = s[ROWS]
+    l = r[q + LETTER] * 2
+    if l == 0 { return 1 }
+    n = s[SIZE]
+    if n == 0 {
+        n = WIDTHS[l + 1] * 8
+        s[SIZE] = n
+        if n == 0 { s[SIZE] = -1 return 0 }
+    }
+    if WIDTHS[l] & n >> 3 == 0 { s[WHY] = "there is no form this wide" return 0 }
+    # 90 with eax twice would be nop, which leaves the upper half of rax alone
+    if r[q] == 0x90 and r[q + 1] == 0 and n == 32 { return s[A][NUMBER] | s[A + 1][NUMBER] != 0 }
+    return 1
+}
+# Can the number o stand where the form wants k?
+fn means(s, k, o) {
+    if k < ONE { return 1 }
+    if k == J8 or k == J4 {
+        if o[PLACE] != 1 { s[WHY] = "expected a label" return 0 }
+        if k == J4 { return 1 }
+        return near(s, o)
+    }
+    v = o[VALUE]
+    n = s[SIZE]
+    m = o[LOOSE]
+    if o[PLACE] == 1 { s[WHY] = "write OFFSET NAME for the address of a label, or [rip + NAME] for what lies there" return 0 }
+    if k == ONE { return v == 1 and m == 0 }
+    if k == I8 { if m or n < 64 and holds(v, n) == 0 { return 0 } return fits(sar(v << 64 - n, 64 - n), 8) }
+    if k == U8 { n = 8 }
+    if k == IW { n = 16 }
+    if n < 64 { if holds(v, n) { return 1 } }
+    else { if k == IV or fits(v, 32) { return 1 } }
+    if m { doubt(s, "this address does not fit here", "") return 1 }
+    s[WHY] = "this number does not fit"
+    return 0
+}
+# Does a jump over at most 127 bytes reach label o? A jump that once had to be long stays long
+fn near(s, o) {
+    j = s[NJUMPS] * 4
+    s[NJUMPS] = s[NJUMPS] + 1
+    if j >= len(s[JUMPS]) { b = bytes(len(s[JUMPS]) * 2) paste(b, 0, s[JUMPS]) s[JUMPS] = b }
+    b = s[JUMPS]
+    from = get4(b, j) & 0x7fffffff
+    long = get4(b, j) >> 31
+    at = here(s) & 0x7fffffff
+    set4(b, j, at | long << 31)
+    if long or s[DISTANCE] == 4 { return 0 }
+    if s[UNKNOWN] { return 1 }
+    # A label further down is still where it was in the last round. So this jump has to be, too.
+    if o[AHEAD] == 0 { from = at }
+    if fits(plus(o[VALUE] & 0x7fffffff, -from - 2), 8) { return 1 }
+    set4(b, j, at | 1 << 31)
+    s[CHANGED] = 1
+    return 0
+}
+
+# ---- Its bytes
+
+fn encode(s, q, k, c) {
+    r = s[ROWS]
+    f = get2(r, q + FLAGS)
+    o = r[q]
+    x = r[q + 3]
+    if x == 8 { x = k }
+    if f & FRANGE { o += k }
+    if f & FMIDDLE { o += k << 3 }
+    if f & FCONDITION { o += c }
+    if f & FSIZE and s[SIZE] > 8 { o = o | 1 }
+    return emit(s, q, o, x)
+}
+# o: the opcode, x: the middle field or 255
+fn emit(s, q, o, x) {
+    m = nil         # register or memory
+    low = 0
+    number_ = nil
+    size = 0
+    rex = (get2(s[ROWS], q + FLAGS) & FWIDE != 0 or s[SIZE] == 64 and WIDTHS[s[ROWS][q + LETTER] * 2] > 127) << 3 | s[REX] << 6
+    high = 0
+    for i in 0 .. s[GIVEN] {
+        k = s[ROWS][q + KINDS + i]
+        p = s[A + i]
+        if k > ONE { number_ = p size = long(k, s[SIZE]) continue }
+        if k == CL or k == DX or k == ONE { continue }
+        if p[KIND] == 1 {
+            if p[GROUP] == HIGH { high = 1 }
+            if p[GROUP] == 3 and p[NUMBER] & 12 == 4 { rex = rex | 0x40 }
+        }
+        if k == RM or k == XRM or k == BOTH { m = p rex = rex | upper(p) }
+        if k == LOW { low = p[NUMBER] rex = rex | low >> 3 low = low & 7 }
+        else if k != RM and k != XRM and k != ACC { x = p[NUMBER] }
+    }
+    if x == 255 { if kind(m) != 0 { x = 0 } }
+    if x < 16 { rex = rex | x >> 3 << 2 }
+    if high and rex { return fail(s, "ah, ch, dh and bh do not go with 64 bits, r8 to r15, spl, bpl, sil and dil", "") }
+    if prefixes(s, q, rex, m) == 0 { return 0 }
+    byte(s, o | low)
+    if kind(m) != 0 { address(s, m, (x & 7) << 3, size) } else if x < 16 { byte(s, 0xc0 | x << 3 | s[ROWS][q + FIXED]) }
+    if size > 0 { behind(s, number_, k, size) }
+    return 0
+}
+# How many bytes a number takes
+fn long(k, n) {
+    if k == IW { return 2 }
+    if k == J4 { return 4 }
+    if k == IV { return n >> 3 }
+    if k == IZ { return least(n, 32) >> 3 }
+    return 1
+}
+# The bits for registers above 7
+fn upper(o) {
+    b = 0
+    if o[NUMBER] > 7 { b = 1 }
+    if o[KIND] == 2 { if o[INDEX] > 7 { b = b | 2 } }
+    return b
+}
+fn prefixes(s, q, rex, m) {
+    r = s[ROWS]
+    f = get2(r, q + FLAGS)
+    p = r[q + 2]
+    l = s[LOCK]
+    if l == 0xf0 {
+        ok = 0
+        if f & FLOCK and kind(m) != 0 { ok = m[KIND] == 2 }
+        if ok == 0 { return fail(s, "lock goes only with an instruction that changes memory: add or adc sbb and sub xor not neg inc dec xchg xadd cmpxchg bts btr btc", "") }
+    }
+    else { if l != 0 and f & FREP == 0 { return fail(s, "rep and repne go only with movs, stos, lods, scas, cmps", "") } }
+    if p == 0x66 or f & F16 and s[SIZE] == 16 { byte(s, 0x66) }
+    if l != 0 { byte(s, l) }
+    if p > 0x66 { byte(s, p) }
+    if rex != 0 { byte(s, rex | 0x40) }
+    p = r[q + 1]
+    if p > 0 { byte(s, 0x0f) }
+    if p > 1 { byte(s, 0x34 + p * 2) }
+    return 1
+}
+# x: the middle field in its place, after: how many bytes of the instruction follow
+fn address(s, o, x, after) {
+    b = o[NUMBER]
+    if o[KIND] == 1 { return byte(s, 0xc0 | x | b & 7) }
+    v = o[VALUE]
+    if b == -2 {
+        byte(s, x | 5)
+        # The distance to a label counts from the next instruction.
+        if o[PLACE] != 0 { v = plus(v, -(here(s) + 4 + after)) }
+        far(s, o, v)
+        return little(s, v, 4)
+    }
+    i = 4
+    if o[INDEX] >= 0 { i = o[INDEX] & 7 }
+    i = o[SCALE] << 6 | i << 3
+    if b == -1 {
+        byte(s, x | 4)
+        byte(s, i | 5)
+        far(s, o, v)
+        return little(s, v, 4)
+    }
+    mode = 0x80
+    if o[LOOSE] == 0 and s[DISTANCE] != 4 {
+        if fits(v, 8) { mode = 0x40 }
+        if v == 0 and b & 7 != 5 and s[DISTANCE] == 0 { mode = 0 }
+    }
+    if s[DISTANCE] == 1 and mode != 0x40 { wrong(s, "this distance does not fit in 8 bits", "") }
+    if o[INDEX] == -1 and b & 7 != 4 { byte(s, mode | x | b & 7) }
+    else { byte(s, mode | x | 4) byte(s, i | b & 7) }
+    if mode == 0x40 { return little(s, v, 1) }
+    if mode == 0 { return 0 }
+    far(s, o, v)
+    return little(s, v, 4)
+}
+fn far(s, o, v) {
+    if fits(v, 32) == 0 { if o[LOOSE] { doubt(s, "this is too far away", "") } else { wrong(s, "this distance does not fit in 32 bits", "") } }
+    return 0
+}
+# The number behind the rest
+fn behind(s, o, k, n) {
+    v = o[VALUE]
+    if k == J8 or k == J4 {
+        v = plus(v, -(here(s) + n))
+        if fits(v, n * 8) == 0 { doubt(s, "this label is too far away", "") }
+    }
+    return little(s, v, n)
+}
+
+# ---- The script of the linker: where the sections lie, and names for addresses. SECTIONS { } with . = N; NAME = N;
+# and NAME : { *(SECTION) }. In a number . is the place, ALIGN(N) the next multiple of N, SIZEOF(NAME) a length.
+
+fn layout(s, name) {
+    i = look(s[FILES], name)
+    if i < 0 {
+        t = read(name)
+        if kind(t) == 0 { s[ERROR] = join("this file cannot be read: ", name) return 0 }
+        i = add(s[FILES], name)
+        s[TEXTS][i] = t
+    }
+    s[TEXT] = s[TEXTS][i]
+    s[AT] = 0
+    s[END] = len(s[TEXT])
+    s[WHERE] = name
+    s[DOT] = 0
+    s[PLACED] = 0
+    s[UNKNOWN] = 0
+    if word(s) != "SECTIONS" { return fail(s, "expected SECTIONS {", "") }
+    expect(s, '{')
+    statements(s)
+    done(s)
+    if kind(s[ERROR]) != 0 { return 0 }
+    for i in 0 .. s[SECTIONS][2] {
+        if get8(s[PLACES], i * 32) > 0 and s[PLACED] >> i & 1 == 0 { return fail(s, "this gives no place to section ", s[SECTIONS][1][i]) }
+    }
+    s[DOT] = -1
+}
+fn statements(s) {
+    loop {
+        s[UNKNOWN] = 0
+        c = peek(s)
+        if kind(s[ERROR]) != 0 { return 0 }
+        if is(s, '}') { return 0 }
+        if c == '*' { s[AT] = s[AT] + 1 expect(s, '(') c = place(s, word(s)) expect(s, ')') continue }
+        # what is thrown away
+        if c == '/' { s[AT] = least(find(s[TEXT], '}', s[AT]) + 1, s[END]) continue }
+        w = word(s)
+        if len(w) == 0 { return fail(s, "expected a name, . or }", "") }
+        if is(s, ':') {
+            expect(s, '{')
+            from = s[DOT]
+            if s[DEEP] > 8 { return fail(s, "too many brackets inside each other", "") }
+            s[DEEP] = s[DEEP] + 1
+            statements(s)
+            s[DEEP] = s[DEEP] - 1
+            s[ADDRESS] = 0
+            s[MOVES] = 1
+            define(s, join("SIZEOF ", w), s[DOT] - from, 1)
+            continue
+        }
+        if is(s, '=') == 0 { return fail(s, "expected = or : after ", w) }
+        set(s, w, expression(s))
+        expect(s, ';')
+    }
+}
+fn set(s, w, v) {
+    if w == "." {
+        if v < 0 or v >> 48 != 0 { return wrong(s, "an address has at most 48 bits", "") }
+        s[DOT] = v
+        return 0
+    }
+    s[ADDRESS] = 1
+    s[MOVES] = 1
+    define(s, w, v, 1)
+}
+fn place(s, w) {
+    i = look(s[SECTIONS], w)
+    if i < 0 { return 0 }
+    p = s[PLACES]
+    if s[PLACED] >> i & 1 { return fail(s, "this section has a place already: ", w) }
+    s[PLACED] = s[PLACED] | 1 << i
+    v = upward(s[DOT], get8(p, i * 32 + 16))
+    if get8(p, i * 32 + 8) != v { s[CHANGED] = 1 }
+    set8(p, i * 32 + 8, v)
+    s[DOT] = v + get8(p, i * 32)
+}
+fn function(s, w) {
+    if w == "SIZEOF" {
+        w = word(s)
+        expect(s, ')')
+        return named(s, join("SIZEOF ", w))
+    }
+    if w != "ALIGN" { return fail(s, "expected ALIGN or SIZEOF, not ", w) }
+    n = expression(s)
+    expect(s, ')')
+    s[ADDRESS] = 1
+    if n < 1 or n > 65536 or n & n - 1 != 0 { return wrong(s, "a power of two from 1 to 65536 is expected here", "") }
+    return upward(s[DOT], n)
+}
