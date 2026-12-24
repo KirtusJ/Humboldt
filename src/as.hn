@@ -403,13 +403,13 @@ fn assembler() {
     s = list(PARTS)
     s[ROUND] = 0
     s[NFORMS] = 1 s[NROWS] = 0 s[CLOSED] = 0
-    s[NAMES] = names_(MANY) s[VALUES] = bytes(MANY * 8) s[STATES] = bytes(MANY * 8)
-    s[MACROS] = names_(256) s[BODIES] = list(256)
-    s[FILES] = names_(64) s[TEXTS] = list(64)
-    s[CODES] = names_(1024) s[FIRST] = bytes(2048)
+    s[NAMES] = dictionary(MANY) s[VALUES] = bytes(MANY * 8) s[STATES] = bytes(MANY * 8)
+    s[MACROS] = dictionary(256) s[BODIES] = list(256)
+    s[FILES] = dictionary(64) s[TEXTS] = list(64)
+    s[CODES] = dictionary(1024) s[FIRST] = bytes(2048)
     s[FORMS] = bytes(8192) s[ROWS] = bytes(16 * 512)
-    s[KNOWN] = names_(256)
-    s[SECTIONS] = names_(16) s[BYTES] = list(16) s[PLACES] = bytes(16 * EACH)
+    s[KNOWN] = dictionary(256)
+    s[SECTIONS] = dictionary(16) s[BYTES] = list(16) s[PLACES] = bytes(16 * EACH)
     s[JUMPS] = bytes(4096)
     s[LOCALS] = bytes(40)
     for i in 0 .. 3 { s[A + i] = list(FIELDS) }
@@ -529,7 +529,7 @@ fn message(s, a, b) {
     return join(join(join(s[WHERE], ", line "), join(decimal(n), ": ")), join(a, b))
 }
 # Names with numbers: a table of hashes, u16 and 1 more, the names, and how many there are
-fn names_(n) {
+fn dictionary(n) {
     d = list(3)
     d[0] = bytes(n * 4)
     d[1] = list(n)
@@ -617,7 +617,7 @@ fn row(s, names, t) {
     a = find(t, '|', 0)
     b = find(t, '|', a + 1)
     width(r, q, t[b + 1 : len(t)])
-    kinds_(r, q, t[a + 2 : b])
+    operandkinds(r, q, t[a + 2 : b])
     r[q + 3] = 255
     set2(r, q + FLAGS, conditions(r, q, t[1 : a]))
     # one form for each name
@@ -653,7 +653,7 @@ fn width(r, q, t) {
         else { r[q + VECTOR] = 1 << find("BWDQX", c, 0) }
     }
 }
-fn kinds_(r, q, t) {
+fn operandkinds(r, q, t) {
     at = 0
     n = 0
     t = t[0 : find(t, ' ', 0)]
@@ -1366,7 +1366,7 @@ fn expand(t, names, values, n) {
         if e == len(t) { return o[0 : k] }
         at = e + 1
         while at < len(t) { if letter(t[at]) == 0 or t[at] == '.' { break } at += 1 }
-        i = named_(names, n, t[e + 1 : at])
+        i = which(names, n, t[e + 1 : at])
         if i >= 0 { paste(o, k, values[i]) k += len(values[i]) continue }
         if at == e + 1 and at < len(t) {
             # \() is nothing: it ends a name
@@ -1377,7 +1377,7 @@ fn expand(t, names, values, n) {
         k += at - e
     }
 }
-fn named_(names, n, w) { for i in 0 .. n { if names[i] == w { return i } } return -1 }
+fn which(names, n, w) { for i in 0 .. n { if names[i] == w { return i } } return -1 }
 # .rept N, or .irp NAME, VALUE, VALUE ...
 fn repeat(s, each) {
     v = list(256)

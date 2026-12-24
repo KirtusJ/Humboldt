@@ -438,7 +438,7 @@ fn same(c, p) {
         b = assembled(c, p, f, i)
         if kind(b) == 0 { return 0 }
         t = read(nth(ITEMS, i * 6))
-        if t[from(t, i) : upto_(t, from(t, i))] != hex(b) { put(nth(ITEMS, i * 6 + 2), " does not give the bytes of ", nth(ITEMS, i * 6 + 1), " in ", nth(ITEMS, i * 6), "\n") return 0 }
+        if t[from(t, i) : ends(t, from(t, i))] != hex(b) { put(nth(ITEMS, i * 6 + 2), " does not give the bytes of ", nth(ITEMS, i * 6 + 1), " in ", nth(ITEMS, i * 6), "\n") return 0 }
         # the bytes this program itself writes into the command
         if i == 0 and b != LINUX or i == 1 and b != WINDOWS or i == 2 and b != IMPORTS { put("build.hb does not come from its text\n") return 0 }
     }
@@ -454,7 +454,7 @@ fn renew(c, p, name) {
         b = assembled(c, p, f, i)
         if kind(b) == 0 { return 1 }
         n = from(t, i)
-        t = join(join(t[0 : n], hex(b)), t[upto_(t, n) : len(t)])
+        t = join(join(t[0 : n], hex(b)), t[ends(t, n) : len(t)])
     }
     put(t)
     return 0
@@ -490,7 +490,7 @@ fn from(t, i) {
         at += 1
     }
 }
-fn upto_(t, at) {
+fn ends(t, at) {
     e = at
     while at + 2 < len(t) {
         if digit(t[at]) == 0 or digit(t[at + 1]) == 0 or t[at + 2] > ' ' { break }

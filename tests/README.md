@@ -36,7 +36,7 @@ These work with `./humboldt` on Linux and `humboldt.exe` on Windows, except `wal
 |---|---|---|
 | `tests/bootstrap.py "target/release/hh run"` | Builds both commands with other machines and a second compiler, [`first.py`](first.py), and assembles the gates | the same bytes, also with `"python3 tests/second.py run"` |
 | `tests/assembly.py` | What GNU `as` and `ld` make of the four `.s` files with the bytes in the programs, which come from [`as.hb`](../src/as.hn) | the same bytes |
-| `tests/assembler.py ./humboldt` | `as.hb` with GNU `as`: every form of its table, random texts with jumps, labels, numbers, macros and sections, damaged lines of the gates, and wrong lines | FORMS |
+| `tests/assembler.py ./humboldt` | `as.hb` with GNU `as`: every form of its table, random texts with jumps, labels, numbers, macros and sections, damaged lines of the gates, and wrong lines | 440 forms in 133,274 lines, 2,000 texts and 764 damaged lines with the same bytes, 478 wrong lines refused |
 
 ## Chips, Emperor and speed
 
