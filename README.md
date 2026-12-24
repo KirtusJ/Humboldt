@@ -14,9 +14,9 @@ echo 'fn main(text) { put(decimal(count(text, 10)), " lines\n") }' > lines.txt
 ./humboldt run lines.txt README.md
 ```
 
-The command is one file: [`humboldt`](humboldt) for Linux and [`humboldt.exe`](humboldt.exe) for Windows, both for x86-64 and about 445 KB. It needs nothing else: no Rust, C, Python or C library. It is itself written in Humboldt, apart from a gate of 4.8 KB, or 6.0 KB on Windows, and it builds itself.
+The command is one file: [`humboldt`](humboldt) for Linux and [`humboldt.exe`](humboldt.exe) for Windows, both for x86-64 and about 500 KB. It needs nothing else: no Rust, C, Python or C library. It is itself written in Humboldt, apart from a gate of 4.8 KB, or 6.0 KB on Windows, and it builds itself.
 
-This is an alpha, version 0.5. It is tested on Linux and Windows after every change. Reviews found serious mistakes in versions [0.2](acr/04_Reviews.md) and [0.3](acr/05_Review_of_0.3.md). They are repaired and written down there. Do not rely on it where a mistake would hurt.
+This is an alpha, version 0.5.1. It is tested on Linux and Windows after every change. Reviews found serious mistakes in versions [0.2](acr/04_Reviews.md) and [0.3](acr/05_Review_of_0.3.md). They are repaired and written down there. Do not rely on it where a mistake would hurt.
 
 [One page](src/page.txt) · [Evidence](acr/03_Steelman.md) · [Reviews](acr/04_Reviews.md) · [Format](docs/HB03.md) · [Machine code](docs/EH02.md) · [Tests](tests/README.md) · [Artwork](design/README.md) · [License](LICENSE)
 
@@ -25,9 +25,9 @@ This is an alpha, version 0.5. It is tested on Linux and Windows after every cha
 | | |
 |---|---|
 | `humboldt run FILE [INPUT...]` | run a program, or the text of one |
-| `humboldt make TEXT` | turn text into a program (`.hb`) and its notes (`.hn`) |
+| `humboldt make TEXT` | turn text into a program (`.hb`) and its notes (`.hn`). `--output FILE` names it |
 | `humboldt show PROGRAM` | show the text, or with `--plain` the instructions |
-| `humboldt serve PROGRAM` | run it once for each line of standard input |
+| `humboldt serve PROGRAM` | run it once for each line of standard input, and write what it gives after each |
 | `humboldt mcp [PROGRAM...]` | offer Humboldt and your programs as tools to an AI model |
 | `humboldt code PROGRAM` | give the Emperor machine code |
 | `humboldt table` | print the page |
@@ -35,6 +35,8 @@ This is an alpha, version 0.5. It is tested on Linux and Windows after every cha
 To give it to Claude Code: `claude mcp add --transport stdio humboldt -- /path/to/humboldt mcp`. Any other client that starts a tool server by a command works the same way.
 
 A program gets files, the clock, random numbers or other commands only by an option, such as `--read FOLDER` or `--allow time`. `humboldt help` lists them.
+
+A script can ask for the exit status. 0: the program finished. 1: it has a mistake, was refused or stopped. 2: the mistake is outside of it, such as a missing file, library or folder, or a wrong option. A program that writes with `put` gives its own status when it finishes. `serve` goes on after a line that stopped, and ends with 0.
 
 A program is bytes. Its text and comments are in a file of their own beside it, and their first line holds the SHA-256 of the program they belong to.
 
@@ -127,6 +129,11 @@ A text can begin with `use name`. Then it can use what `name.txt` beside it hold
 - An integer has 64 bits. Longer ones can be made of `add64`, `mul64`, `high64` and `below64`, one step at a time.
 - A library is text beside the program. There is no collection of libraries yet.
 - A function cannot have the name of a built-in one, and two files cannot define the same name. In version 0.4 one of them won without a word. Such texts need another name now. Programs that were made from them still run.
+- `join` and `signed` came in version 0.5.1, when texts already had functions with these names. So a text or a library can define them, and then they mean that in all files of the program, also in a library that expected the built-in one.
+- Up to version 0.5, a mistake in the text of a program had the exit status 2. Now it has 1. A missing folder had 1 and has 2 now.
+- Up to version 0.5, a text without `fn main` ran its first function, and nobody was told about an input too many. Both are refused now. How many inputs there can be is only known from the text, or from the notes beside a program. Without them a program takes up to four and ignores what it does not use.
+- "Input 2 is missing" is added when a program stopped at a wrong kind of value or a power said no, and `main` takes more inputs than there were. It does not say that this was the cause.
+- If a program stops inside `decimal`, `number`, `join` or `signed`, the message shows the lines that call this function, at most four. Which of them it was is not known.
 - A program can have 256 KiB, 4,096 functions and 255 pieces of data and different texts in quotes.
 - `--executable` marks a file that is there already before the program starts, because behind the wall nobody can. It stays marked if the program stops then, and its content stays as it was.
 - With `put`, a program's answer is its exit status: 0 to 255, and any other answer becomes 255. In version 0.3 an answer of 256 looked like a success. Give 0 for success, and write counts to the output.
