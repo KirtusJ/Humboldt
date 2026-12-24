@@ -1,4 +1,4 @@
-# 5d39a8f6d2256456f16e69281f7ef2cd3ef94f14de703bdfc8f2234e0cf427d1
+# c475848df988dd6f473c8f888a5d9f219a4777c719fcacba0ec9c18979e53d8b
 # An assembler for x86-64. It takes lines as GNU as takes them after `.intel_syntax noprefix`, and gives the same bytes.
 #   humboldt run as.hb =gate.s =linux.ld --read . --output FILE
 #   humboldt run as.hb =gate.s =windows.ld =WINDOWS =.imports --read . --output FILE
@@ -52,7 +52,8 @@ mov | 0:o:88-89 | rm,reg | g
  | 1:-:22 r | cr,rm | q
  | 1:-:23 r | dr,rm | q
 movabs | 0:-:b8+r W1 | low,iv | q
-xchg | 0:o:90+r | low,acc | z
+xchg | 0:-:90 | acc,acc | q
+ | 0:o:90+r | low,acc | z
  | 0:o:90+r | acc,low | z
  | 0:o:86-87 lock | rm,reg | g
  | 0:o:86-87 lock | reg,rm | g
@@ -291,7 +292,7 @@ const IZ = 16
 const IV = 17
 const J8 = 18
 const J4 = 19
-data WORDS = "a register\0a register or memory\0a register\0al, ax, eax or rax\0a register\0an xmm register\0an xmm register or memory\0ds, es, fs, gs or ss\0a control register\0a debug register\0cl\0dx\01\0a number from -128 to 127\0a number of 8 bits\0a number of 16 bits\0a number\0a number\0a label\0a label\0"
+data WORDS = "a register\0a register or memory\0a register\0al, ax, eax or rax\0a register\0an xmm register\0an xmm register or memory\0ds, es, fs, gs or ss\0a control register\0a debug register\0cl\0dx\01\0a number from -128 to 127\0a number from 0 to 255\0a number from 0 to 65535\0a number\0a number\0a label\0a label\0"
 
 # Registers, 16 for each size or kind
 data REGISTERS = "rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15 eax ecx edx ebx esp ebp esi edi r8d r9d r10d r11d r12d r13d r14d r15d ax cx dx bx sp bp si di r8w r9w r10w r11w r12w r13w r14w r15w al cl dl bl spl bpl sil dil r8b r9b r10b r11b r12b r13b r14b r15b xmm0 xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15 . . . . ah ch dh bh . . . . . . . . es cs ss ds fs gs . . . . . . . . . . cr0 . cr2 cr3 cr4 . . . cr8 . . . . . . . dr0 dr1 dr2 dr3 . . dr6 dr7 . . . . . . . . rip riz "
@@ -321,7 +322,8 @@ const ROUND = 10
 const CHANGED = 11
 const NAMES = 12    # names, with VALUES and STATES
 const VALUES = 13
-const STATES = 14   # 8 bytes: the round that defined it u32, whether it is an address, whether it depends on one
+const STATES = 14   # 8 bytes: the round that defined it u32, 1 if it is an address, 1 if it depends on one, and
+                    # of the last label in it the section and GAPS there, a byte each
 const MACROS = 15   # names, with BODIES
 const BODIES = 16
 const FILES = 17    # names, with TEXTS
@@ -336,16 +338,17 @@ const KNOWN = 25    # names of registers
 const OUT = 26      # the section that is written, its length, its number
 const N = 27
 const SECTION = 28
-const SECTIONS = 29 # names, with BYTES, and PLACES: length, base, alignment, whether data came last. 8 bytes each
+const SECTIONS = 29 # names, with BYTES and PLACES
 const BYTES = 30
-const PLACES = 31
-const JUMPS = 32    # u32: the place in the last round, and bit 31 if it has to be long
+const PLACES = 31   # EACH bytes for each, below
+const JUMPS = 32    # 8 bytes each: twice the place in the last round, and 1 more if it has to be long
 const NJUMPS = 33
 const LOCALS = 34   # for each digit how often it was a label, u32
 # Beside a value
 const ADDRESS = 35  # 1 if it is an address, 0 if a number
 const MOVES = 36    # 1 if it depends on a label
 const LATER = 37    # 1 if it uses a name that is defined further down
+const REGION = 53   # section and GAPS of its last label
 const UNKNOWN = 38  # 1 if this line uses a name nobody knows yet
 const OFFSET = 39   # 1 if the word OFFSET was there
 # This instruction
@@ -360,7 +363,14 @@ const DOT = 49      # the place in the script. -1 outside of it
 const PLACED = 50   # one bit for each section the script has placed
 const INSIDE = 51   # the section it has placed last between these brackets, or -1
 const LINES = 52    # lines read in this round
-const PARTS = 53
+const PARTS = 54
+# Of a section, 8 bytes each
+const EACH = 64
+const BASE = 8      # behind its length: where it lies
+const ALIGNED = 16  # that has to be a multiple of this
+const PLAIN = 24    # 1 if data was written last
+const BEFORE = 32   # BASE in the last round
+const GAPS = 40     # how many .balign there were so far
 # An operand
 const KIND = 0      # 1 register, 2 memory, 3 number
 const NUMBER = 1    # of the register, or of the base: -1 none, -2 rip
@@ -372,7 +382,8 @@ const VALUE = 6     # number or distance
 const PLACE = 7     # 1 if that is an address. 2 with the word OFFSET
 const LOOSE = 8     # 1 if it depends on a label
 const AHEAD = 9     # 1 if that comes later
-const FIELDS = 10
+const THERE = 10    # the REGION of its label
+const FIELDS = 11
 
 const MANY = 16384  # names
 const MOST = 0x4000000  # bytes of a section
@@ -395,7 +406,7 @@ fn assembler() {
     s[CODES] = names_(1024) s[FIRST] = bytes(2048)
     s[FORMS] = bytes(8192) s[ROWS] = bytes(16 * 512)
     s[KNOWN] = names_(256)
-    s[SECTIONS] = names_(16) s[BYTES] = list(16) s[PLACES] = bytes(16 * 32)
+    s[SECTIONS] = names_(16) s[BYTES] = list(16) s[PLACES] = bytes(16 * EACH)
     s[JUMPS] = bytes(4096)
     s[LOCALS] = bytes(40)
     for i in 0 .. 3 { s[A + i] = list(FIELDS) }
@@ -427,6 +438,7 @@ fn rounds(s, name, script, names) {
 fn begin(s) {
     s[LATE] = nil
     s[CHANGED] = 0
+    s[REGION] = 0
     s[NJUMPS] = 0
     s[LINES] = 0
     s[DEEP] = 0
@@ -435,7 +447,7 @@ fn begin(s) {
     s[TEXT] = "" s[AT] = 0 s[END] = 0 s[NEXT] = 0 s[LINE] = 0 s[OPEN] = 0
     s[WHERE] = "the names to define"
     p = s[PLACES]
-    for i in 0 .. 16 { set8(p, i * 32, 0) set8(p, i * 32 + 16, 1) set8(p, i * 32 + 24, 0) }
+    for i in 0 .. 16 { set8(p, i * EACH, 0) set8(p, i * EACH + ALIGNED, 1) set8(p, i * EACH + PLAIN, 0) set8(p, i * EACH + GAPS, 0) }
     s[OUT] = nil
     section(s, ".text")
 }
@@ -460,7 +472,7 @@ fn image(s, part) {
     if kind(part) == 2 {
         i = look(d, part)
         if i < 0 { s[ERROR] = join("there is no section ", part) return 0 }
-        put(s[BYTES][i][0 : get8(p, i * 32)])
+        put(s[BYTES][i][0 : get8(p, i * EACH)])
         return 0
     }
     at = -1
@@ -469,16 +481,16 @@ fn image(s, part) {
         # the lowest one not written yet
         k = -1
         for i in 0 .. d[2] {
-            if get8(p, i * 32) == 0 or done >> i & 1 != 0 { continue }
-            if k < 0 { k = i } else if get8(p, i * 32 + 8) < get8(p, k * 32 + 8) { k = i }
+            if get8(p, i * EACH) == 0 or done >> i & 1 != 0 { continue }
+            if k < 0 { k = i } else if get8(p, i * EACH + BASE) < get8(p, k * EACH + BASE) { k = i }
         }
         if k < 0 { return 0 }
-        b = get8(p, k * 32 + 8)
+        b = get8(p, k * EACH + BASE)
         if at < 0 { at = b }
         if b < at { s[ERROR] = join("another section lies where this one shall lie: ", d[1][k]) return 0 }
         if b - at > MOST { s[ERROR] = join("too far from the one before it: ", d[1][k]) return 0 }
-        put(bytes(b - at), s[BYTES][k][0 : get8(p, k * 32)])
-        at = b + get8(p, k * 32)
+        put(bytes(b - at), s[BYTES][k][0 : get8(p, k * EACH)])
+        at = b + get8(p, k * EACH)
         done = done | 1 << k
     }
 }
@@ -677,7 +689,7 @@ fn digit(c) { if c >= '0' and c <= '9' { return c - '0' } c = c | 32 if c >= 'a'
 fn leave(s) {
     if kind(s[OUT]) == 0 { return 0 }
     s[BYTES][s[SECTION]] = s[OUT]
-    set8(s[PLACES], s[SECTION] * 32, s[N])
+    set8(s[PLACES], s[SECTION] * EACH, s[N])
 }
 fn section(s, name) {
     leave(s)
@@ -685,12 +697,12 @@ fn section(s, name) {
     if i < 0 { return fail(s, "too many sections: ", name) }
     if kind(s[BYTES][i]) == 0 { s[BYTES][i] = bytes(0x10000) }
     s[OUT] = s[BYTES][i]
-    s[N] = get8(s[PLACES], i * 32)
+    s[N] = get8(s[PLACES], i * EACH)
     s[SECTION] = i
 }
 fn here(s) {
     if s[DOT] >= 0 { return s[DOT] }
-    return get8(s[PLACES], s[SECTION] * 32 + 8) + s[N]
+    return get8(s[PLACES], s[SECTION] * EACH + BASE) + s[N]
 }
 # Room for n more bytes. 0 if that is too much
 fn room(s, n) {
@@ -713,7 +725,7 @@ fn little(s, v, n) {
     s[N] = at + n
     return 0
 }
-fn last(s, data_) { set8(s[PLACES], s[SECTION] * 32 + 24, data_) return 0 }
+fn last(s, data_) { set8(s[PLACES], s[SECTION] * EACH + PLAIN, data_) return 0 }
 
 # ---- Texts
 
@@ -844,9 +856,10 @@ fn label(s, w) {
         set4(s[LOCALS], d, k)
         w = join(w, join(" ", decimal(k)))
     }
-    s[ADDRESS] = 1 s[MOVES] = 1
+    s[ADDRESS] = 1 s[MOVES] = 1 s[REGION] = region(s)
     define(s, w, here(s), 1)
 }
+fn region(s) { return s[SECTION] | (get8(s[PLACES], s[SECTION] * EACH + GAPS) & 255) << 8 }
 fn assign(s, w) {
     s[LATER] = 0
     v = expression(s)
@@ -868,6 +881,7 @@ fn define(s, w, v, once) {
     set4(b, i * 8, s[ROUND])
     b[i * 8 + 4] = s[ADDRESS]
     b[i * 8 + 5] = s[MOVES]
+    set2(b, i * 8 + 6, s[REGION])
     return 0
 }
 fn expression(s) {
@@ -975,7 +989,7 @@ fn sign(s, c, v) {
     return v == 0
 }
 fn named(s, w) {
-    if w == "." { s[ADDRESS] = 1 s[MOVES] = 1 return here(s) }
+    if w == "." { s[ADDRESS] = 1 s[MOVES] = 1 s[REGION] = region(s) return here(s) }
     i = look(s[NAMES], w)
     b = s[STATES]
     if i < 0 {
@@ -987,7 +1001,7 @@ fn named(s, w) {
     }
     if get4(b, i * 8) != s[ROUND] { s[LATER] = 1 s[MOVES] = 1 }
     s[ADDRESS] = b[i * 8 + 4]
-    if b[i * 8 + 5] { s[MOVES] = 1 }
+    if b[i * 8 + 5] { s[MOVES] = 1 s[REGION] = get2(b, i * 8 + 6) }
     return get8(s[VALUES], i * 8)
 }
 fn numeral(s, w) {
@@ -1010,8 +1024,8 @@ fn numeral(s, w) {
     if n > 1 and w[0] == '0' { return fail(s, "a number that begins with 0 would be octal. Write it without the 0, or with 0x: ", w) }
     for i in 0 .. n {
         d = w[i] - '0'
-        if d < 0 or d > 9 or v > 922337203685477579 { return fail(s, "this is no number, or too large. Large ones can be written with 0x: ", w) }
-        v = v * 10 + d
+        if d < 0 or d > 9 or v < 0 or v > 1844674407370955161 - (d > 5) { return fail(s, "this is no number of up to 64 bits: ", w) }
+        if v < 922337203685477580 { v = v * 10 + d } else { v = plus(times(v, 10), d) }
     }
     return v
 }
@@ -1134,15 +1148,16 @@ fn align(s) {
     n = known(s)
     if n < 1 or n > 65536 or n & n - 1 != 0 { return wrong(s, "a power of two from 1 to 65536 is expected here", "") }
     p = s[PLACES]
-    q = s[SECTION] * 32
-    if get8(p, q + 16) < n { set8(p, q + 16, n) }
+    q = s[SECTION] * EACH
+    if get8(p, q + ALIGNED) < n { set8(p, q + ALIGNED, n) }
+    set8(p, q + GAPS, get8(p, q + GAPS) + 1)
     k = -s[N] & n - 1
     if room(s, k) == 0 { return 0 }
     if is(s, ',') { value(s, k, known(s)) return done(s) }
     done(s)
     if s[SECTIONS][1][s[SECTION]] != ".text" { value(s, k, 0) return 0 }
     # Behind data, which could look like the beginning of an instruction, GNU as puts one of a single byte first.
-    if get8(p, q + 24) != 0 and k > 0 { byte(s, 0x90) k -= 1 }
+    if get8(p, q + PLAIN) != 0 and k > 0 { byte(s, 0x90) k -= 1 }
     nothing(s, k, 11)
 }
 # Instructions of up to `most` bytes that do nothing, k bytes in all
@@ -1295,6 +1310,11 @@ fn argument(s) {
         to = at
     }
     s[AT] = at
+    if to - from > 1 { if t[from] == '"' and closing(s, from + 1, '"') == to {
+        # quotes around all of it keep it together and do not belong to it
+        if count(t[from : to], '\\') { fail(s, "a value of a macro in quotes cannot have a backslash", "") }
+        return t[from + 1 : to - 1]
+    } }
     return t[from : to]
 }
 # Behind the quote that ends what begins at `at`
@@ -1450,6 +1470,7 @@ fn operand(s, o) {
     o[PLACE] = s[ADDRESS] * (1 + s[OFFSET])
     o[LOOSE] = s[MOVES]
     o[AHEAD] = s[LATER]
+    o[THERE] = s[REGION]
     return 0
 }
 fn register(o, k) {
@@ -1651,28 +1672,38 @@ fn means(s, k, o) {
     if k == I8 { if m or n < 64 and holds(v, n) == 0 { return 0 } return fits(sar(v << 64 - n, 64 - n), 8) }
     if k == U8 { n = 8 }
     if k == IW { n = 16 }
-    if n < 64 { if holds(v, n) { return 1 } }
+    if n < 64 { if holds(v, n) and (v >= 0 or k >= IZ) { return 1 } }
     else { if k == IV or fits(v, 32) { return 1 } }
     if m { doubt(s, "this address does not fit here", "") return 1 }
     s[WHY] = "this number does not fit"
     return 0
 }
-# Does a jump over at most 127 bytes reach label o? A jump that once had to be long stays long
+# Does a jump over at most 127 bytes reach label o? A jump that once had to be long stays long. In the first round all
+# are short. Every later one begins with what the last one gave, as in GNU as, because with .balign more than one
+# answer is possible.
 fn near(s, o) {
-    j = s[NJUMPS] * 4
+    j = s[NJUMPS] * 8
     s[NJUMPS] = s[NJUMPS] + 1
     if j >= len(s[JUMPS]) { b = bytes(len(s[JUMPS]) * 2) paste(b, 0, s[JUMPS]) s[JUMPS] = b }
     b = s[JUMPS]
-    from = get4(b, j) & 0x7fffffff
-    long = get4(b, j) >> 31
-    at = here(s) & 0x7fffffff
-    set4(b, j, at | long << 31)
+    moved = s[N] - (get8(b, j) >> 1)
+    long = get8(b, j) & 1
+    set8(b, j, s[N] << 1 | long)
     if long or s[DISTANCE] == 4 { return 0 }
-    if s[UNKNOWN] { return 1 }
-    # A label further down is still where it was in the last round. So this jump has to be, too.
-    if o[AHEAD] == 0 { from = at }
-    if fits(plus(o[VALUE] & 0x7fffffff, -from - 2), 8) { return 1 }
-    set4(b, j, at | 1 << 31)
+    if s[ROUND] == 1 { s[CHANGED] = 1 return 1 }
+    if o[THERE] & 255 == s[SECTION] {
+        p = s[PLACES]
+        q = s[SECTION] * EACH
+        d = plus(o[VALUE], -here(s) - 2)
+        if o[AHEAD] {
+            # The label is where it was in the last round. It has moved as this jump has, but a gap filled by .balign
+            # between them may have taken that up.
+            d = plus(d, get8(p, q + BASE) - get8(p, q + BEFORE))
+            if moved < 0 or o[THERE] == region(s) { d = plus(d, moved) } else if d < -2 { d = 0 }
+        }
+        if fits(d, 8) { return 1 }
+    }
+    set8(b, j, s[N] << 1 | 1)
     s[CHANGED] = 1
     return 0
 }
@@ -1829,7 +1860,7 @@ fn layout(s, name) {
     done(s)
     if kind(s[ERROR]) != 0 { return 0 }
     for i in 0 .. s[SECTIONS][2] {
-        if get8(s[PLACES], i * 32) > 0 and s[PLACED] >> i & 1 == 0 { return fail(s, "this gives no place to section ", s[SECTIONS][1][i]) }
+        if get8(s[PLACES], i * EACH) > 0 and s[PLACED] >> i & 1 == 0 { return fail(s, "this gives no place to section ", s[SECTIONS][1][i]) }
     }
     s[DOT] = -1
 }
@@ -1889,10 +1920,11 @@ fn place(s, w) {
     p = s[PLACES]
     if s[PLACED] >> i & 1 { return fail(s, "this section has a place already: ", w) }
     s[PLACED] = s[PLACED] | 1 << i
-    v = upward(s[DOT], get8(p, i * 32 + 16))
-    if get8(p, i * 32 + 8) != v { s[CHANGED] = 1 }
-    set8(p, i * 32 + 8, v)
-    s[DOT] = v + get8(p, i * 32)
+    v = upward(s[DOT], get8(p, i * EACH + ALIGNED))
+    if get8(p, i * EACH + BASE) != v { s[CHANGED] = 1 }
+    set8(p, i * EACH + BEFORE, get8(p, i * EACH + BASE))
+    set8(p, i * EACH + BASE, v)
+    s[DOT] = v + get8(p, i * EACH)
     s[INSIDE] = i
 }
 fn function(s, w) {
