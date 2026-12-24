@@ -1,4 +1,4 @@
-# b14f570761f7c1e2e083e05eab1a2f2fe882ac904538f35c4fad4d81a4cc0b2d
+# f2d2de320344033b51e909d4eabfd3de88a93f7d9f9954e86b109659806773ca
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -173,7 +173,12 @@ fn first(w, n) {
 fn settings(o, w) {
     i = 2
     loop {
-        if i >= len(w) { return 1 }
+        if i >= len(w) {
+            # Files are allowed by the name of a folder.
+            if o[POWERS] & 8 != 0 and kind(o[READING]) == 0 { wrong("--allow read needs a folder: --read FOLDER", ""); return 0 }
+            if o[POWERS] & 16 != 0 and kind(o[WRITING]) == 0 { wrong("--allow write needs a folder: --write FOLDER", ""); return 0 }
+            return 1
+        }
         a = w[i]
         i += 1
         if starts(a, "--") == 0 {
@@ -198,7 +203,6 @@ fn settings(o, w) {
         else if a == "--output" { o[INTO] = b }
         else if a == "--read" { o[READING] = b; o[POWERS] = o[POWERS] | 8 }
         else if a == "--write" { o[WRITING] = b; o[POWERS] = o[POWERS] | 16 }
-        else if a == "--allow" and (b == "read" or b == "write") { wrong("this needs the name of a folder: --", join(b, " FOLDER", "")); return 0 }
         else if a == "--allow" and power(b) >= 0 { o[POWERS] = o[POWERS] | 1 << power(b) }
         else { wrong("this is not understood: ", join(a, " ", b)); return 0 }
     }
