@@ -129,6 +129,13 @@ for v in ('', ' + 5', ' - 129', ' + 0x7fffffff'):
 flush()
 print(f'{forms} forms, {checked} lines: the same bytes')
 
+# Versions of GNU as fill a gap with different instructions that do nothing. as.hb does it as 2.42 does. If this one does it
+# otherwise, the gates show that as well (tests/assembly.py), or do not have such gaps, and random texts leave gaps in code out.
+def fills(n): t = '.byte 1\n' * (64 - n) + '.balign 64\nret\n'; return gnu(t)[0], ours(t)[0]
+OTHER = [n for n in range(1, 64) if len(set(fills(n))) > 1]; version = subprocess.run(['as', '--version'], capture_output=True, text=True).stdout.split('\n')[0]
+if OTHER: g, o = fills(OTHER[0]); assert len(g) == len(o) and g[:64 - OTHER[0]] == o[:64 - OTHER[0]] and g[-1:] == o[-1:]; print(f'{version} fills gaps of {OTHER[0]} bytes and {len(OTHER) - 1} other lengths in another way: {g[64 - OTHER[0]:-1].hex()}, here {o[64 - OTHER[0]:-1].hex()}')
+def gap(n): return f'.balign {n}, 0x90' if OTHER else f'.balign {n}'
+
 # ---- Random texts
 def same(text, what):
     g, e = gnu(text); o, m = ours(text)
@@ -150,7 +157,7 @@ def jumps(size):
             op = R.choice(['jmp'] * 3 + ['call'] + ['j' + c for c in CONDITIONS])
             out.append((R.choice(['{disp32} ', '']) if R.random() < .05 and op != 'call' else '') + f'{op} L{t}' + (R.choice([' + 1', ' - 3', ' + 40']) if R.random() < .04 else ''))
         elif r < .6: t = R.randrange(n); out.append(R.choice([f'lea rax, [rip + L{t} + 4]', f'mov ecx, OFFSET L{t} - L0', f'cmp byte ptr [rip + L{t}], 5', f'mov dword ptr [rip + L{t}], 500', f'.long L{t} - L1, L1 - L{t}', f'movdqu xmm9, [rip + L{t}]', f'.quad (L{t} - L0) / 2 * 3 + 1']))
-        elif r < .63 and lined: out.append(R.choice(['.balign 16', '.balign 8', '.balign 32', '.balign 512', '.byte 1, 2, 3', '.balign 4, 0xcc']))
+        elif r < .63 and lined: out.append(R.choice([gap(16), gap(8), gap(32), gap(512), '.byte 1, 2, 3', '.balign 4, 0xcc']))
         else: out.append(R.choice(FILL))
     while k < n: out.append(f'L{k}:'); k += 1
     return '\n'.join(out) + '\nnop\n'
@@ -202,7 +209,7 @@ def linked():
     n = R.randrange(3, 30); names = [f'{s}{i}' for s in 'TD' for i in range(n)] + ['OUTER', 'BEHIND', 'LONG']; o = lambda: R.choice(['', f' + {R.randrange(300)}', f' - {R.randrange(300)}'])
     any_ = lambda: R.choice(names) + o()
     code = ''.join(f'T{i}: ' + '\n'.join(R.choice([lambda: f'lea rax, [rip + {any_()}]', lambda: f'mov r9d, OFFSET {any_()}', lambda: f'mov rdx, OFFSET {any_()}', lambda: f'push OFFSET {any_()}', lambda: f'mov ecx, [rbx + {any_()}]', lambda: f'add dword ptr [rip + {any_()}], {R.choice((5, 500))}',
-        lambda: f'cmp byte ptr [rcx*8 + {any_()}], 7', lambda: f'jmp T{R.randrange(n)}', lambda: f'jz T{R.randrange(n)}', lambda: f'call T{R.randrange(n)}', lambda: '.balign 8'])() for _ in range(R.randrange(9))) + '\n' for i in range(n))
+        lambda: f'cmp byte ptr [rcx*8 + {any_()}], 7', lambda: f'jmp T{R.randrange(n)}', lambda: f'jz T{R.randrange(n)}', lambda: f'call T{R.randrange(n)}', lambda: gap(8)])() for _ in range(R.randrange(9))) + '\n' for i in range(n))
     data = ''.join(f'D{i}: ' + '\n'.join(R.choice([lambda: f'.quad {any_()}, 5', lambda: f'.long {any_()}', lambda: f'.quad D{R.randrange(n)} - D{i}', lambda: f'.byte {R.randrange(256)}', lambda: '.balign 16', lambda: f'.asciz "{i}"'])() for _ in range(R.randrange(4))) + '\n' for i in range(n))
     text = f'.text\n{code}.data\n{data}.text\nret\n' + ('.section .more, "a"\n.long 1, T1\n' if R.random() < .5 else '')
     script = f"""/* places */ SECTIONS {{ . = {R.choice(("288", "0x1000", "0x7ff000"))}; .text : {{ *(.text) {R.choice(("", ". = ALIGN(256);", ". = . + 100;"))} }} OUTER = {R.choice(("0x10008", ". + 4", ". - 0x10"))};
