@@ -104,6 +104,8 @@ POWERS  Each needs its option, or the program is refused before it starts.
         write(name, b)    replaces a file, nil if it fails     --write FOLDER
         command(w, b)     starts a command. w is its words, each but the last ended by "\0", b its
                           input. Returns its output and one more byte, its exit status.  --allow commands
+        host(5, "f", a)   calls the machine code f that is built into this command, with up to three
+                          values. `humboldt functions` lists what there is, often nothing.  --allow functions
 
 STOPS   A program stops with a reason and its line if it reads outside an object, gets the wrong kind,
         divides by zero, exceeds 64 bits, or uses up its steps or memory. Nothing is written then.

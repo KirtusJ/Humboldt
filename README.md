@@ -119,6 +119,7 @@ A text can begin with `use name`. Then it can use what `name.txt` beside it hold
 - Machine code exists for Linux and Windows on x86-64 only. Elsewhere the portable machine runs programs, which took 11 to 23 times as long here.
 - A check says that a program is safe to run, not that it is right.
 - `--allow commands` gives a program everything you can do.
+- `--allow functions` lets it call [machine code that Canary has checked](docs/HB03.md#functions-built-into-the-command), if the command was made with some. The steps do not limit how long that runs.
 - Folders for `--read` and `--write` need Linux 5.6 or later, or Windows 10 or later.
 - On Linux the kernel is a second wall behind the gate. It lets the process open only files in the folders you gave, if it has Landlock (5.13 or later). Windows has no such wall here.
 - `humboldt.exe` is not signed, so Windows may warn before it starts.

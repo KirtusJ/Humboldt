@@ -9,6 +9,8 @@ SECTIONS {
   GOT = 0x3030;
   MORE = 0x3040;
   SCRATCH = 0x3080;
+  WITHIN = 0x3ff0;
+  FUNCTIONS = 0x3ff8;
   NAME = 0x4000;
   LINE = 0x6000;
   WIDE = 0x10000;

@@ -20,6 +20,7 @@ jobs:
       - run: cargo build --release
       - run: python3 tests/bootstrap.py "target/release/hh run"
       - run: python3 tests/gate.py ./humboldt
+      - run: python3 tests/functions.py ./humboldt 3000 2
       - run: python3 tests/wall.py ./humboldt
       - run: python3 tests/command.py ./humboldt
       - run: python3 tests/messages.py ./humboldt 20000
@@ -41,6 +42,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: ./humboldt.exe version
       - run: python tests/gate.py ./humboldt.exe
+      - run: python tests/functions.py ./humboldt.exe 700 2
       - run: python tests/command.py ./humboldt.exe
       - run: python tests/messages.py ./humboldt.exe 20000
       - run: python tests/unsigned.py ./humboldt.exe

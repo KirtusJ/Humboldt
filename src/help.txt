@@ -6,6 +6,7 @@ humboldt runs small checked programs.
   humboldt show PROGRAM             show its text, or its instructions
   humboldt code PROGRAM [FILE]      its Emperor machine code (EH02, x86-64)
   humboldt mcp [PROGRAM...]         offer Humboldt and these programs to an AI model
+  humboldt functions                the checked functions built into this command
   humboldt table                    all that is needed to write programs, one page
   humboldt version                  0.5.0
 
@@ -18,8 +19,9 @@ PROGRAM is a program, or text that is turned into one first. INPUT is a file,
   --keep FILE      keep its state in FILE between runs
   --read FOLDER    let it read files in FOLDER
   --write FOLDER   let it write files in FOLDER
-  --allow NAME     let it use time, random, log, programs (run programs in cells
-                   of their own) or commands (start any command, as you can)
+  --allow NAME     let it use time, random, log, functions (those built into this
+                   command), programs (run programs in cells of their own) or
+                   commands (start any command, as you can)
   --output FILE    write the output to FILE
   --executable     and let FILE be run (Linux)
   --plain          show instructions even if the text is known

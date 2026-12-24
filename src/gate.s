@@ -22,6 +22,7 @@
 .set FILE,  0x1000000
 .set CELLS, 5
 .set CODEMAX, 0x1000000
+# Behind the last cell: functions of machine code that something else has checked. Only the command puts them there.
 .set PARTS, 8                           # so many parts of the archive are code and, behind each, its program
 # The page of a cell
 .set SAVED, 0                           # the gate's stack while the cell runs
@@ -46,7 +47,7 @@ _start:
 .ifndef WINDOWS
     mov   [rip + ARGS], rsp             # argument count and arguments
 .endif
-    movabs rsi, CELL * CELLS + 4096
+    movabs rsi, CELL * (CELLS + 1) + 4096
     call  os_begin                      # reserve all cells, catch faults
     lea   r15, [rax + 4096]             # received code can reach 128 bytes before its cell, where nothing is
     mov   [rip + CELL0], r15
@@ -388,6 +389,11 @@ leave_:
     ret
 fault:
     cld
+    # A function from outside may have used the register that says which cell this is.
+    mov   rax, [rip + WITHIN]
+    test  rax, rax
+    cmovnz r15, rax
+    mov   qword ptr [rip + WITHIN], 0
 .ifdef WINDOWS
     movabs rdi, PAGE
     mov   rsp, [r15 + rdi + SAVED]
@@ -483,6 +489,9 @@ full:
     mov   eax, 37                       # too little memory
     jmp   halt
 # Stop the program: reason 39.
+deep:
+    mov   eax, 38
+    jmp   halt
 refuse:
     mov   eax, 39
 halt:
@@ -672,7 +681,7 @@ child:
     movabs rbx, PAGE
     add   rbx, r12
     mov   rdx, [rbp]
-    cmp   rdx, 15
+    cmp   rdx, 18
     ja    refuse
     cmp   edx, 6
     je    1f
@@ -858,6 +867,261 @@ childmark:
 .endif
     jmp   number
 
+# 16: functions of machine code, and before them the table that says what each is given. Only for the command: it has to know that they
+# touch nothing but the memory they are given, keep the registers a function has to keep, and end.
+childfunctions:
+    call  own
+    mov   edi, 1
+    call  bytes
+    cmp   ecx, CODEMAX
+    ja    refuse
+    push  rcx
+    push  rsi
+    mov   r12, [rip + CELL0]
+    movabs rax, CELL * CELLS
+    add   r12, rax
+    movabs rdi, CODE
+    add   rdi, r12
+    mov   esi, CODEMAX + 4096
+    call  os_clear
+    pop   rsi
+    mov   rcx, [rsp]
+    movabs rdi, CODE
+    call  place
+    pop   rsi
+    movabs rdi, CODE
+    add   rdi, r12
+    mov   [rip + FUNCTIONS], rdi
+    add   rsi, 32 + 4095
+    and   rsi, -4096
+    call  os_code
+    jmp   nothing
+# 17: call the one at a place there. With its registers, 8 bytes for each of six and 8 whose lowest bits say which of them count from
+# the start of the memory, and with this memory. It lies at a page of its own during the call and comes back changed. Only for the command.
+childcall:
+    call  own
+    mov   edi, 3
+    call  bytes
+    mov   eax, HEAP
+    cmp   [rbp + 24], eax               # part of the command does not change
+    jb    refuse
+    mov   r12, [rip + CELL0]
+    movabs rax, CELL * CELLS
+    add   r12, rax
+    push  rsi
+    push  rcx
+    mov   edi, HEAP
+    push  rdi
+    push  rcx
+    push  rsi
+    add   rdi, r12
+    lea   rsi, [rcx + 4096 + 32 + 4095]
+    and   rsi, -4096
+    call  os_clear
+    pop   rsi
+    pop   rcx
+    pop   rdi
+    call  place
+    mov   edi, 2
+    call  bytes
+    cmp   ecx, 56
+    jne   refuse
+    mov   edi, HEAP
+    add   rdi, r12
+    push  rdi
+    mov   edx, 6
+    mov   r8, [rsi + 48]
+1:  mov   rax, [rsi + rdx*8 - 8]
+    lea   ecx, [rdx - 1]
+    bt    r8, rcx
+    jnc   2f
+    add   rax, rdi
+2:  push  rax
+    dec   edx
+    jnz   1b
+    mov   eax, [rbp + 8]
+    call  outside
+    pop   rsi
+    pop   rcx
+    pop   rdi
+    rep   movsb
+    jmp   number
+# 18: what the processor says about itself: which question, and which of its four answers
+childknows:
+    call  own
+    mov   eax, [rbp + 8]
+    xor   ecx, ecx
+    cpuid
+    push  rdx
+    push  rcx
+    push  rbx
+    push  rax
+    mov   eax, [rbp + 16]
+    and   eax, 3
+    mov   eax, [rsp + rax*8]
+    add   rsp, 32
+    jmp   number
+
+# 5: for the command one of its arguments. For others such a function, by its name, with up to three values. The table has 80 bytes for
+# each: 4 its place, 3 for the values, 1 for the result, 1 the length of its name and the name. The last one has no name.
+# A value: 0 none. 1 a number, and 16 * k more: of 8 * 2^k bits, or with k from 4 on of so many with a sign less 4. 2 bytes to read,
+# 3 bytes to change, and 16 * k more for elements of 2^k bytes. Bytes become two registers, where they are and how many elements.
+# So a function asks for nothing that could be missing.
+guest:
+    movabs rcx, PAGE
+    cmp   dword ptr [r15 + rcx + DIRS], -100
+    je    argument
+    mov   rbx, [rip + FUNCTIONS]
+    test  rbx, rbx
+    jz    refuse
+    xor   edi, edi
+    call  bytes
+    mov   r8, rsi
+    mov   edx, ecx
+1:  movzx ecx, byte ptr [rbx + 8]
+    test  ecx, ecx
+    jz    refuse                        # there is none with this name
+    cmp   ecx, edx
+    jne   2f
+    lea   rdi, [rbx + 9]
+    mov   rsi, r8
+    repe  cmpsb
+    je    3f
+2:  add   rbx, 80
+    jmp   1b
+3:  sub   rsp, 48
+    mov   r9, rsp                       # the registers it will get
+    mov   edi, 1
+guestvalue:
+    movzx r8d, byte ptr [rbx + rdi + 3]
+    movzx eax, byte ptr [rbp + rdi + 128]
+    mov   edx, r8d
+    and   edx, 15
+    cmp   edx, 1
+    ja    guestbytes
+    cmp   eax, edx                      # nothing where nothing belongs, and a number where one does
+    jne   unlike
+    test  eax, eax
+    jz    guestready
+    mov   eax, r8d
+    shr   eax, 4
+    and   eax, 3
+    mov   edx, 8
+    mov   ecx, eax
+    shl   edx, cl
+    mov   ecx, 64
+    sub   ecx, edx
+    mov   rax, [rbp + rdi*8]
+    mov   rdx, rax
+    shl   rdx, cl
+    test  r8d, 64
+    jnz   1f
+    shr   rdx, cl
+    jmp   2f
+1:  sar   rdx, cl
+2:  cmp   rdx, rax                      # it needs more bits than the function looks at
+    jne   beyond
+    mov   [r9], rax
+    add   r9, 8
+    jmp   guestnext
+guestbytes:
+    cmp   eax, 2
+    jne   unlike
+    call  bytes
+    mov   r10d, ecx
+    test  r8d, 1
+    jz    1f
+    mov   eax, HEAP                     # an input or a part of the program does not change
+    cmp   [rbp + rdi*8], eax
+    jb    fixed
+1:  mov   ecx, r8d
+    shr   ecx, 4
+    mov   eax, 1
+    shl   eax, cl
+    dec   eax
+    mov   edx, esi
+    or    edx, r10d
+    test  edx, eax                      # whole elements, at a multiple of their size
+    jnz   beyond
+    mov   [r9], rsi
+    mov   eax, r10d
+    shr   eax, cl
+    mov   [r9 + 8], rax
+    add   r9, 16
+    # What is changed does not lie in another value.
+    mov   edx, edi
+2:  dec   edx
+    jz    guestnext
+    movzx eax, byte ptr [rbx + rdx + 3]
+    mov   ecx, eax
+    and   ecx, 15
+    cmp   ecx, 1
+    je    2b
+    or    eax, r8d
+    test  al, 1
+    jz    2b
+    mov   eax, [rbp + rdx*8]
+    mov   ecx, [rbp + rdx*8 + 4]
+    add   rcx, rax
+    mov   r11d, [rbp + rdi*8]
+    cmp   rcx, r11
+    jbe   2b
+    add   r11, r10
+    cmp   rax, r11
+    jae   2b
+    jmp   beyond
+guestnext:
+    inc   edi
+    cmp   edi, 3
+    jbe   guestvalue
+guestready:
+    mov   eax, [rbx]
+    call  outside
+    movzx ecx, byte ptr [rbx + 7]       # 0 nothing, or 128 + how many bits do not count + 64 for a sign
+    test  ecx, ecx
+    jz    nothing
+    shl   rax, cl
+    test  cl, 64
+    jz    1f
+    sar   rax, cl
+    jmp   number
+1:  shr   rax, cl
+    jmp   number
+unlike:
+    mov   eax, 32
+    jmp   halt
+beyond:
+    mov   eax, 33
+    jmp   halt
+fixed:
+    mov   eax, 41
+    jmp   halt
+# The function at place eax, with the six registers that lie on the stack. They are taken from there.
+outside:
+    pop   r12
+    pop   rdi
+    pop   rsi
+    pop   rdx
+    pop   rcx
+    pop   r8
+    pop   r9
+    push  r12
+    add   rax, [rip + FUNCTIONS]
+    movabs r11, STACK + 0x20000         # each may use 64 KiB
+    add   r11, r15
+    cmp   rsp, r11
+    jb    deep
+    mov   [rip + WITHIN], r15
+    mov   r12, rsp
+    and   rsp, -16
+    call  rax
+    mov   rsp, r12
+    mov   qword ptr [rip + WITHIN], 0
+    .irp  n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    pxor  xmm\n, xmm\n
+    .endr
+    ret
+
 # Argument edi is a name. Open its file for reading, writing or as a folder: edx 0, 1 or 2. Or for the command: 3 to write
 # one that can be run if it is new, and 4 to look at one.
 # ebx says which of the two directories limits it. The sign says whether that worked.
@@ -927,13 +1191,14 @@ WRONG:
 WRONGEND:
 .balign 2
 TABLE:
-    .word clock - _start, random - _start, log - _start, read - _start, write - _start, argument - _start, child - _start, start - _start
+    .word clock - _start, random - _start, log - _start, read - _start, write - _start, guest - _start, child - _start, start - _start
 CHILD:
     .rept 5
     .word childinput - _start
     .endr
     .word childfile - _start, childfresh - _start, childstart - _start, childanswer - _start, childsteps - _start
     .word childoutput - _start, childstate - _start, childfolder - _start, childpart - _start, childlock - _start, childmark - _start
+    .word childfunctions - _start, childcall - _start, childknows - _start
 .balign 8
 LIMITS: # of the command and the receiver
     .quad 0x40000000, 4000, 0x1ffffff0, 0x7fffffffffffffff, 0xff

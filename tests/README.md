@@ -9,6 +9,7 @@ These work with `./humboldt` on Linux and `humboldt.exe` on Windows, except `wal
 | Test | What it does | Last run |
 |---|---|---|
 | `tests/gate.py ./humboldt` | Attacks the gate with machine code that no translator would write, and with programs that misuse their powers | 91 attacks and uses on Linux, 83 on Windows |
+| `tests/functions.py ./humboldt` | What the gate hands to functions of machine code that are built into the command, worked out a second time in Python. It noticed 14 of 15 mistakes put into the gate; the last one changes nothing now | 1,515 calls |
 | `tests/wall.py ./humboldt` | What the Linux kernel still allows the process if the gate had a hole. It makes the running process ask for it, also while the command makes a file that can be run | 94 requests |
 | `tests/command.py ./humboldt` | Options, powers, folders, state, serving, notes, exit status, libraries and their names, `stop`, `--executable`, and the programs against Python | 2,459 uses on Linux |
 | `tests/messages.py ./humboldt 40000` | Damaged messages to the tool server. Python's `json` decides what each one still is | 20,026 messages on each system |
