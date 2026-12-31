@@ -16,7 +16,7 @@ echo 'fn main(text) { put(decimal(count(text, 10)), " lines\n") }' > lines.txt
 
 The command is one file: [`humboldt`](humboldt) for Linux and [`humboldt.exe`](humboldt.exe) for Windows, both for x86-64 and about 500 KB. It needs nothing else: no Rust, C, Python or C library. It is itself written in Humboldt, apart from a gate of 4.8 KB, or 6.0 KB on Windows, and it builds itself.
 
-This is an alpha, version 0.6.0. It is tested on Linux and Windows after every change. Reviews found serious mistakes in versions [0.2](acr/04_Reviews.md) and [0.3](acr/05_Review_of_0.3.md). They are repaired and written down there. Do not rely on it where a mistake would hurt.
+This is an alpha, version 0.6.1. It is tested on Linux and Windows after every change. Reviews found serious mistakes in versions [0.2](acr/04_Reviews.md) and [0.3](acr/05_Review_of_0.3.md). They are repaired and written down there. Do not rely on it where a mistake would hurt. The current version is on `main`. The other branches are earlier work that `main` contains or has replaced.
 
 [One page](src/page.txt) · [Evidence](acr/03_Steelman.md) · [Reviews](acr/04_Reviews.md) · [Format](docs/HB03.md) · [Machine code](docs/EH02.md) · [Tests](tests/README.md) · [Artwork](design/README.md) · [License](LICENSE)
 
@@ -140,4 +140,4 @@ A text can begin with `use name`. Then it can use what `name.txt` beside it hold
 - With `put`, a program's answer is its exit status: 0 to 255, and any other answer becomes 255. In version 0.3 an answer of 256 looked like a success. Give 0 for success, and write counts to the output.
 - A name that may have no value where it is read is refused since 24 December 2026. A program made before that keeps its bytes. Its text may need one line more to be made again, which gives the name a value before the `if` or the loop.
 
-It is named after the Humboldt penguin and after Alexander and Wilhelm von Humboldt. Kirtus Justus created and named it. [AI acknowledgements](ACKNOWLEDGEMENTS.md)
+It is named after the Humboldt penguin and after Alexander and Wilhelm von Humboldt, and belongs to [the Emperor family](https://github.com/KirtusJ/Emperor-Family). Kirtus Justus created and named it. [AI acknowledgements](ACKNOWLEDGEMENTS.md)

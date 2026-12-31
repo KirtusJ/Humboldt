@@ -1,6 +1,6 @@
 # Humboldt artwork
 
-Humboldt is a Humboldt penguin: a brown crown, a white band around a dark face, pink skin at the bill and a dark band across the chest. The chest band is drawn as an isotherm, the line of equal temperature that Alexander von Humboldt introduced in 1817.
+Humboldt is a Humboldt penguin: a brown crown, a white band around a dark face, pink skin at the bill and a dark band across the chest. The chest band is drawn as an isotherm, the line of equal temperature that Alexander von Humboldt introduced in 1817. His name is Alex. Humboldt is the language, and [who he is among the others](https://github.com/KirtusJ/Emperor-Family/blob/main/brand/empire.md) stands with the family.
 
 ![Humboldt emblem](mascot.png)
 
