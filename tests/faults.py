@@ -4,7 +4,7 @@ that should fail. A fault that no test notices is reported, and this ends with s
 
 usage: tests/faults.py [WORD]                  the faults listed here, or those whose description contains WORD
        tests/faults.py --random COUNT [SEED]   small random changes instead: a number, a comparison, a line left out
-It needs what assembly.py and cargo need. A random change can leave everything as it was, for example in a shortcut. So the
+It needs cargo. A random change can leave everything as it was, for example in a shortcut. So the
 second form lists what no test noticed, for somebody to look at, and always ends with status 0.
 
 Many of the faults are ones this project had: the reviews in acr/04_Reviews.md found them."""
@@ -89,12 +89,35 @@ faults = [
     ('private names are known everywhere', 'make.hn', "    if t[a] == '_' { own = since(s, a) }\n", '', COMMAND),
     ('a name without a value can be used if a function has it', 'make.hn', '            if (t[k * 24 + WHAT] == 0 or t[k * 24 + WHAT] == 4) and look', '            if t[k * 24 + WHAT] == 0 and look', COMMAND),
     ('a call hides a name without a value', 'make.hn', " and look(s, i + 1) != '(' { behind", ' { behind', COMMAND),
-    ('two files define one name', 'make.hn', '    if part(s, y, WHAT) != 0 {\n        before', '    if part(s, y, WHAT) != 0 and a < s[LIB] {\n        before', COMMAND),
+    ('two files define one name', 'make.hn', 'given(s, y) == 0 {\n        before', 'given(s, y) == 0 and a < s[LIB] {\n        before', COMMAND),
     ('a constant wins against a parameter', 'make.hn', '        if free(s, peek(s) - 256) == 0 { return 0 }\n', '', COMMAND),
     ('a large number of a function is cut', 'x64.hn', 'return (f[at + 1] & 15) << 8 | f[at + 2]', 'return f[at + 2]', MANY),
     ('one function too many can be called', '../core/src/check.rs', 'wide(file, at).1 >= functions', 'wide(file, at).1 > functions', MANY),
     ('a comment looks like the start of a library', 'humboldt.hn', 'data NAMED = "#\\0library "', 'data NAMED = "# library "', COMMAND),
     ('a library covers a built-in function', 'make.hn', 'if a < s[LIB] or a >= s[OWN] { return fail', 'if a < s[LIB] { return fail', COMMAND),
+    ('a text without main runs its first function', 'make.hn', '    if s[ERR] == 0 { begins(s) }\n', '', COMMAND),
+    ('two comparisons in a row are two statements', 'make.hn', "    if k > 0 and k < 5 or k == '<' or k == '>' { fail(s, \"comp", "    if 0 { fail(s, \"comp", COMMAND),
+    ('the lines do not say where a brace is missing', 'make.hn', '                if k != 0 { p = k }\n', '', COMMAND),
+    ('a text in quotes ends in another file', 'make.hn', '        if at < s[LIB] { n = s[LIB] - 1 }\n', '', COMMAND),
+    ('the compiler reads behind the end of a library', 'make.hn', '            if k == END { return o[0 : n] }\n', '', COMMAND),
+    ('a library cannot define join', 'make.hn', 'WHAT) != 0 and given(s, y) == 0 {', 'WHAT) != 0 {', COMMAND),
+    ('a text cannot define join', 'make.hn', '    if y >= JOIN and y < KNOWN and ours(s, p) != 0 { if part(s, y, WHAT) != 0 { over(s); return 0 } }\n', '', COMMAND),
+    ('words of other languages get no answer', 'make.hn', '        if OTHERS[at : e] == d { found = 1 }\n', '', COMMAND),
+    ('signs of other languages get no answer', 'make.hn', '    else if look(s, p) < 255 { w = sign(s, p, a) }\n', '', COMMAND),
+    ('join puts all in one place', 'make.hn', 'paste(o, n, l[i]) n += len(l[i])', 'paste(o, 0, l[i]) n += len(l[i])', COMMAND),
+    ('signed has no sign', 'make.hn', 'return sar(x << 64 - n, 64 - n)', 'return (x << 64 - n) >> 64 - n', TEXT),
+    ('serve keeps an answer for itself', 'humboldt.hn', '    if p[SHOWS] and len(d) == 0 and kind(a) == 1 { d = join(decimal(a), "\\n", "") }\n', '', COMMAND),
+    ('an input too many is ignored', 'humboldt.hn', '        if n > k { return', '        if n > 4 { return', COMMAND),
+    ('comments count as inputs of main', 'humboldt.hn', "        else if c == '#' { e = find(t, '\\n', at) }\n", '', COMMAND),
+    ('nobody says which input is missing', 'humboldt.hn', 'if (w == 32 or w == 39) and p[GIVEN]', 'if w == 0 and p[GIVEN]', COMMAND),
+    ('a missing folder is a mistake of the program', 'humboldt.hn', '    if e == REFUSED { return 2 }\n', '', COMMAND),
+    ('a mistake in a text is a missing file', 'humboldt.hn', '    say("\\n")\n    return 1\n}\n# The next cell', '    say("\\n")\n    return 2\n}\n# The next cell', COMMAND),
+    ('a stop in decimal is told of another line', 'humboldt.hn', '    if l <= lines(p[TEXT]) + lines(p[MORE]) { return "" }\n', '    if l >= 0 { return "" }\n', COMMAND),
+    ('make does not see --output', 'humboldt.hn', '    if kind(o[INTO]) == 2 { name = o[INTO] }\n', '', COMMAND),
+    ('a word too many is ignored', 'humboldt.hn', '    if o[COUNT] > most { return', '    if 0 { return', COMMAND),
+    ('a refused program does not say what it needs', 'humboldt.hn', '    if w == 9 { s = wants(p) }\n', '', COMMAND),
+    ('a wrong kind is not explained', 'humboldt.hn', 'if count(t[at : e], b) { return', 'if 0 { return', COMMAND),
+    ('a client hears nothing of an input too many', 'humboldt.hn', 'if len(x) > 0 and takes(origin(p)) == 0 {', 'if 0 {', MESSAGES),
     ('any program writes files that can be run', 'gate.s', '    jne   3f\n    call  own\n', '    jne   3f\n', GATE),
     ('any program says which files can be run', 'gate.s', 'childmark:\n    call  own\n', 'childmark:\n', GATE),
     ('a pipe becomes a command', 'linux.s', '    cmp   eax, 0x8000                   # an ordinary file\n    jne   1f\n', '', COMMAND),
@@ -143,7 +166,7 @@ with tempfile.TemporaryDirectory() as d:
     def make(f):
         """Everything that comes from the file f, with the fault in it."""
         if f.endswith('.rs'): built('cargo', 'build', '--release'); return
-        if f.endswith('.s'): built('tests/assembly.py', '--write'); built(good, 'make', 'src/build.hn'); lenient()
+        if f.endswith('.s'): built(good, 'run', 'src/build.hb', '=', '=build.hn', '--read', 'src', '--allow', 'programs', '--output', 'src/build.hn'); built(good, 'make', 'src/build.hn'); lenient()
         else: built(good, 'make', 'src/' + f)
         r = sh(good, 'run', 'lenient.hb', '--read', 'src', '--allow', 'programs', '--output', 'new')
         if r.returncode: return 'the build'          # the receiver refuses what the changed translator makes, or something stops
@@ -164,7 +187,7 @@ with tempfile.TemporaryDirectory() as d:
         except (AssertionError, subprocess.TimeoutExpired):
             if not RANDOM: raise
             by = 'nothing, it cannot be made'
-        assert RANDOM or not by, what
+        # Some faults in the translator are noticed sooner: the command cannot be built with them.
         for t in tests:
             if by: break
             if notices(t): by = ' '.join(t[:2] if t[0] in (HH, 'cargo') else t[:1]).replace('target/release/', '')

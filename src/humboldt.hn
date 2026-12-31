@@ -1,4 +1,4 @@
-# a2127bdf2417fd4ad1f3637d752e8b7a7090e3478503d5e1f02503f98ea03d89
+# 57e62057f0359e2faeb180cde43779043f5b3e4e15569308343b8490ee637248
 # The humboldt command. The gate starts it with all powers, and it gives other programs those the user allows.
 
 const RECEIVER = 0      # parts of the archive: machine code and program of each
@@ -55,7 +55,7 @@ const FACTS = 11
 
 const LARGEST = 0x0fffffe0      # so many bytes an input can have
 const LONGNAME = 4000           # the name of a file is shorter
-const RELEASE = 60      # this is version 0.6.0
+const RELEASE = 61      # this is version 0.6.1
 
 # The command runs itself in the next cell to write a listing: then f is the program and l where its lines are.
 fn main(f, l) {

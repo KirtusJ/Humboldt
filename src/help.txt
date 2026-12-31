@@ -8,7 +8,7 @@ humboldt runs small checked programs.
   humboldt mcp [PROGRAM...]         offer Humboldt and these programs to an AI model
   humboldt functions                the checked functions built into this command
   humboldt table                    all that is needed to write programs, one page
-  humboldt version                  0.6.0
+  humboldt version                  0.6.1
 
 PROGRAM is a program, or text that is turned into one first. INPUT is a file,
 - for standard input, or =TEXT for the text itself. A text that begins with
